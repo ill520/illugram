@@ -1,0 +1,119 @@
+package org.telegram.ui.Components;
+
+import static org.junit.Assert.*;
+import static org.robolectric.util.ReflectionHelpers.*;
+import androidx.recyclerview.widget.RecyclerView;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
+import org.telegram.messenger.SharedConfig;
+import org.telegram.utils.gallery.GalleryStore;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=34,manifest=Config.NONE,application=android.app.Application.class,shadows=ReopenHost.NoDisk.class)
+public class ReopenHost {
+    // 停在图库读取边界，不让宿主开始另一轮真实媒体枚举或清理。
+    static class AtGallery extends RuntimeException {}
+    @Implements(value=GalleryStore.class,isInAndroidSdk=false)
+    public static class NoDisk {
+        @Implementation public static GalleryStore getInstance(){throw new AtGallery();}
+    }
+    CameraHost h=new CameraHost();
+    @Before public void setup(){h.setup();}
+    void reopen() {
+        try {
+            h.panel.onInit(true,true,true);
+            fail("没有到达图库边界");
+        } catch(AtGallery boundary) {
+            assertSame(h.grid,getField(h.panel,"adapter"));
+        }
+    }
+    @Test public void reopenReadsCurrentSwitches() throws Exception {
+        h.create(true);
+        assertEquals(1,h.first());
+        SharedConfig.toggleMgHideCameraTile();
+        reopen();
+        System.out.println("REOPEN hidden="+SharedConfig.mg_hideCameraTile+" type="+h.first());
+        assertEquals("旧面板仍有相机格",0,h.first());
+        SharedConfig.toggleInappCamera();
+        assertTrue(SharedConfig.inappCamera);
+        reopen();
+        assertEquals(1,h.first());
+        SharedConfig.toggleInappCamera();
+        reopen();
+        assertEquals(0,h.first());
+        SharedConfig.toggleMgHideCameraTile();
+        reopen();
+        assertEquals(1,h.first());
+        RecyclerView.Adapter<?> strip=getField(h.panel,"cameraAttachAdapter");
+        strip.getItemCount();
+        assertEquals(0,strip.getItemViewType(0));
+        System.out.println("REOPEN initial=1 hidden=0 inapp=1 off=0 unhidden=1 strip=0");
+    }
+    @Test public void noCameraCallerStaysOff() throws Exception {
+        h.create(false);
+        for (boolean embedded : new boolean[]{false,true}) {
+            SharedConfig.inappCamera=embedded;
+            for (boolean hide : new boolean[]{false,true}) {
+                SharedConfig.mg_hideCameraTile=hide;
+                reopen();
+                assertEquals(0,h.first());
+            }
+        }
+        System.out.println("NO_REQUEST four combinations no tile");
+    }
+    @Test public void permissionsAndBusyState() throws Exception {
+        h.create(true);
+        setField(h.panel,"noCameraPermissions",true);
+        assertEquals(8,h.first());
+        reopen();
+        assertEquals(1,h.first());
+        setField(h.panel,"noGalleryPermissions",true);
+        assertEquals(7,h.first());
+        setField(h.panel,"noGalleryPermissions",false);
+        SharedConfig.mg_hideCameraTile=true;
+        for(String field:new String[]{"takingPhoto","cameraOpened","cameraAnimationInProgress"}) {
+            setField(h.panel,field,true);
+            reopen();
+            assertEquals(field,1,h.first());
+            setField(h.panel,field,false);
+        }
+        reopen();
+        assertEquals(0,h.first());
+        System.out.println("BUSY permission=8 system=1 noGallery=7 taking/open/animating=1 idle=0");
+    }
+    @Test public void visibleSelectionRetainsAdapterAndOrder() throws Exception {
+        h.create(true);
+        var chosen = new Object();
+        ChatAttachAlertPhotoLayout.selectedPhotos.put(4,chosen);
+        ChatAttachAlertPhotoLayout.selectedPhotosOrder.add(4);
+        var decor = new android.view.View(org.telegram.messenger.ApplicationLoader.applicationContext);
+        setField(h.alert,"mDecor",decor);
+        setField(h.alert,"mShowing",true);
+        assertTrue(h.alert.isShowing());
+        SharedConfig.mg_hideCameraTile=true;
+        reopen();
+        assertEquals(1,h.first());
+        assertSame(chosen,ChatAttachAlertPhotoLayout.selectedPhotos.get(4));
+        assertEquals(java.util.List.of(4),ChatAttachAlertPhotoLayout.selectedPhotosOrder);
+        System.out.println("SHOWING unchanged adapter and selection at gallery boundary");
+    }
+    @Test public void firstPhotoPositionFollowsHiddenTile() throws Exception {
+        h.create(true);
+        var gallery=(org.telegram.utils.gallery.GalleryAlbum)getField(h.panel,"galleryAlbumEntry");
+        var image=CameraHost.bare(org.telegram.utils.gallery.GalleryItem.class);
+        gallery.items[0]=image;
+        Object[] before=callInstanceMethod(h.grid,"itemKeys");
+        assertSame(image,before[1]);
+        SharedConfig.mg_hideCameraTile=true;
+        reopen();
+        Object[] after=callInstanceMethod(h.grid,"itemKeys");
+        assertSame(image,after[0]);
+        assertEquals(before.length-1,after.length);
+        System.out.println("POSITION original image 1 to 0");
+    }
+}

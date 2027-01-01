@@ -1,0 +1,13 @@
+package org.fluxgram.core;
+// 只模拟跨模块的字段，故意允许传入无效组合。
+public final class AirportPool {
+    public static boolean acceptPath = true;
+    public static boolean safeWebSocketPath(String path) { return acceptPath; }
+    public static final class Node {
+        public String type,host="node.example",user="12345678-1234-4123-8123-123456789abc",
+            password="fake\"},\"api\":{\"listen\":\"0.0.0.0",cipher="",network="tcp",path="",
+            hostHeader="",sni="node.example",flow="",fingerprint="",publicKey="",shortId="",serviceName="";
+        public boolean tls=true,udp=false;
+        public int port=443,alterId;
+    }
+}

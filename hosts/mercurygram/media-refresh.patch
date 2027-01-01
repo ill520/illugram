@@ -1,0 +1,113 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/DialogCell.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/DialogCell.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/DialogCell.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/DialogCell.java
+@@ -1008,6 +1008,10 @@
+     protected void onAttachedToWindow() {
+         super.onAttachedToWindow();
+         refreshIllgramHighlights();
++        // 离屏时列表可能只更新可见行。重挂时按本行当前账号补一次读状态更新。
++        if (illgramUnreadHighlight && currentDialogId != 0 && illgramHomeRow()) {
++            update(MessagesController.UPDATE_MASK_READ_DIALOG_MESSAGE, false);
++        }
+         avatarImage.onAttachedToWindow();
+         for (int i = 0; i < thumbImage.length; ++i) {
+             thumbImage[i].onAttachedToWindow();
+@@ -3916,9 +3920,8 @@
+         illgramPinStripe = org.telegram.ui.IllgramFeatures.on("pinstripe");
+     }
+
+-    private void drawIllgramHighlights(Canvas canvas) {
+-        if (!illgramUnreadHighlight && !illgramPinStripe) return;
+-        boolean home = isDialogCell && parentFragment != null && customDialog == null
++    private boolean illgramHomeRow() {
++        return isDialogCell && parentFragment != null && customDialog == null
+                 && !isTopic && !isSavedDialog && !isSavedDialogCell && !inPreviewMode && !isShareToStoryCell
+                 && !insideCommunityList && !insideCommunityListNoDialog
+                 && currentDialogFolderId == 0 && currentDialogCommunityId == 0 && folderId == 0
+@@ -3928,9 +3931,15 @@
+                     || org.fluxgram.ui.HomeFilterTabs.isQuick(dialogsType))
+                 && parentFragment.isMainDialogList() && !parentFragment.isArchive() && !parentFragment.isCommunity()
+                 && (parentFragment.getArguments() == null || !parentFragment.getArguments().getBoolean("onlySelect", false));
++    }
++
++    private void drawIllgramHighlights(Canvas canvas) {
++        if ((!illgramUnreadHighlight && !illgramPinStripe) || !illgramHomeRow()) return;
+         boolean busy = isSelected || (checkBox != null && checkBox.isChecked()) || drawReorder
+                 || isTransitionSupport || translationX != 0 || cornerProgress != 0 || rightFragmentOpenedProgress != 0;
+-        int flags = DialogHighlights.flags(home, busy, illgramUnreadHighlight, isUnread(), illgramPinStripe, drawPin);
++        // 论坛的静音状态取决于哪些话题有未读，沿用当前行角标的判断。
++        boolean unread = getHasUnread() && !isCounterMuted();
++        int flags = DialogHighlights.flags(true, busy, illgramUnreadHighlight, unread, illgramPinStripe, drawPin);
+         if (flags == 0) return;
+
+         if (illgramHighlightPaint == null) illgramHighlightPaint = new Paint();
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/IllgramFeatures.java b/TMessagesProj/src/main/java/org/telegram/ui/IllgramFeatures.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/IllgramFeatures.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/IllgramFeatures.java
+@@ -19,6 +19,17 @@
+                 && preferences().getBoolean("on." + key, SettingsRegistry.featureDefault(key));
+     }
+
++    /** 在视图挂载期间观察一个开关。持有返回的注销操作即可保留监听器的强引用。 */
++    public static Runnable observeSwitch(String key, Runnable changed) {
++        SharedPreferences prefs = preferences();
++        String name = "on." + key;
++        SharedPreferences.OnSharedPreferenceChangeListener listener = (source, entry) -> {
++            if (entry == null || name.equals(entry)) changed.run();
++        };
++        prefs.registerOnSharedPreferenceChangeListener(listener);
++        return () -> prefs.unregisterOnSharedPreferenceChangeListener(listener);
++    }
++
+     public static int value(String key, int fallback) {
+         return ApplicationLoader.applicationContext == null ? fallback : preferences().getInt("value." + key, fallback);
+     }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatAttachAlertDocumentLayout.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatAttachAlertDocumentLayout.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatAttachAlertDocumentLayout.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatAttachAlertDocumentLayout.java
+@@ -1115,13 +1115,45 @@ public class ChatAttachAlertDocumentLayout extends ChatAttachAlert.AttachAlertLa
+         });
+     }
+
++    private Runnable stopRecentObserver;
++
+     private boolean shouldHideRecentFiles() {
+         return !isSoundPicker && !allowMusic && org.telegram.ui.IllgramFeatures.on("hiderecentfiles");
+     }
+
++    private void refreshRecentFiles() {
++        if (stopRecentObserver == null || hideRecentFiles == shouldHideRecentFiles()) return;
++        if (listView != null && listView.isComputingLayout()) {
++            listView.post(this::refreshRecentFiles);
++            return;
++        }
++        // 只变更最近文件分区，不重开页面，不清除目录、搜索词或已选文件。
++        hideRecentFiles = shouldHideRecentFiles();
++        if (listAdapter != null) listAdapter.notifyDataSetChanged();
++    }
++
++    @Override
++    protected void onAttachedToWindow() {
++        super.onAttachedToWindow();
++        if (stopRecentObserver == null) {
++            stopRecentObserver = org.telegram.ui.IllgramFeatures.observeSwitch("hiderecentfiles", this::refreshRecentFiles);
++        }
++        refreshRecentFiles();
++    }
++
++    @Override
++    protected void onDetachedFromWindow() {
++        if (stopRecentObserver != null) {
++            stopRecentObserver.run();
++            stopRecentObserver = null;
++        }
++        super.onDetachedFromWindow();
++    }
++
+     @Override
+     public void onResume() {
+         super.onResume();
++        hideRecentFiles = shouldHideRecentFiles();
+         if (listAdapter != null) {
+             listAdapter.notifyDataSetChanged();
+         }

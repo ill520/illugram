@@ -1,0 +1,600 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java b/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
+@@ -1915,7 +1915,7 @@
+             }
+             long channelId = (Long) args[1];
+             ArrayList<Integer> markAsDeletedMessages = (ArrayList<Integer>) args[0];
+-            if (playingMessageObject != null) {
++            if (playingMessageObject != null && playingMessageObject.currentAccount == account) {
+                 if (channelId == playingMessageObject.messageOwner.peer_id.channel_id) {
+                     if (markAsDeletedMessages.contains(playingMessageObject.getId())) {
+                         cleanupPlayer(true, true);
+@@ -1924,7 +1924,7 @@
+             }
+             if (voiceMessagesPlaylist != null && !voiceMessagesPlaylist.isEmpty()) {
+                 MessageObject messageObject = voiceMessagesPlaylist.get(0);
+-                if (channelId == messageObject.messageOwner.peer_id.channel_id) {
++                if (messageObject.currentAccount == account && channelId == messageObject.messageOwner.peer_id.channel_id) {
+                     for (int a = 0; a < markAsDeletedMessages.size(); a++) {
+                         Integer key = markAsDeletedMessages.get(a);
+                         messageObject = voiceMessagesPlaylistMap.get(key);
+@@ -1937,7 +1937,7 @@
+             }
+         } else if (id == NotificationCenter.removeAllMessagesFromDialog) {
+             long did = (Long) args[0];
+-            if (playingMessageObject != null && playingMessageObject.getDialogId() == did) {
++            if (playingMessageObject != null && playingMessageObject.currentAccount == account && playingMessageObject.getDialogId() == did) {
+                 cleanupPlayer(false, true);
+             }
+         } else if (id == NotificationCenter.musicDidLoad) {
+@@ -2007,12 +2007,15 @@
+                 return;
+             }
+             if (voiceMessagesPlaylist != null && !voiceMessagesPlaylist.isEmpty()) {
+-                MessageObject messageObject = voiceMessagesPlaylist.get(0);
++                MessageObject first = voiceMessagesPlaylist.get(0);
+                 long did = (Long) args[0];
+-                if (did == messageObject.getDialogId()) {
++                if (account == first.currentAccount && did == first.getDialogId()) {
+                     ArrayList<MessageObject> arr = (ArrayList<MessageObject>) args[1];
+                     for (int a = 0; a < arr.size(); a++) {
+-                        messageObject = arr.get(a);
++                        MessageObject messageObject = arr.get(a);
++                        if (!sameVoiceDialog(first, messageObject) || voiceMessagesPlaylistMap.get(messageObject.getId()) != null) {
++                            continue;
++                        }
+                         if ((messageObject.isVoice() || messageObject.isRoundVideo()) && !messageObject.isVoiceOnce() && !messageObject.isRoundOnce() && (!voiceMessagesPlaylistUnread || messageObject.isContentUnread() && !messageObject.isOut())) {
+                             voiceMessagesPlaylist.add(messageObject);
+                             voiceMessagesPlaylistMap.put(messageObject.getId(), messageObject);
+@@ -2651,6 +2654,11 @@
+                         voiceMessagesPlaylistMap = null;
+                     }
+                 }
++                if (voiceMessagesPlaylist != null && index < voiceMessagesPlaylist.size()
++                        && !sameVoiceDialog(lastFile, voiceMessagesPlaylist.get(index))) {
++                    voiceMessagesPlaylist = null;
++                    voiceMessagesPlaylistMap = null;
++                }
+                 if (voiceMessagesPlaylist != null && index < voiceMessagesPlaylist.size()) {
+                     MessageObject nextVoiceMessage = voiceMessagesPlaylist.get(index);
+                     mgAutoAdvancing = true;
+@@ -2695,7 +2703,13 @@
+     }
+
+     private boolean isSamePlayingMessage(MessageObject messageObject) {
+-        return playingMessageObject != null && playingMessageObject.getDialogId() == messageObject.getDialogId() && playingMessageObject.getId() == messageObject.getId() && ((playingMessageObject.eventId == 0) == (messageObject.eventId == 0));
++        return sameVoiceDialog(playingMessageObject, messageObject) && playingMessageObject.getId() == messageObject.getId()
++                && ((playingMessageObject.eventId == 0) == (messageObject.eventId == 0));
++    }
++
++    private static boolean sameVoiceDialog(MessageObject first, MessageObject other) {
++        return first != null && other != null && first.currentAccount == other.currentAccount
++                && first.getDialogId() == other.getDialogId();
+     }
+
+     public boolean seekToProgress(MessageObject messageObject, float progress) {
+@@ -3182,8 +3196,10 @@
+         checkIsNextMusicFileDownloaded(playingMessageObject.currentAccount);
+     }
+
+-    private void checkIsNextVoiceFileDownloaded(int currentAccount) {
+-        if (voiceMessagesPlaylist == null || voiceMessagesPlaylist.size() < 2) {
++    private void checkIsNextVoiceFileDownloaded(MessageObject current) {
++        if (voiceMessagesPlaylist == null || voiceMessagesPlaylist.size() < 2
++                || !sameVoiceDialog(current, voiceMessagesPlaylist.get(0))
++                || current.getId() != voiceMessagesPlaylist.get(0).getId()) {
+             return;
+         }
+         // Preload the message auto-play will actually move on to, past any of your own it skips.
+@@ -3192,6 +3208,10 @@
+             return;
+         }
+         MessageObject nextAudio = voiceMessagesPlaylist.get(next);
++        if (!sameVoiceDialog(current, nextAudio)) {
++            return;
++        }
++        int currentAccount = current.currentAccount;
+         File file = null;
+         if (nextAudio.messageOwner.attachPath != null && nextAudio.messageOwner.attachPath.length() > 0) {
+             file = new File(nextAudio.messageOwner.attachPath);
+@@ -3246,20 +3266,30 @@
+     }
+
+     public void setVoiceMessagesPlaylist(ArrayList<MessageObject> playlist, boolean unread) {
+-        voiceMessagesPlaylist = playlist != null ? new ArrayList<>(playlist) : null;
+-        if (voiceMessagesPlaylist != null) {
+-            voiceMessagesPlaylistUnread = unread;
+-            voiceMessagesPlaylistMap = new SparseArray<>();
+-            for (int a = 0; a < voiceMessagesPlaylist.size(); a++) {
+-                MessageObject messageObject = voiceMessagesPlaylist.get(a);
+-                voiceMessagesPlaylistMap.put(messageObject.getId(), messageObject);
+-            }
+-            // playMessage() runs before the playlist is set, so its preload saw no playlist.
+-            // Only when skipping is on, so nothing changes otherwise.
+-            if (IllgramVoiceQueue.enabled()
+-                    && !voiceMessagesPlaylist.isEmpty() && isSamePlayingMessage(voiceMessagesPlaylist.get(0))) {
+-                checkIsNextVoiceFileDownloaded(playingMessageObject.currentAccount);
+-            }
++        voiceMessagesPlaylist = null;
++        voiceMessagesPlaylistMap = null;
++        if (playlist == null || playingMessageObject == null) {
++            return;
++        }
++        // 搜索可能给出多个聊天的结果。从实际点播项开始，只为这一账号和聊天建立索引。
++        for (int a = 0; a < playlist.size(); a++) {
++            MessageObject message = playlist.get(a);
++            if (voiceMessagesPlaylist == null) {
++                if (!isSamePlayingMessage(message)) {
++                    continue;
++                }
++                voiceMessagesPlaylist = new ArrayList<>();
++                voiceMessagesPlaylistMap = new SparseArray<>();
++                voiceMessagesPlaylistUnread = unread;
++                message = playingMessageObject;
++            } else if (!sameVoiceDialog(playingMessageObject, message) || voiceMessagesPlaylistMap.get(message.getId()) != null) {
++                continue;
++            }
++            voiceMessagesPlaylist.add(message);
++            voiceMessagesPlaylistMap.put(message.getId(), message);
++        }
++        if (voiceMessagesPlaylist != null && IllgramVoiceQueue.enabled()) {
++            checkIsNextVoiceFileDownloaded(playingMessageObject);
+         }
+     }
+
+@@ -3873,7 +3903,7 @@
+         if (messageObject.isMusic()) {
+             checkIsNextMusicFileDownloaded(messageObject.currentAccount);
+         } else {
+-            checkIsNextVoiceFileDownloaded(messageObject.currentAccount);
++            checkIsNextVoiceFileDownloaded(messageObject);
+         }
+         if (currentAspectRatioFrameLayout != null) {
+             isDrawingWasReady = false;
+@@ -4496,7 +4526,7 @@
+         if (audioPlayer == null && videoPlayer == null || messageObject == null || playingMessageObject == null) {
+             return false;
+         }
+-        if (playingMessageObject.eventId != 0 && playingMessageObject.eventId == messageObject.eventId) {
++        if (playingMessageObject.eventId != 0 && playingMessageObject.eventId == messageObject.eventId && sameVoiceDialog(playingMessageObject, messageObject)) {
+             return !downloadingCurrentMessage;
+         }
+         if (isSamePlayingMessage(messageObject)) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+@@ -25043,6 +25043,24 @@
+         }
+     }
+
++    static MessageObject findVoiceTranscriptionMessage(ArrayList<MessageObject> messages, int account, MessageObject source, long transcriptionId) {
++        // 离线结果编号为 0 或模型标记。只有未附原消息的服务端更新才能单靠正编号定位。
++        if (messages == null || (source == null ? transcriptionId <= 0 : source.currentAccount != account)) {
++            return null;
++        }
++        for (MessageObject candidate : messages) {
++            if (candidate == null || candidate.messageOwner == null || candidate.currentAccount != account) {
++                continue;
++            }
++            if (source == null ? candidate.messageOwner.voiceTranscriptionId == transcriptionId
++                    : source == candidate || source.getId() != 0 && source.getId() == candidate.getId()
++                            && source.getDialogId() == candidate.getDialogId()) {
++                return candidate;
++            }
++        }
++        return null;
++    }
++
+     private void didReceivedNotification5(int id, int account, final Object... args) {
+         if (id == NotificationCenter.messagePlayingProgressDidChanged) {
+             Integer mid = (Integer) args[0];
+@@ -25290,14 +25308,8 @@
+                 } else {
+                     messages = ChatActivity.this.messages;
+                 }
+-                if (messages != null && !messages.contains(messageObject) && args.length > 1 && args[1] != null) {
+-                    for (int a = 0; a < messages.size(); ++a) {
+-                        if (messages.get(a) != null && messages.get(a).messageOwner != null && (messages.get(a).messageOwner.voiceTranscriptionId == transcriptionId || messageObject != null && messageObject.getId() == messages.get(a).getId() && messageObject.getDialogId() == messages.get(a).getDialogId())) {
+-                            messageObject = messages.get(a);
+-                            break;
+-                        }
+-                    }
+-                }
++                messageObject = account == currentAccount
++                        ? findVoiceTranscriptionMessage(messages, account, messageObject, transcriptionId) : null;
+                 if (messageObject != null) {
+                     if (transcriptionText != null && messageObject.messageOwner != null) {
+                         messageObject.messageOwner.voiceTranscription = transcriptionText;
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/FileLoaderPriorityQueue.java b/TMessagesProj/src/main/java/org/telegram/messenger/FileLoaderPriorityQueue.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/FileLoaderPriorityQueue.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/FileLoaderPriorityQueue.java
+@@ -67,6 +67,8 @@
+         }
+         if (allOperations.remove(operation)) {
+             operation.cancel();
++            // 取消时已从队列移除，迟到的失败通知不能再触发重排。
++            checkLoadingOperations();
+         }
+     }
+
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java b/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java
+@@ -357,10 +357,15 @@
+             }
+             uploadSizes.remove(location);
+             if (operation != null) {
+-                uploadOperationPathsEnc.remove(location);
+-                uploadOperationQueue.remove(operation);
+-                uploadSmallOperationQueue.remove(operation);
+-                operation.cancel();
++                if (uploadOperationQueue.remove(operation) || uploadSmallOperationQueue.remove(operation)) {
++                    // 等待项尚未占用上传名额，也没有打开文件。
++                    (enc ? uploadOperationPathsEnc : uploadOperationPaths).remove(location, operation);
++                    if (delegate != null) {
++                        delegate.fileDidFailedUpload(location, enc);
++                    }
++                } else {
++                    operation.cancel();
++                }
+             }
+         });
+     }
+@@ -438,10 +443,8 @@
+                 @Override
+                 public void didFinishUploadingFile(final FileUploadOperation operation, final TLRPC.InputFile inputFile, final TLRPC.InputEncryptedFile inputEncryptedFile, final byte[] key, final byte[] iv) {
+                     fileLoaderQueue.postRunnable(() -> {
+-                        if (encrypted) {
+-                            uploadOperationPathsEnc.remove(location);
+-                        } else {
+-                            uploadOperationPaths.remove(location);
++                        if (!(encrypted ? uploadOperationPathsEnc : uploadOperationPaths).remove(location, operation)) {
++                            return;
+                         }
+                         if (small) {
+                             currentUploadSmallOperationsCount--;
+@@ -471,10 +474,8 @@
+                 @Override
+                 public void didFailedUploadingFile(final FileUploadOperation operation) {
+                     fileLoaderQueue.postRunnable(() -> {
+-                        if (encrypted) {
+-                            uploadOperationPathsEnc.remove(location);
+-                        } else {
+-                            uploadOperationPaths.remove(location);
++                        if (!(encrypted ? uploadOperationPathsEnc : uploadOperationPaths).remove(location, operation)) {
++                            return;
+                         }
+                         if (delegate != null) {
+                             delegate.fileDidFailedUpload(location, encrypted);
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/FileUploadOperation.java b/TMessagesProj/src/main/java/org/telegram/messenger/FileUploadOperation.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/FileUploadOperation.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/FileUploadOperation.java
+@@ -56,7 +56,7 @@
+     private ArrayList<byte[]> freeRequestIvs;
+     private int requestNum;
+     private String uploadingFilePath;
+-    private int state;
++    private volatile int state;
+     private byte[] readBuffer;
+     private FileUploadOperationDelegate delegate;
+     public final SparseIntArray requestTokens = new SparseIntArray();
+@@ -193,7 +193,7 @@
+     }
+
+     public void cancel() {
+-        if (state == 3) {
++        if (state != 1) {
+             return;
+         }
+         state = 2;
+@@ -215,6 +215,7 @@
+             preferences.edit().remove(fileKey + "_time").
+                     remove(fileKey + "_size").
+                     remove(fileKey + "_uploaded").
++                    remove(fileKey + "_chunk").
+                     remove(fileKey + "_id").
+                     remove(fileKey + "_iv").
+                     remove(fileKey + "_key").
+@@ -268,6 +269,7 @@
+         SharedPreferences.Editor editor = preferences.edit();
+         editor.putInt(fileKey + "_time", uploadStartTime);
+         editor.putLong(fileKey + "_size", totalFileSize);
++        editor.putInt(fileKey + "_chunk", uploadChunkSize);
+         editor.putLong(fileKey + "_id", currentFileId);
+         editor.remove(fileKey + "_uploaded");
+         if (isEncrypted) {
+@@ -388,7 +390,10 @@
+                             rewrite = true;
+                         }
+                     }
+-                    if (!rewrite && date != 0) {
++                    // 老断点没有分片规格，或分片大小变化时，不复用旧文件号和片号。
++                    if (!rewrite && date > 0 && date <= uploadStartTime && currentFileId != 0
++                            && preferences.getInt(fileKey + "_chunk", 0) == uploadChunkSize
++                            && uploadedSize > 0 && uploadedSize < totalFileSize && uploadedSize % uploadChunkSize == 0) {
+                         if (isBigFile && date < uploadStartTime - 60 * 60 * 24) {
+                             date = 0;
+                         } else if (!isBigFile && date < uploadStartTime - 60 * 60 * 1.5f) {
+@@ -439,6 +444,8 @@
+                             } else {
+                                 rewrite = true;
+                             }
++                        } else {
++                            rewrite = true;
+                         }
+                     } else {
+                         rewrite = true;
+@@ -447,6 +454,7 @@
+                     rewrite = true;
+                 }
+                 if (rewrite) {
++                    stream.seek(0);
+                     if (isEncrypted) {
+                         iv = new byte[32];
+                         key = new byte[32];
+@@ -569,7 +577,8 @@
+         currentPartNum++;
+         currentUploadRequetsCount++;
+         final int requestNumFinal = requestNum++;
+-        final long currentRequestBytesOffset = currentRequestPartNum + currentRequestBytes;
++        // 固定为发送本片时的结束偏移，回包可能乱序，届时读指针已向前移动。
++        final long currentRequestBytesOffset = readBytesCount;
+         final int requestSize = finalRequest.getObjectSize() + 4;
+         final int currentOperationGuid = operationGuid;
+
+@@ -619,10 +628,10 @@
+             }
+             requestTokens.delete(requestNumFinal);
+             AndroidUtilities.runOnUIThread(() -> uiRequestTokens.remove((Integer) requestToken[0]));
++            if (state != 1) {
++                return;
++            }
+             if (response instanceof TLRPC.TL_boolTrue) {
+-                if (state != 1) {
+-                    return;
+-                }
+                 uploadedBytesCount += currentRequestBytes;
+                 long size;
+                 if (estimatedSize != 0) {
+@@ -690,7 +699,10 @@
+                                 cachedResults.remove(lastSavedPartNum);
+                                 lastSavedPartNum++;
+                             }
+-                            if (fileKey != null && (isBigFile && offsetToSave % (1024 * 1024) == 0 || !isBigFile && saveInfoTimes == 0)) {
++                            // 补齐缺口时可能一次跨过多个整 MiB，按连续确认位置决定是否写入。
++                            if (fileKey != null && offsetToSave > 0 && offsetToSave < totalFileSize && offsetToSave % uploadChunkSize == 0
++                                    && (isBigFile ? (offsetToSave >> 20) > (preferences.getLong(fileKey + "_uploaded", 0) >> 20)
++                                                  : saveInfoTimes == 0)) {
+                                 SharedPreferences.Editor editor = preferences.edit();
+                                 editor.putLong(fileKey + "_uploaded", offsetToSave);
+                                 if (isEncrypted) {
+@@ -698,6 +710,7 @@
+                                 }
+                                 editor.commit();
+                             }
++                            saveInfoTimes++;
+                         } else {
+                             UploadCachedResult result = new UploadCachedResult();
+                             result.bytesOffset = currentRequestBytesOffset;
+@@ -707,7 +720,6 @@
+                             }
+                             cachedResults.put(currentRequestPartNum, result);
+                         }
+-                        saveInfoTimes++;
+                     }
+                     startUploadRequests();
+                 }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MediaDataController.java b/TMessagesProj/src/main/java/org/telegram/messenger/MediaDataController.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MediaDataController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MediaDataController.java
+@@ -8147,6 +8147,7 @@
+             boolean sameDraft;
+             if (currentDraft != null) {
+                 sameDraft = (currentDraft.message.equals(draftMessage.message)
++                    && draftEntitiesEqual(currentDraft.entities, draftMessage.entities)
+                     && replyToEquals(currentDraft.reply_to, draftMessage.reply_to)
+                     && suggestedPostEquals(currentDraft.suggested_post, draftMessage.suggested_post)
+                     && richMessageEquals(currentDraft.rich_message, draftMessage.rich_message)
+@@ -8202,7 +8203,7 @@
+         if ((a == null) != (b == null)) {
+             return false;
+         }
+-        if (AmountUtils.Amount.equals(a.price, b.price) || a.schedule_date != b.schedule_date) {
++        if (!AmountUtils.Amount.equals(a.price, b.price) || a.schedule_date != b.schedule_date) {
+             return false;
+         }
+         if (a.accepted != b.accepted || a.rejected != b.rejected) {
+@@ -8210,6 +8211,28 @@
+         }
+
+         return true;
++    }
++
++    // 与草稿保存使用同一种表示，涵盖链接、提及、表情、引用折叠和日期样式等附带内容。
++    private static boolean draftEntitiesEqual(ArrayList<TLRPC.MessageEntity> a, ArrayList<TLRPC.MessageEntity> b) {
++        if (a == b) return true;
++        if (a == null || b == null || a.size() != b.size()) return false;
++        if (a.isEmpty()) return true;
++        SerializedData left = new SerializedData();
++        SerializedData right = new SerializedData();
++        try {
++            for (int i = 0; i < a.size(); i++) {
++                a.get(i).serializeToStream(left);
++                b.get(i).serializeToStream(right);
++            }
++            return Arrays.equals(left.toByteArray(), right.toByteArray());
++        } catch (RuntimeException e) {
++            FileLog.e(e);
++            return false;
++        } finally {
++            left.cleanup();
++            right.cleanup();
++        }
+     }
+
+     private static boolean richMessageEquals(TL_iv.RichMessage a, TL_iv.RichMessage b) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+@@ -14781,7 +14781,18 @@
+         preview.addView(cell, LayoutHelper.createFrame(76, 78, Gravity.CENTER));
+         AlertDialog.Builder prompt = new AlertDialog.Builder(getParentActivity(), themeDelegate);
+         prompt.setTitle(zh ? "发送这张贴纸？" : "Send this sticker?");
+-        prompt.setMessage(DialogObject.getDialogTitle(currentUser != null ? currentUser : currentChat));
++        String recipient = DialogObject.getDialogTitle(currentUser != null ? currentUser : currentChat);
++        // 问候贴纸直接发送，不触发转发栏。其余入口只统计仍在列表中且已勾选的消息。
++        if (payment != null && messagePreviewParams != null && messagePreviewParams.forwardMessages != null) {
++            ArrayList<MessageObject> selected = new ArrayList<>();
++            messagePreviewParams.forwardMessages.getSelectedMessages(selected);
++            int count = selected.size();
++            if (count > 0) {
++                String hint = org.fluxgram.ui.UiText.suffix(count, "\n同时转发 %d 条消息", "\nAlso forwarding %d message", "\nAlso forwarding %d messages");
++                recipient += String.format(Locale.ROOT, hint, count);
++            }
++        }
++        prompt.setMessage(recipient);
+         prompt.setView(preview);
+         prompt.setNegativeButton(zh ? "取消" : "Cancel", null);
+         final java.util.concurrent.atomic.AtomicBoolean confirmed = new java.util.concurrent.atomic.AtomicBoolean();
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java
+@@ -12442,7 +12442,7 @@
+                         }
+                     }
+                 }
+-                SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(audioToSend, null, audioToSendPath, dialog_id, replyingMessageObject, getThreadMessage(), null, null, null, null, notify, scheduleDate, 0, voiceOnce ? 0x7FFFFFFF : 0, null, null, false);
++                SendMessagesHelper.SendMessageParams params = SendMessagesHelper.SendMessageParams.of(audioToSend, null, audioToSendPath, dialog_id, replyingMessageObject, getThreadMessage(), null, null, null, null, notify, scheduleDate, scheduleRepeatPeriod, voiceOnce ? 0x7FFFFFFF : 0, null, null, false);
+                 params.sendMessageChatArguments = parentFragment != null ? parentFragment.getMessageChatSendParams() : null;
+                 params.effect_id = effectId;
+                 params.payStars = payStars;
+@@ -17659,7 +17659,7 @@
+                     }
+                     setStickersExpanded(false, true, false);
+                 }
+-                ChatActivityEnterView.this.onStickerSelected(sticker, query, parent, sendAnimationData, false, notify, scheduleDate, 0);
++                ChatActivityEnterView.this.onStickerSelected(sticker, query, parent, sendAnimationData, false, notify, scheduleDate, scheduleRepeatPeriod);
+                 if (DialogObject.isEncryptedDialog(dialog_id) && MessageObject.isGifDocument(sticker)) {
+                     accountInstance.getMessagesController().saveGif(parent, sticker);
+                 }
+@@ -18315,7 +18315,7 @@
+                     final TL_stories.StoryItem storyItem = delegate != null ? delegate.getReplyToStory() : null;
+                     SendMessagesHelper.getInstance(currentAccount).sendSticker(sticker, query, dialog_id, replyingMessageObject, getThreadMessage(), storyItem, replyingQuote, sendAnimationData, notify, scheduleDate, scheduleRepeatPeriod, parent instanceof TLRPC.TL_messages_stickerSet, parent, parentFragment != null ? parentFragment.getMessageChatSendParams() : null, stars, getSendMonoForumPeerId(), getSendMessageSuggestionParams());
+                     if (delegate != null) {
+-                        delegate.onMessageSend(null, true, scheduleDate, 0, 0);
++                        delegate.onMessageSend(null, notify, scheduleDate, scheduleRepeatPeriod, 0);
+                     }
+                     if (clearsInputField) {
+                         setFieldText("");
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/EmojiView.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/EmojiView.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/EmojiView.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/EmojiView.java
+@@ -561,7 +561,7 @@
+
+         @Override
+         public void sendSticker(TLRPC.Document sticker, String query, Object parent, boolean notify, int scheduleDate, int scheduleRepeatPeriod) {
+-            delegate.onStickerSelected(null, sticker, query, parent, null, notify, scheduleDate, 0);
++            delegate.onStickerSelected(null, sticker, query, parent, null, notify, scheduleDate, scheduleRepeatPeriod);
+         }
+
+         @Override
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgChatGhostController.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgChatGhostController.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgChatGhostController.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgChatGhostController.java
+@@ -82,7 +82,8 @@
+         int lo = Integer.MAX_VALUE, hi = 0;
+         Set<Integer> present = new HashSet<>();
+         for (MessageObject m : host.messages) {
+-            if (m == null || m.type < 0 || m.getId() <= 0) continue;
++            // 迁移前的旧群和当前超级群共用列表，消息编号只在各自会话内去重。
++            if (m == null || m.type < 0 || m.getId() <= 0 || m.getDialogId() != host.getDialogId()) continue;
+             present.add(m.getId());
+             if (m.mgDeletedGhost) continue;
+             lo = Math.min(lo, m.getId());
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgUrlCleaner.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgUrlCleaner.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgUrlCleaner.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgUrlCleaner.java
+@@ -98,11 +98,7 @@
+      * of unrelated sites use it as a real parameter, so stripping it everywhere
+      * silently corrupted links.
+      *
+-     * A key containing a dot matches that host and its subdomains. A key with
+-     * no dot matches the second-level label, for sites spread over many TLDs
+-     * (amazon.co.uk, google.de). The latter also matches a third-party host
+-     * carrying that label, which is acceptable for a rule that only drops
+-     * query parameters.
++     * 只匹配已列出的站点和它们的子域。第三方主机名中的同名单词不是站点身份。
+      */
+     private static final Map<String, Rules> HOST_RULES = new LinkedHashMap<>();
+
+@@ -128,19 +124,34 @@
+         // th and psc select a product variant, so they stay.
+         host(new Rules("tag", "ref", "ref_", "pd_rd_", "pf_rd_", "qid", "sr", "_encoding",
+                 "linkCode", "creative", "creativeASIN", "ascsubtag", "dib", "dib_tag",
+-                "content-id", "sp_csd"), "amazon");
++                "content-id", "sp_csd"), "amazon.com", "amazon.ca", "amazon.com.mx", "amazon.com.br",
++                "amazon.co.uk", "amazon.de", "amazon.fr", "amazon.it", "amazon.es", "amazon.nl",
++                "amazon.se", "amazon.pl", "amazon.com.be", "amazon.ie", "amazon.com.tr", "amazon.co.jp",
++                "amazon.in", "amazon.sg", "amazon.com.au", "amazon.ae", "amazon.sa", "amazon.eg",
++                "amazon.co.za", "amazon.cn");
+         host(new Rules("aff_", "algo_pvid", "algo_expid", "btsid", "ws_ab_test", "pdp_npi",
+                 "curPageLogUid", "gatewayAdapt", "terminal_id"), "aliexpress.com");
+         host(new Rules("trk", "trkInfo", "midToken", "midSig", "eBP", "refId",
+                 "originalSubdomain"), "linkedin.com");
+         host(new Rules("ved", "ei", "oq", "gs_lcp", "gs_lcrp", "gs_lp", "sca_esv", "sclient",
+-                "sourceid", "usg", "uact", "cad", "aqs"), "google");
++                "sourceid", "usg", "uact", "cad", "aqs"), "google.com", "google.ca", "google.com.mx",
++                "google.com.br", "google.com.ar", "google.cl", "google.com.co", "google.com.pe",
++                "google.co.uk", "google.ie", "google.de", "google.fr", "google.it", "google.es",
++                "google.nl", "google.be", "google.at", "google.ch", "google.pt", "google.dk",
++                "google.fi", "google.no", "google.se", "google.pl", "google.cz", "google.gr",
++                "google.hu", "google.ro", "google.com.tr", "google.com.ua", "google.ru",
++                "google.com.hk", "google.com.tw", "google.cn", "google.co.jp", "google.co.kr",
++                "google.co.in", "google.com.sg", "google.com.my", "google.co.id", "google.co.th",
++                "google.com.vn", "google.com.ph", "google.com.au", "google.co.nz", "google.ae",
++                "google.com.sa", "google.co.il", "google.com.eg", "google.co.za");
+         host(new Rules("guccounter", "guce_referrer", "guce_referrer_sig"), "yahoo.com");
+         host(new Rules("spm_id_from", "vd_source", "from_source", "share_source", "share_medium",
+                 "share_plat", "share_session_id", "unique_k", "buvid", "from_spmid"),
+                 "bilibili.com", "b23.tv");
+         host(new Rules("_trkparms", "_trksid", "_from", "mkcid", "mkrid", "campid", "toolid",
+-                "customid", "mkevt"), "ebay");
++                "customid", "mkevt"), "ebay.com", "ebay.ca", "ebay.co.uk", "ebay.ie", "ebay.de",
++                "ebay.fr", "ebay.es", "ebay.it", "ebay.at", "ebay.ch", "ebay.nl", "ebay.be", "ebay.pl",
++                "ebay.com.au", "ebay.com.hk", "ebay.com.sg", "ebay.com.my", "ebay.ph", "ebay.co.jp");
+         host(new Rules("click_key", "click_sum", "ref", "frs", "organic_search_click"), "etsy.com");
+         host(new Rules("source", "sk"), "medium.com");
+         host(new Rules("at_"), "bbc.com", "bbc.co.uk");
+@@ -157,13 +168,12 @@
+         if (host == null) {
+             return null;
+         }
+-        final String dotted = "." + host.toLowerCase();
++        String name = host.toLowerCase(java.util.Locale.ROOT);
++        if (name.endsWith(".")) name = name.substring(0, name.length() - 1);
++        final String dotted = "." + name;
+         for (Map.Entry<String, Rules> entry : HOST_RULES.entrySet()) {
+             final String key = entry.getKey();
+-            final boolean hit = key.indexOf('.') < 0
+-                    ? dotted.contains("." + key + ".")
+-                    : dotted.endsWith("." + key);
+-            if (hit) {
++            if (dotted.endsWith("." + key)) {
+                 return entry.getValue();
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java
+@@ -15729,6 +15729,10 @@
+
+                 deleteFromDownloadQueue(idsToDelete, true);
+                 AndroidUtilities.runOnUIThread(() -> getFileLoader().cancelLoadFiles(namesToDelete));
++                if (messages instanceof org.telegram.ui.PrivateRecalls.RemoteIds) {
++                    ((org.telegram.ui.PrivateRecalls.RemoteIds) messages).deferCleanup(filesToDelete,
++                            deferred -> getFileLoader().deleteFiles(deferred, 0));
++                }
+                 getFileLoader().deleteFiles(filesToDelete, 0);
+
+                 // Mercurygram: a folder badge counts dialogs, so it can only move when one of

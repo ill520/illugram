@@ -1,0 +1,31 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+@@ -1294,4 +1294,5 @@
+     public final static int OPTION_EDIT_TODO = 109;
+     public final static int OPTION_ADD_TO_TODO = 110;
++    public final static int OPTION_ILLGRAM_TASK = 20741;
+
+     public final static int OPTION_SUGGESTION_EDIT_PRICE = 111;
+@@ -36122,4 +36123,7 @@
+                 break;
+             }
++            case OPTION_ILLGRAM_TASK:
++                IllgramTasks.add(this, selectedObject);
++                break;
+             case OPTION_WELCOME_REVERT:
+                 getMessagesController().revertWelcomeEphemeralMessage(selectedObject);
+@@ -48029,7 +48033,13 @@
+             options.add(sendMoneyIndex, OPTION_SEND_MONEY);
+             icons.add(sendMoneyIndex, R.drawable.ic_gram);
+         }
+
++        if (IllgramTasks.canAdd(this, selectedObject)) {
++            items.add(IllgramTasks.addLabel());
++            options.add(OPTION_ILLGRAM_TASK);
++            icons.add(R.drawable.iv_todo);
++        }
++
+         if (showWelcomeMessageRevertOption(primaryMessage)) {
+             items.add(getString(R.string.WelcomeMessageRevert));
+             options.add(OPTION_WELCOME_REVERT);

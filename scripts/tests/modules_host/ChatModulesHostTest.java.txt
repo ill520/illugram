@@ -1,0 +1,423 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+package org.telegram.ui;
+
+import static org.junit.Assert.*;
+import static org.robolectric.util.ReflectionHelpers.*;
+
+import android.app.Activity;
+import android.os.Bundle;
+import android.view.View;
+import com.google.gson.internal.UnsafeAllocator;
+import it.belloworld.mercurygram.HiddenAccountHelper;
+import java.util.Calendar;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
+import org.telegram.messenger.AccountSlots;
+import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.ContactsController;
+import org.telegram.messenger.MessageObject;
+import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.SharedConfig;
+import org.telegram.messenger.UserConfig;
+import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.Components.ChatActivityEnterView;
+import org.telegram.ui.Components.MentionsContainerView;
+import org.telegram.ui.Components.MessagePreviewView;
+
+/** 对整体联编后的页面执行真实判断，截获编辑器与导航入口，不发起请求。 */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34, manifest = Config.NONE, application = android.app.Application.class,
+        shadows = ChatModulesHostTest.Editor.class)
+public class ChatModulesHostTest {
+    private static final long OWNER = 701L;
+    private static Activity activity;
+    private static Controller controller;
+    private static UserConfig account;
+    private Chat chat;
+    private Home home;
+    private Input input;
+    private MessageObject message;
+
+    @Implements(value = ChatActivity.class, isInAndroidSdk = false)
+    public static class Editor {
+        static Bundle opened;
+        static MessageObject edited;
+        @Implementation protected void __constructor__(Bundle args) { opened = args; }
+        @Implementation protected void startEditingMessageObject(MessageObject target) { edited = target; }
+    }
+
+    static class Controller extends MessagesController {
+        boolean frozen;
+        long stars;
+        Controller() { super(0); }
+        @Override public boolean isFrozen() { return frozen; }
+        @Override public long getSendPaidMessagesStars(long dialog) { return stars; }
+    }
+
+    static class Input extends ChatActivityEnterView {
+        boolean draft;
+        Input() { super(null, null, null, true); }
+        @Override public boolean hasText() { return draft; }
+        @Override public int getVisibility() { return View.VISIBLE; }
+    }
+
+    static class Chat extends ChatActivity {
+        Chat() { super(new Bundle()); }
+        @Override public Activity getParentActivity() { return activity; }
+        @Override public MessagesController getMessagesController() { return controller; }
+        @Override public UserConfig getUserConfig() { return account; }
+    }
+
+    static class Home extends DialogsActivity {
+        boolean refuse;
+        int navigations;
+        Home() { super(new Bundle()); }
+        @Override public Activity getParentActivity() { return activity; }
+        @Override public UserConfig getUserConfig() { return account; }
+        @Override public boolean presentFragment(BaseFragment page) {
+            assertTrue(page instanceof ChatActivity);
+            navigations++;
+            return !refuse;
+        }
+    }
+
+    private static <T> T allocate(Class<T> cls) throws Exception {
+        return UnsafeAllocator.INSTANCE.newInstance(cls);
+    }
+
+    @Before public void prepare() throws Exception {
+        new it.belloworld.mercurygram.ModulesHostTest().context();
+        IllgramFeatures.preferences().edit().clear().commit();
+        SharedConfig.appLocked = SharedConfig.isWaitingForPasscodeEnter = false;
+        UserConfig.selectedAccount = 0;
+        account = UserConfig.getInstance(0);
+        TLRPC.User self = new TLRPC.TL_user();
+        self.id = OWNER;
+        setField(account, "currentUser", self);
+        activity = allocate(Activity.class);
+        controller = allocate(Controller.class);
+        home = allocate(Home.class);
+        // 正常构造才能安装 Robolectric 的编辑入口，宿主页面在手势时已恢复。
+        chat = new Chat();
+        setField(chat, "isPaused", false);
+        input = allocate(Input.class);
+        setField(home, "actionBar", allocate(ActionBar.class));
+        setField(chat, "actionBar", allocate(ActionBar.class));
+        setField(chat, "mentionContainer", allocate(MentionsContainerView.class));
+        setField(chat, "chatActivityEnterView", input);
+        setField(chat, "dialog_id", OWNER);
+        message = allocate(MessageObject.class);
+        message.type = MessageObject.TYPE_TEXT;
+        message.messageOwner = new TLRPC.TL_message();
+        message.messageOwner.id = 17;
+        message.messageOwner.out = true;
+        message.messageOwner.message = "合成文字";
+        message.messageOwner.dialog_id = OWNER;
+        message.messageOwner.from_id = new TLRPC.TL_peerUser();
+        message.messageOwner.from_id.user_id = OWNER;
+        message.messageOwner.peer_id = new TLRPC.TL_peerUser();
+        message.messageOwner.peer_id.user_id = OWNER;
+        Editor.edited = null;
+        Editor.opened = null;
+    }
+
+    private boolean begin() {
+        return callInstanceMethod(chat, "beginIllgramSwipeEdit", ClassParameter.from(MessageObject.class, message));
+    }
+
+    private boolean release() {
+        return callInstanceMethod(chat, "tryIllgramSwipeEdit", ClassParameter.from(MessageObject.class, message));
+    }
+
+    private boolean saved() {
+        return callInstanceMethod(home, "openIllgramSavedMessages");
+    }
+
+    // 第二批只提供合成的页面层级、成员和联系人索引，不初始化真实账号服务。
+    static class TopPage extends Chat {
+        @Override public boolean isLastFragment() { return true; }
+    }
+
+    static class Directory extends Controller {
+        TLRPC.User peer;
+        TLRPC.UserFull info;
+        @Override public TLRPC.User getUser(Long id) { return peer; }
+        @Override public TLRPC.UserFull getUserFull(long id) { return info; }
+    }
+
+    static class Contacts extends ContactsController {
+        boolean listed;
+        Contacts() { super(0); }
+        @Override public boolean isContact(long id) { return listed; }
+    }
+
+    private Directory directory() throws Exception {
+        Directory directory = allocate(Directory.class);
+        directory.peer = new TLRPC.TL_user();
+        directory.peer.id = 702L;
+        directory.peer.first_name = "合成成员";
+        directory.info = new TLRPC.TL_userFull();
+        directory.info.id = directory.peer.id;
+        controller = directory;
+        return directory;
+    }
+
+    private Object locate() throws Exception {
+        java.lang.reflect.Constructor<?> constructor = Class.forName("org.telegram.ui.ChatActivity$IllgramLocate")
+                .getDeclaredConstructor(ChatActivity.class, MessageObject.class);
+        constructor.setAccessible(true);
+        return constructor.newInstance(chat, message);
+    }
+
+    @Test public void locateRechecksSenderAndGroup() throws Exception {
+        Directory directory = directory();
+        TLRPC.Chat group = new TLRPC.TL_chat();
+        group.id = 42L;
+        setField(chat, "currentChat", group);
+        setField(chat, "dialog_id", -group.id);
+        message.messageOwner.dialog_id = -group.id;
+        message.messageOwner.peer_id = new TLRPC.TL_peerChat();
+        message.messageOwner.peer_id.chat_id = group.id;
+        message.messageOwner.out = false;
+        message.messageOwner.from_id.user_id = directory.peer.id;
+        Object menu = locate();
+        assertNull(callInstanceMethod(menu, "sender"));
+        IllgramFeatures.enable("findsender", true);
+        assertSame(directory.peer, callInstanceMethod(menu, "sender"));
+        group.left = true;
+        assertNull(callInstanceMethod(menu, "sender"));
+        group.left = false;
+        message.messageOwner.flags |= TLRPC.MESSAGE_FLAG_FWD;
+        message.messageOwner.fwd_from = new TLRPC.TL_messageFwdHeader();
+        assertNull(callInstanceMethod(menu, "sender"));
+        message.messageOwner.fwd_from = null;
+        message.messageOwner.from_id.user_id++;
+        assertNull(callInstanceMethod(menu, "sender"));
+    }
+
+    @Test public void locateUsesLocalDayAndRespectsPendingScroll() throws Exception {
+        Calendar local = Calendar.getInstance();
+        local.clear();
+        local.set(2026, Calendar.JUNE, 15, 13, 25);
+        message.messageOwner.date = (int) (local.getTimeInMillis() / 1000);
+        Object menu = locate();
+        assertEquals(0, (int) callInstanceMethod(menu, "day"));
+        IllgramFeatures.enable("daystart", true);
+        local.set(2026, Calendar.JUNE, 15, 0, 0);
+        assertEquals(local.getTimeInMillis() / 1000, (int) callInstanceMethod(menu, "day"));
+        setField(chat, "postponedScrollToLastMessageQueryIndex", 1);
+        assertEquals(0, (int) callInstanceMethod(menu, "day"));
+        setField(chat, "postponedScrollToLastMessageQueryIndex", 0);
+        setField(chat, "reversed", true);
+        assertEquals(0, (int) callInstanceMethod(menu, "day"));
+    }
+
+    private boolean noteAvailable() {
+        return callInstanceMethod(chat, "illgramNoteAvailable");
+    }
+
+    @Test public void localNotesRecheckContactsAndAccountVisibility() throws Exception {
+        Directory directory = directory();
+        Contacts contacts = allocate(Contacts.class);
+        AccountSlots<MessagesController> controllers = getStaticField(MessagesController.class, "Instance");
+        AccountSlots<ContactsController> indexes = getStaticField(ContactsController.class, "Instance");
+        MessagesController oldController = controllers.get(0);
+        ContactsController oldIndex = indexes.get(0);
+        boolean loaded = account.isConfigLoaded();
+        boolean paused = ApplicationLoader.mainInterfacePaused;
+        android.content.SharedPreferences flags = RuntimeEnvironment.getApplication().getSharedPreferences("mainconfig", 0);
+        try (var screen = Robolectric.buildActivity(Activity.class).setup()) {
+            activity = screen.get();
+            controllers.put(0, directory);
+            indexes.put(0, contacts);
+            setField(account, "configLoaded", true);
+            ApplicationLoader.mainInterfacePaused = false;
+            chat = new TopPage();
+            setField(chat, "isPaused", false);
+            setField(chat, "dialog_id", directory.peer.id);
+            assertFalse(noteAvailable());
+            IllgramFeatures.enable("localnotes", true);
+            assertTrue(noteAvailable());
+            directory.peer.contact = true;
+            assertFalse(noteAvailable());
+            directory.peer.contact = false;
+            contacts.listed = true;
+            assertFalse(noteAvailable());
+            contacts.listed = false;
+            directory.info.note = new TLRPC.TL_textWithEntities();
+            assertFalse(noteAvailable());
+            directory.info.note = null;
+            assertTrue(noteAvailable());
+            SharedConfig.appLocked = true;
+            assertFalse(noteAvailable());
+            SharedConfig.appLocked = false;
+            UserConfig.selectedAccount = 1;
+            assertFalse(noteAvailable());
+            UserConfig.selectedAccount = 0;
+            // HiddenAccountHelper 仅判断两个标记是否存在，测试无需口令。
+            flags.edit().putString("mg_hiddenAccountHash_0", "").putString("mg_hiddenAccountSalt_0", "").commit();
+            assertFalse(noteAvailable());
+            HiddenAccountHelper.setUnlockedHiddenAccount(0);
+            assertTrue(noteAvailable());
+            HiddenAccountHelper.clearUnlockedHiddenAccount();
+            assertFalse(noteAvailable());
+            flags.edit().remove("mg_hiddenAccountHash_0").remove("mg_hiddenAccountSalt_0").commit();
+            assertTrue(noteAvailable());
+            activity.finish();
+            assertFalse(noteAvailable());
+        } finally {
+            flags.edit().remove("mg_hiddenAccountHash_0").remove("mg_hiddenAccountSalt_0").commit();
+            HiddenAccountHelper.clearUnlockedHiddenAccount();
+            controllers.put(0, oldController);
+            indexes.put(0, oldIndex);
+            setField(account, "configLoaded", loaded);
+            ApplicationLoader.mainInterfacePaused = paused;
+            SharedConfig.appLocked = false;
+            UserConfig.selectedAccount = 0;
+        }
+    }
+
+    @Test public void switchesAreIndependentAndEditOnlyOnce() {
+        assertFalse(begin());
+        assertFalse(saved());
+        IllgramFeatures.enable("swipeedit", true);
+        assertFalse(saved());
+        assertTrue(begin());
+        assertNull(Editor.edited);
+        assertTrue(release());
+        assertSame(message, Editor.edited);
+        assertFalse(release());
+        IllgramFeatures.enable("swipeedit", false);
+        assertFalse(begin());
+    }
+
+    @Test public void rejectsDraftReplyPreviewAndRecording() throws Exception {
+        IllgramFeatures.enable("swipeedit", true);
+        assertTrue(begin());
+        input.draft = true;
+        assertFalse(release());
+        input.draft = false;
+        setField(input, "richDraftActive", true);
+        assertFalse("富文本草稿", begin());
+        setField(input, "richDraftActive", false);
+        setField(input, "topView", new View(RuntimeEnvironment.getApplication()));
+        assertFalse("顶部栏", begin());
+        setField(input, "topView", null);
+        chat.foundWebPage = new TLRPC.TL_webPage();
+        assertFalse("网页预览", begin());
+        chat.foundWebPage = null;
+        setField(chat, "replyingMessageObject", message);
+        assertFalse("已有回复", begin());
+        setField(chat, "replyingMessageObject", null);
+        chat.forwardingPreviewView = allocate(MessagePreviewView.class);
+        assertFalse("转发预览", begin());
+        chat.forwardingPreviewView = null;
+        setField(input, "recordingAudioVideo", true);
+        assertFalse("录音中", begin());
+        setField(input, "recordingAudioVideo", false);
+        assertTrue(begin());
+        assertNull(Editor.edited);
+    }
+
+    @Test public void rejectsDifferentAuthorAndNonTextMessages() {
+        IllgramFeatures.enable("swipeedit", true);
+        assertTrue(begin());
+        message.messageOwner.from_id.user_id = OWNER + 1;
+        assertFalse("其他用户", begin());
+        message.messageOwner.from_id = new TLRPC.TL_peerChannel();
+        message.messageOwner.from_id.channel_id = OWNER;
+        assertFalse("频道代发", begin());
+        message.messageOwner.from_id = new TLRPC.TL_peerUser();
+        message.messageOwner.from_id.user_id = OWNER;
+        message.messageOwner.out = false;
+        assertFalse(begin());
+        message.messageOwner.out = true;
+        message.type = MessageObject.TYPE_PHOTO;
+        assertFalse(begin());
+        message.type = MessageObject.TYPE_TEXT;
+        message.scheduled = true;
+        assertFalse(begin());
+        message.scheduled = false;
+        message.mgDeletedGhost = true;
+        assertFalse(begin());
+        message.mgDeletedGhost = false;
+        message.messageOwner.id = -1;
+        assertFalse(begin());
+        message.messageOwner.id = 17;
+        message.messageOwner.via_bot_id = 5;
+        assertFalse("原生拒绝编辑", begin());
+        assertNull(Editor.edited);
+    }
+
+    @Test public void releaseRechecksAccountTargetAndPermissions() {
+        IllgramFeatures.enable("swipeedit", true);
+        assertTrue(begin());
+        UserConfig.selectedAccount = 1;
+        assertFalse(release());
+        UserConfig.selectedAccount = 0;
+        assertTrue(begin());
+        message.messageOwner.id++;
+        assertFalse(release());
+        assertTrue(begin());
+        account.getCurrentUser().id++;
+        assertFalse(release());
+        account.getCurrentUser().id = OWNER;
+        assertTrue(begin());
+        controller.frozen = true;
+        assertFalse(release());
+        controller.frozen = false;
+        assertTrue(begin());
+        controller.stars = 1;
+        assertFalse(release());
+        controller.stars = 0;
+        assertTrue(begin());
+        IllgramFeatures.enable("swipeedit", false);
+        assertFalse(release());
+        assertNull(Editor.edited);
+    }
+
+    @Test public void savedUsesCurrentUserAndReportsNavigationFailure() {
+        IllgramFeatures.enable("quicksaved", true);
+        assertFalse(begin());
+        assertTrue(saved());
+        assertEquals(OWNER, Editor.opened.getLong("user_id"));
+        assertEquals(1, home.navigations);
+        home.refuse = true;
+        assertFalse(saved());
+        assertEquals(2, home.navigations);
+        IllgramFeatures.enable("quicksaved", false);
+        assertFalse(saved());
+        assertEquals(2, home.navigations);
+    }
+
+    @Test public void savedRejectsOtherPagesLocksAndStaleAccounts() {
+        IllgramFeatures.enable("quicksaved", true);
+        for (String flag : new String[]{"searching", "searchIsShowed", "onlySelect", "isPaused", "inPreviewMode"}) {
+            setField(home, flag, true);
+            assertFalse(flag, saved());
+            setField(home, flag, false);
+        }
+        setField(home, "folderId", 1);
+        assertFalse(saved());
+        setField(home, "folderId", 0);
+        SharedConfig.appLocked = true;
+        assertFalse(saved());
+        SharedConfig.appLocked = false;
+        UserConfig.selectedAccount = 1;
+        assertFalse(saved());
+        UserConfig.selectedAccount = 0;
+        setField(account, "currentUser", null);
+        assertFalse(saved());
+        assertEquals(0, home.navigations);
+        assertNull(Editor.opened);
+    }
+}

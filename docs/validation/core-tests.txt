@@ -1,0 +1,10 @@
+BatchMarksTest passed 57 checks
+CoverageTest passed 88 checks
+DayBriefTest passed 27 checks
+DeskTest OK 23
+DraftBookTest passed 36 checks
+FolderScopeTest passed 24 checks
+GuardTest passed 34 checks
+InboxReviewTest: 32 checks passed
+InboxTest passed 55 checks
+Passive refresh OK (32 checks)

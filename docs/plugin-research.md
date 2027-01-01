@@ -1,0 +1,13 @@
+# 本地插件的权限边界与选型
+
+2026-12-27 UTC，先读接口、依赖与讨论，再决定实现方式。下载量按对应站点的公开口径记录，包含自动化下载，不代表用户量。没有运行第三方插件，未引入其代码或依赖。
+
+| 候选与版本 | 源码检查与维护 | 下载和反馈 | 结论 |
+|---|---|---|---|
+| [Extism v1.42.0](https://github.com/extism/extism/releases/tag/v1.42.0)，[1a5bde1](https://github.com/extism/extism/commit/1a5bde176874640d111e4047baa8087438a1917e)，2026-12-05 | [Manifest](https://github.com/extism/extism/blob/1a5bde176874640d111e4047baa8087438a1917e/manifest/src/lib.rs#L260-L310) 包括主机、路径、内存与超时。[运行时](https://github.com/extism/extism/blob/1a5bde176874640d111e4047baa8087438a1917e/runtime/Cargo.toml#L12-L54) 依赖 Wasmtime 50.0.4，默认包含 HTTP 与远程注册。需显式禁用联网、文件映射和主机函数 | [GitHub Release](https://api.github.com/repos/extism/extism/releases/tags/v1.42.0) 中 Linux aarch64 GNU 压缩包 17 次，musl 7 次。未发现同版 Android 安装量。[#928](https://github.com/extism/extism/issues/928) 报告 crates.io 与发布标签不一致，12 月 7 日已关闭 | [BSD-3-Clause](https://github.com/extism/extism/blob/1a5bde176874640d111e4047baa8087438a1917e/LICENSE) 要求保留声明等。仅借鉴拒绝默认能力的思路，暂不引入 Rust/WASI、动态模块和多 ABI 负担 |
+| [MCP TypeScript SDK v2.6.0](https://github.com/modelcontextprotocol/typescript-sdk/releases/tag/v2.6.0) 发布提交 `fae78de4b96fac9a5999e8dbbaf089750e60461f`，另检查 [12 月 23 日的 09a097d](https://github.com/modelcontextprotocol/typescript-sdk/blob/09a097deb995baa66467bf044d21b62c1f9a0eef/packages/server/src/server/mcp.ts#L290-L345) | 服务端工具枚举先过滤启用状态，声明输入和输出结构。注册或启用本身不能替代用户同意。[许可证](https://github.com/modelcontextprotocol/typescript-sdk/blob/09a097deb995baa66467bf044d21b62c1f9a0eef/LICENSE) 处于 MIT 向 Apache-2.0 过渡期，需按贡献区分，文档另列 CC BY 4.0 | [npm @modelcontextprotocol/server](https://api.npmjs.org/downloads/point/2026-12-19:2026-12-25/@modelcontextprotocol/server) 当周全部版本共 43,208,661 次，GitHub 标签没有附件。[#3435](https://github.com/modelcontextprotocol/typescript-sdk/issues/3435) 在跟踪模式校验和其他依赖的包体成本 | 保留清单与强类型输出思想。无需在 Android 内嵌 JavaScript、开放工具端口或移植其服务发现机制 |
+| Android 自带 Service 与 Binder | [AOSP 1cdfff5](https://github.com/aosp-mirror/platform_frameworks_base/blob/1cdfff555f4a21f71ccc978290e2e212e2f8b168/core/res/res/values/attrs_manifest.xml#L3101-L3105) 说明独立隔离进程，[ServiceInfo](https://github.com/aosp-mirror/platform_frameworks_base/blob/1cdfff555f4a21f71ccc978290e2e212e2f8b168/core/java/android/content/pm/ServiceInfo.java#L52-L58) 定义对应标志。另见 [Android 官方文档](https://developer.android.com/guide/topics/manifest/service-element#isolated)。镜像记录止于 2025-03-27，不作为当前维护频率依据 | 内置平台接口，无单独包下载计数 | 采用 SDK 自带能力，自行写 Java。声明不导出的隔离服务，手选内置工具、确认一次、限制输入和返回值，失败即停，不降级到主进程执行。仅限编译进安装包的演示工具 |
+
+## 必须保留的约束
+
+清单由宿主固定。隔离服务仅接收工具版本和合成范例编号，不接收账号、消息、模型输出、文件位置、密钥或访问令牌。只返回有限数值，不能请求后续动作。没有下载安装或加载外部代码的接口。不能由此推断任意第三方插件已获安全支持。后续支持任何第三方代码前还需审查其来源、签名、权限、资源消耗和系统隔离效果。

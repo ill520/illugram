@@ -1,0 +1,38 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java
+index 2b11f71..2194e10 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java
+@@ -9813,6 +9813,33 @@ public class MessagesStorage extends BaseController {
+         });
+     }
+
++    // 仅返回本地未读提及的定位信息。空列表表示已读完，null 表示本次读取失败。
++    public void getUnreadMentionsAfter(long dialogId, int afterId, int limit, Consumer<ArrayList<Integer>> callback) {
++        if (!storageQueue.postRunnable(() -> {
++            SQLiteCursor cursor = null;
++            ArrayList<Integer> ids = new ArrayList<>();
++            try {
++                // 与 getUnreadMention 一样使用 +mid，让稀疏提及优先走 uid_mention_idx_messages_v2。
++                cursor = database.queryFinalized("SELECT mid FROM messages_v2 WHERE uid = ? AND mention = 1 AND read_state IN(0, 1) AND +mid > ? ORDER BY +mid LIMIT ?",
++                        dialogId, Math.max(0, afterId), Math.max(1, Math.min(64, limit)));
++                while (cursor.next()) {
++                    ids.add(cursor.intValue(0));
++                }
++            } catch (Exception error) {
++                checkSQLException(error);
++                AndroidUtilities.runOnUIThread(() -> callback.accept(null));
++                return;
++            } finally {
++                if (cursor != null) {
++                    cursor.dispose();
++                }
++            }
++            AndroidUtilities.runOnUIThread(() -> callback.accept(ids));
++        })) {
++            AndroidUtilities.runOnUIThread(() -> callback.accept(null));
++        }
++    }
++
+     public void getMessagesCount(long dialog_id, IntCallback callback) {
+         storageQueue.postRunnable(() -> {
+             SQLiteCursor cursor = null;

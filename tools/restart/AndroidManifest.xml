@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.fluxgram.restart" android:versionCode="1">
+    <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="35" />
+    <instrumentation android:name=".RestartCheck" android:targetPackage="org.fluxgram.preview" />
+    <application android:label="Fluxgram restart test" android:allowBackup="false"
+        android:usesCleartextTraffic="false" />
+</manifest>

@@ -1,0 +1,206 @@
+{
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "bom-ref": "port-netgram-Guard",
+      "copyright": "Copyright (c) 2026 Dmitrii Galkin",
+      "description": "Java 移植文件。版本标记对应 dm1tryG/netgram 中所选 MIT 片段的提交。",
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/dm1tryG/netgram/tree/53bf19ac87f09683f3e0ef95d486acd6c90f3f04"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "df882c3c1718cb251b6b039dca34ad0182bf14b401193a943c7c363eeb0adda2"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "name": "core/src/org/fluxgram/core/Guard.java",
+      "properties": [
+        {
+          "name": "fluxgram:class",
+          "value": "org.fluxgram.core.Guard"
+        },
+        {
+          "name": "fluxgram:excerpt-record",
+          "value": "third_party/netgram/SOURCE.md"
+        },
+        {
+          "name": "fluxgram:excerpt-record-sha256",
+          "value": "27a47015e6f15fcd19a5118e5fd271fc445dcbbae9d886c7038c3ea468c0219b"
+        },
+        {
+          "name": "fluxgram:license-sha256",
+          "value": "eb4106181f8f2fca7bc32dfb2b450f65e094c24884a8b79f5d3e456d320e76e2"
+        }
+      ],
+      "type": "file",
+      "version": "53bf19ac87f09683f3e0ef95d486acd6c90f3f04"
+    },
+    {
+      "bom-ref": "port-tg-digest-Inbox",
+      "copyright": "Copyright (c) 2026 Ikromjon Ochilov",
+      "description": "Java 移植文件。版本标记对应 Ikromjon1998/tg-digest 中所选 MIT 片段的提交。",
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/Ikromjon1998/tg-digest/tree/4010a4191bed959a96c813953771cc674dddd086"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "467304205cb61935f0fe9c4e9cb13d2b70bfb18ac5732d1def9dfd6fcc328566"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "name": "core/src/org/fluxgram/core/Inbox.java",
+      "properties": [
+        {
+          "name": "fluxgram:class",
+          "value": "org.fluxgram.core.Inbox"
+        },
+        {
+          "name": "fluxgram:excerpt-record",
+          "value": "third_party/tg-digest/SOURCE.md"
+        },
+        {
+          "name": "fluxgram:excerpt-record-sha256",
+          "value": "fc02caae72dd11c4f15133339c84a0bcf53020e921761e469e0f34e7eb1a767d"
+        },
+        {
+          "name": "fluxgram:license-sha256",
+          "value": "716e010f8958dc5ceb3863a773a4e7638c1723acd0870f355d7c2df6310c63c5"
+        }
+      ],
+      "type": "file",
+      "version": "4010a4191bed959a96c813953771cc674dddd086"
+    },
+    {
+      "bom-ref": "port-tg-digest-InboxReview",
+      "copyright": "Copyright (c) 2026 Ikromjon Ochilov",
+      "description": "Java 移植文件。版本标记对应 Ikromjon1998/tg-digest 中所选 MIT 片段的提交。",
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/Ikromjon1998/tg-digest/tree/4010a4191bed959a96c813953771cc674dddd086"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6dea7378886a724e8262296096cd05db2047a48dbe09de829b199f6297c4d794"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "name": "core/src/org/fluxgram/core/InboxReview.java",
+      "properties": [
+        {
+          "name": "fluxgram:class",
+          "value": "org.fluxgram.core.InboxReview"
+        },
+        {
+          "name": "fluxgram:excerpt-record",
+          "value": "third_party/tg-digest/SOURCE.md"
+        },
+        {
+          "name": "fluxgram:excerpt-record-sha256",
+          "value": "fc02caae72dd11c4f15133339c84a0bcf53020e921761e469e0f34e7eb1a767d"
+        },
+        {
+          "name": "fluxgram:license-sha256",
+          "value": "716e010f8958dc5ceb3863a773a4e7638c1723acd0870f355d7c2df6310c63c5"
+        }
+      ],
+      "type": "file",
+      "version": "4010a4191bed959a96c813953771cc674dddd086"
+    }
+  ],
+  "dependencies": [
+    {
+      "dependsOn": [
+        "port-netgram-Guard",
+        "port-tg-digest-Inbox",
+        "port-tg-digest-InboxReview"
+      ],
+      "ref": "fluxgram-offline"
+    },
+    {
+      "dependsOn": [],
+      "ref": "port-netgram-Guard"
+    },
+    {
+      "dependsOn": [],
+      "ref": "port-tg-digest-Inbox"
+    },
+    {
+      "dependsOn": [],
+      "ref": "port-tg-digest-InboxReview"
+    }
+  ],
+  "metadata": {
+    "component": {
+      "bom-ref": "fluxgram-offline",
+      "description": "离线 Android APK，包含本地工作台和来自两个项目的三个 Java 移植文件。范围不含客户端宿主、构建工具和测试依赖。",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2904e82da9425bb501eff8e445f588fb0931fd10c95e36e4899a82212a1d35e5"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "GPL-2.0-or-later AND MIT"
+        }
+      ],
+      "name": "Fluxgram Offline",
+      "properties": [
+        {
+          "name": "fluxgram:android-package",
+          "value": "org.fluxgram.preview"
+        },
+        {
+          "name": "fluxgram:dex-sha256",
+          "value": "c51f5fa76b16b41b967397b7766d658079f970821a17633ad1dcd0944f12f1de"
+        },
+        {
+          "name": "fluxgram:class-count",
+          "value": "137"
+        },
+        {
+          "name": "fluxgram:gpl-notice-sha256",
+          "value": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
+        },
+        {
+          "name": "fluxgram:signer-certificate-sha256",
+          "value": "23fb636c601be184181f3fcb55d4d873777a7adfca064963f6b8e82dcb56a72e"
+        }
+      ],
+      "type": "application",
+      "version": "0.4.1-offline"
+    }
+  },
+  "specVersion": "1.5",
+  "version": 1
+}

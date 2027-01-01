@@ -1,0 +1,379 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+package org.fluxgram.ui;
+
+import android.animation.*;
+import android.app.Activity;
+import android.app.Dialog;
+import android.content.*;
+import android.os.*;
+import android.view.*;
+import android.view.animation.*;
+import android.widget.*;
+import java.lang.ref.WeakReference;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.concurrent.*;
+import org.junit.*;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.annotation.*;
+import org.robolectric.shadows.ShadowLooper;
+import static org.junit.Assert.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(manifest = Config.NONE, sdk = 34)
+@LooperMode(LooperMode.Mode.PAUSED)
+public class RecallSettingsDialogTest {
+  static class ApplicationLoader {
+    static Context applicationContext;
+    static boolean mainInterfacePaused;
+    static Handler applicationHandler = new Handler(Looper.getMainLooper());
+  }
+  static class AndroidUtilities {
+    // UI_CODE
+    static Activity findActivity(Context c) {
+      while (!(c instanceof Activity)) c = ((ContextWrapper)c).getBaseContext();
+      return (Activity)c;
+    }
+  }
+  static class KeyboardHide { static boolean start(View v, Runnable r) { return false; } }
+  static class Utilities { interface Callback<T> { void run(T arg); } }
+  static class NotificationCenter {
+    static int emojiLoaded;
+    static NotificationCenter getGlobalInstance() { return new NotificationCenter(); }
+    void removeObserver(Object o, int id) {}
+  }
+  static class FileLog { static void e(Throwable e) { throw new AssertionError(e); } }
+
+  // 简化装饰和键盘。绑定宿主点击代码，保留 Android 窗口及宿主关闭过程。
+  static class AlertDialog extends Dialog {
+    static final int ALERT_TYPE_MESSAGE = 0;
+    Utilities.Callback<Runnable> overridenDissmissListener;
+    OnDismissListener onDismissListener;
+    AlertDialog cancelDialog;
+    View containerView;
+    Runnable showRunnable = this::show;
+    void releaseBlurSnapshot() {}
+    void startEnterDim() {}
+    void animateDim(float f) {}
+    // DISMISS_CODE
+    interface OnButtonClickListener { void onClick(AlertDialog dialog, int which); }
+    final boolean dismissDialogByButtons = true;
+    final LinearLayout content;
+    final List<TextView> items = new ArrayList<>();
+    TextView positive, negative, neutral;
+    CharSequence title;
+    @Override public void setTitle(CharSequence value) {
+      super.setTitle(value);
+      title = value;
+    }
+    static class Label extends TextView {
+      Label(Context c) { super(c); }
+      boolean isLoading() { return false; }
+    }
+    AlertDialog(Context activity, int type) {
+      super(activity);
+      animatesWindow = Build.VERSION.SDK_INT >= 30;
+      windowContentView = containerView = content = new LinearLayout(activity);
+      content.setOrientation(LinearLayout.VERTICAL);
+      setContentView(content);
+    }
+    Label add(CharSequence text) {
+      Label label = new Label(getContext());
+      label.setText(text);
+      content.addView(label);
+      return label;
+    }
+    void setMessage(String text) { add(text); }
+    void setItems(CharSequence[] entries, OnClickListener onClickListener) {
+      for (int i = 0; i < entries.length; i++) {
+        TextView cell = add(entries[i]);
+        cell.setTag(i);
+        items.add(cell);
+        // ITEM_CODE
+      }
+    }
+    void setNeutralButton(String text, OnButtonClickListener neutralButtonListener) {
+      Label textView = add(text);
+      neutral = textView;
+      // NEUTRAL_CODE
+    }
+    void setNegativeButton(String text, OnButtonClickListener negativeButtonListener) {
+      Label textView = add(text);
+      negative = textView;
+      // NEGATIVE_CODE
+    }
+    void setPositiveButton(String text, OnButtonClickListener positiveButtonListener) {
+      Label textView = add(text);
+      positive = textView;
+      // POSITIVE_CODE
+    }
+    static class Builder {
+      final AlertDialog d;
+      Builder(Context a) { d = new AlertDialog(a, 0); }
+      Builder(Context a, Object provider) { this(a); }
+      Builder setTitle(String s) { d.setTitle(s); return this; }
+      Builder setItems(CharSequence[] items, OnClickListener a) { d.setItems(items, a); return this; }
+      Builder setNegativeButton(String text, OnButtonClickListener a) { d.setNegativeButton(text, a); return this; }
+      Builder setNeutralButton(String text, OnButtonClickListener a) { d.setNeutralButton(text, a); return this; }
+      Builder setPositiveButton(String text, OnButtonClickListener a) { d.setPositiveButton(text, a); return this; }
+      Builder setView(View view) { d.content.addView(view); return this; }
+      Builder setMessage(String text) { d.setMessage(text); return this; }
+      AlertDialog create() { return d; }
+    }
+  }
+  static class Layout {
+    BaseFragment last;
+    BaseFragment getLastFragment() { return last; }
+    boolean isTransitionAnimationInProgress() { return false; }
+    boolean isSwipeInProgress() { return false; }
+    boolean checkTransitionAnimation() { return false; }
+    boolean isShown() { return false; }
+    boolean showDialog(Dialog d) { return false; }
+  }
+  static class BaseFragment {
+    Layout parentLayout = new Layout();
+    List<Layout> sheetsStack;
+    Dialog visibleDialog;
+    int closes;
+    boolean isPaused() { return false; }
+    boolean isFinishing() { return false; }
+    Activity getParentActivity() { return LaunchActivity.instance; }
+    Layout getParentLayout() { return parentLayout; }
+    int getCurrentAccount() { return 0; }
+    void onDialogDismiss(Dialog d) {
+      assertFalse(d.getWindow().getDecorView().isAttachedToWindow());
+      assertSame("原窗口关闭回调前不应替换弹窗", d, getVisibleDialog());
+      closes++;
+      System.out.println("宿主关闭回调 #" + closes + " 窗口已脱离，原引用仍在，页面焦点=" + getParentActivity().hasWindowFocus());
+    }
+    // FRAGMENT_CODE
+  }
+  // 不以主队列排空作为动画中点。记录真实窗口脱离的瞬间，回调后再核对该瞬间的状态。
+  static final class ExitTrace implements View.OnAttachStateChangeListener {
+    final BaseFragment page;
+    final AlertDialog dialog;
+    final int before;
+    int detachCount, closesAtDetach = -1;
+    Dialog visibleAtDetach;
+    ExitTrace(BaseFragment page, AlertDialog dialog) {
+      this.page = page;
+      this.dialog = dialog;
+      before = page.closes;
+      dialog.getWindow().getDecorView().addOnAttachStateChangeListener(this);
+    }
+    @Override public void onViewAttachedToWindow(View v) {}
+    @Override public void onViewDetachedFromWindow(View v) {
+      detachCount++;
+      visibleAtDetach = page.getVisibleDialog();
+      closesAtDetach = page.closes;
+      System.out.println("窗口脱离 原引用=" + (visibleAtDetach == dialog) + " 已回调=" + closesAtDetach);
+    }
+    void started() {
+      assertTrue("宿主必须执行退场动画", dialog.exiting);
+      assertTrue(dialog.getWindow().getDecorView().isAttachedToWindow());
+      assertFalse(dialog.isShowing());
+      assertEquals(before, page.closes);
+      assertSame("窗口退场时不得更换弹窗", dialog, page.getVisibleDialog());
+      System.out.println("退场开始 窗口仍挂载，页面焦点=" + page.getParentActivity().hasWindowFocus());
+    }
+    void finished() {
+      assertEquals("窗口必须仅脱离一次", 1, detachCount);
+      assertEquals("窗口脱离前不应收到关闭回调", before, closesAtDetach);
+      assertSame("原窗口脱离前不得替换弹窗", dialog, visibleAtDetach);
+      assertFalse(dialog.getWindow().getDecorView().isAttachedToWindow());
+      assertEquals("原弹窗必须完成关闭回调", before + 1, page.closes);
+    }
+  }
+  static class LaunchActivity { static Activity instance; }
+  static class SharedConfig { static boolean appLocked, isWaitingForPasscodeEnter; }
+  static class RecallInstall { static boolean fresh() { return false; } }
+  static class NativeMenu { enum Area { EXTRAS } }
+  static class RecallPage extends BaseFragment { RecallPage(IllgramMenuActivity source) {} }
+  static class IllgramMenuActivity extends BaseFragment {
+    boolean presentFragment(BaseFragment next) { return true; }
+    // PAGE_CODE
+  }
+  static class UserConfig {
+    static int selectedAccount;
+    static boolean isValidAccount(int slot) { return slot == 0; }
+    static UserConfig getInstance(int slot) { return new UserConfig(); }
+    boolean isConfigLoaded() { return true; }
+    long getClientUserId() { return 900000000001L; }
+    SharedPreferences getPreferences() {
+      return ApplicationLoader.applicationContext.getSharedPreferences("synthetic", Context.MODE_PRIVATE);
+    }
+  }
+  static class ConnectionsManager {
+    static ConnectionsManager getInstance(int slot) { return new ConnectionsManager(); }
+    boolean isTestBackend() { return false; }
+    int getCurrentTime() { return 100; }
+  }
+  static class FluxHost { static boolean account(int slot) { return slot == 0; } }
+  static class UiText { static String pick(String a, String b) { return a; } }
+  static class PrivateRecalls { static void invalidate(int slot, long peer) {} static void resumeAll() {} }
+  // 不接触账号数据或密钥，只检查合成库的准备、清除调用与 Android 偏好写回。
+  static class RecallVault {
+    static String saved;
+    final String key;
+    RecallVault(Context c, String key, String owner) { this.key = key; }
+    void prepare(boolean fresh) { saved = key; }
+    void erase() { if (key.equals(saved)) saved = null; }
+  }
+  // SETTINGS_CODE
+
+  final ShadowLooper ui = Shadows.shadowOf(Looper.getMainLooper());
+  final BaseFragment origin = new BaseFragment();
+  IllgramMenuActivity page;
+  @Before public void setUp() {
+    // 构造页面时即绑定登录身份，上一个切号用例的状态不得带入。
+    UserConfig.selectedAccount = 0;
+    var controller = Robolectric.buildActivity(Activity.class).setup();
+    controller.windowFocusChanged(true);
+    LaunchActivity.instance = controller.get();
+    ApplicationLoader.applicationContext = controller.get().getApplicationContext();
+    ApplicationLoader.mainInterfacePaused = false;
+    SharedPreferences choices = RecallSettings.choices();
+    assertNotSame(UserConfig.getInstance(0).getPreferences(), choices);
+    choices.edit().clear().apply();
+    page = new IllgramMenuActivity(origin);
+    page.parentLayout.last = page;
+    RecallVault.saved = null;
+  }
+
+  AlertDialog visible() {
+    AlertDialog shown = (AlertDialog)page.getVisibleDialog();
+    assertNotNull("应显示弹窗", shown);
+    assertTrue(shown.isShowing());
+    assertTrue(shown.getWindow().getDecorView().isAttachedToWindow());
+    return shown;
+  }
+  AlertDialog openErase() {
+    assertTrue("打开前须是原账号和原页面", page.sameOwner(page.getParentActivity()));
+    assertTrue("打开前页面须有焦点", page.getParentActivity().hasWindowFocus());
+    RecallSettings.confirmErase(page, () -> refreshes++);
+    ui.idleFor(350, TimeUnit.MILLISECONDS);
+    AlertDialog shown = visible();
+    assertEquals("确认清除", shown.positive.getText());
+    return shown;
+  }
+  int refreshes;
+  void click(View view) {
+    assertTrue(view.isShown());
+    assertTrue(view.performClick());
+  }
+  void settle() throws Exception {
+    // 开启时先准备库，再由主线程发起偏好写入。每一轮均等待实际队列完成。
+    for (int i = 0; i < 2; i++) {
+      CountDownLatch done = new CountDownLatch(1);
+      RecallSettings.IO.execute(done::countDown);
+      assertTrue(done.await(5, TimeUnit.SECONDS));
+      ui.idle();
+    }
+  }
+  void finish(View button) throws Exception {
+    ExitTrace trace = new ExitTrace(page, visible());
+    click(button);
+    trace.started();
+    settle();
+    ui.idleFor(700, TimeUnit.MILLISECONDS);
+    trace.finished();
+    assertNull(page.getVisibleDialog());
+    System.out.println("已清空弹窗引用 页面焦点=" + page.getParentActivity().hasWindowFocus());
+  }
+  void switches(int index) throws Exception {
+    // 直接切换，不弹确认框。每次只影响自己这一项，保存后刷新页面。
+    for (boolean on : new boolean[]{true, false, true}) {
+      int before = refreshes;
+      RecallSettings.toggle(page, index, () -> refreshes++);
+      assertNull(page.getVisibleDialog());
+      settle();
+      int[] expected = new int[6];
+      if (on) expected[index] = 100;
+      assertArrayEquals(expected, RecallSettings.status(0).starts());
+      assertEquals("保存后刷新一次", before + 1, refreshes);
+      assertNotNull(RecallVault.saved);
+    }
+    for (int outside : new int[]{-1, 6}) RecallSettings.toggle(page, outside, null);
+    // 确认框打开、宿主窗口失去原页面时，开关都不生效。
+    AlertDialog open = openErase();
+    RecallSettings.toggle(page, index, null);
+    RecallSettings.toggleAll(page, null);
+    settle();
+    assertEquals(100, RecallSettings.status(0).starts()[index]);
+    finish(open.negative);
+  }
+  @Test public void privateText() throws Exception { switches(0); }
+  @Test public void groupText() throws Exception { switches(1); }
+  @Test public void channelText() throws Exception { switches(2); }
+  @Test public void edits() throws Exception { switches(3); }
+  @Test public void photos() throws Exception { switches(4); }
+  @Test public void files() throws Exception { switches(5); }
+  @Test public void erase() throws Exception {
+    String key = RecallVault.saved = UUID.randomUUID().toString();
+    String copy = RecallSettings.status(0).owner + "/" + key;
+    UserConfig.getInstance(0).getPreferences().edit().putString(RecallSettings.COPY, copy)
+        .putString(RecallSettings.KEY, copy + "/100/" + UUID.randomUUID()).apply();
+    for (boolean accept : new boolean[]{false, true}) {
+      AlertDialog confirm = openErase();
+      finish(accept ? confirm.positive : confirm.negative);
+      assertEquals(accept ? null : key, RecallVault.saved);
+      assertEquals(accept ? null : key, RecallSettings.status(0).epoch);
+      assertEquals(accept ? 0 : 100, RecallSettings.status(0).since);
+    }
+    RecallSettings.confirmErase(page, null);
+    assertNull("没有副本时不再询问", page.getVisibleDialog());
+  }
+  @Test public void accountChangedWhilePreparing() throws Exception {
+    RecallSettings.toggle(page, 0, () -> refreshes++);
+    UserConfig.selectedAccount = 1;
+    settle();
+    ui.idleFor(700, TimeUnit.MILLISECONDS);
+    settle();
+    assertNull(page.getVisibleDialog());
+    assertEquals(0, refreshes);
+    assertNull(RecallVault.saved);
+  }
+  @Test public void pageChangedWhilePreparing() throws Exception {
+    RecallSettings.toggle(page, 0, () -> refreshes++);
+    page.parentLayout.last = origin;
+    settle();
+    ui.idleFor(700, TimeUnit.MILLISECONDS);
+    settle();
+    assertNull(page.getVisibleDialog());
+    assertEquals(0, refreshes);
+    assertNull(RecallVault.saved);
+  }
+  @Test public void accountChangedBeforeEraseConfirmed() throws Exception {
+    RecallSettings.toggle(page, 0, null);
+    settle();
+    String key = RecallVault.saved;
+    assertNotNull(key);
+    AlertDialog confirm = openErase();
+    UserConfig.selectedAccount = 1;
+    click(confirm.positive);
+    settle();
+    ui.idleFor(700, TimeUnit.MILLISECONDS);
+    assertEquals("切号后旧确认框不得清除", key, RecallVault.saved);
+  }
+  @Test public void coveringSheetCannotOwnConfirmation() throws Exception {
+    RecallSettings.toggle(page, 0, null);
+    settle();
+    page.sheetsStack = List.of(new Layout() {
+      @Override boolean isShown() { return true; }
+      @Override boolean showDialog(Dialog d) {
+        d.show();
+        captured = d;
+        return true;
+      }
+    });
+    RecallSettings.confirmErase(page, null);
+    ui.idleFor(700, TimeUnit.MILLISECONDS);
+    assertNotNull(captured);
+    assertFalse(captured.getWindow().getDecorView().isAttachedToWindow());
+    assertNull(page.getVisibleDialog());
+    assertNotNull(org.robolectric.shadows.ShadowToast.getTextOfLatestToast());
+    assertNotNull(RecallVault.saved);
+  }
+  Dialog captured;
+}

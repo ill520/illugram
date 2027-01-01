@@ -1,0 +1,65 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/voip/VoIPService.java b/TMessagesProj/src/main/java/org/telegram/messenger/voip/VoIPService.java
+index dc65de5..f77b8e5 100755
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/voip/VoIPService.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/voip/VoIPService.java
+@@ -5998,7 +5998,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
+ 		PhoneAccountHandle handle = new PhoneAccountHandle(new ComponentName(this, TelegramConnectionService.class), "" + self.id);
+ 		PhoneAccount account = new PhoneAccount.Builder(handle, ContactsController.formatName(self.first_name, self.last_name))
+ 				.setCapabilities(PhoneAccount.CAPABILITY_SELF_MANAGED)
+-				.setIcon(Icon.createWithResource(this, R.drawable.ic_launcher_dr))
++				.setIcon(Icon.createWithResource(this, R.mipmap.ic_launcher))
+ 				.setHighlightColor(0xff2ca5e0)
+ 				.addSupportedUriScheme("sip")
+ 				.build();
+diff --git a/TMessagesProj/src/main/res/values/strings.xml b/TMessagesProj/src/main/res/values/strings.xml
+index bea8745..7db794c 100644
+--- a/TMessagesProj/src/main/res/values/strings.xml
++++ b/TMessagesProj/src/main/res/values/strings.xml
+@@ -1,7 +1,7 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <string name="AppName">Mercurygram</string>
+-    <string name="AppNameBeta">Mercurygram Beta</string>
++    <string name="AppName">illgram</string>
++    <string name="AppNameBeta">illgram</string>
+     <string name="LanguageName">English</string>
+     <string name="English">English</string>
+     <string name="LanguageNameInEnglish">English</string>
+diff --git a/TMessagesProj/src/main/res/xml/auth.xml b/TMessagesProj/src/main/res/xml/auth.xml
+index 7106d8b..177d1fe 100644
+--- a/TMessagesProj/src/main/res/xml/auth.xml
++++ b/TMessagesProj/src/main/res/xml/auth.xml
+@@ -3,7 +3,7 @@
+ 
+ <account-authenticator xmlns:android="http://schemas.android.com/apk/res/android"
+     android:accountType="org.fluxgram.client"
+-    android:icon="@drawable/ic_launcher_dr"
+-    android:smallIcon="@drawable/ic_launcher_dr"
++    android:icon="@mipmap/ic_launcher"
++    android:smallIcon="@mipmap/ic_launcher"
+     android:label="@string/AppName"
+     android:accountPreferences="@xml/auth_menu"/>
+diff --git a/TMessagesProj/src/main/res/xml/contacts.xml b/TMessagesProj/src/main/res/xml/contacts.xml
+index 4e09402..4d81561 100644
+--- a/TMessagesProj/src/main/res/xml/contacts.xml
++++ b/TMessagesProj/src/main/res/xml/contacts.xml
+@@ -1,16 +1,16 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <ContactsAccountType xmlns:android="http://schemas.android.com/apk/res/android">
+-    <ContactsDataKind android:icon="@drawable/ic_launcher_dr"
++    <ContactsDataKind android:icon="@mipmap/ic_launcher"
+         android:mimeType="vnd.android.cursor.item/vnd.org.telegram.messenger.android.profile"
+         android:summaryColumn="data2"
+         android:detailColumn="data3"
+         android:detailSocialSummary="true"/>
+-    <ContactsDataKind android:icon="@drawable/ic_launcher_dr"
++    <ContactsDataKind android:icon="@mipmap/ic_launcher"
+         android:mimeType="vnd.android.cursor.item/vnd.org.telegram.messenger.android.call"
+         android:summaryColumn="data2"
+         android:detailColumn="data3"
+         android:detailSocialSummary="true"/>
+-    <ContactsDataKind android:icon="@drawable/ic_launcher_dr"
++    <ContactsDataKind android:icon="@mipmap/ic_launcher"
+         android:mimeType="vnd.android.cursor.item/vnd.org.telegram.messenger.android.call.video"
+         android:summaryColumn="data2"
+         android:detailColumn="data3"

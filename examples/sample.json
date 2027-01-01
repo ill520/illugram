@@ -1,0 +1,83 @@
+{
+  "chats": {
+    "list": [
+      {
+        "name": "周末骑行 · 示例",
+        "type": "private_group",
+        "id": 501,
+        "messages": [
+          {
+            "id": 79,
+            "type": "message",
+            "date_unixtime": "1781167300",
+            "from": "小周",
+            "text": "有人想周六去银杏桥吗？"
+          },
+          {
+            "id": 80,
+            "type": "message",
+            "date_unixtime": "1781167400",
+            "from": "林晓",
+            "text": "银杏桥周边可以停车，明天确认时间。"
+          },
+          {
+            "id": 84,
+            "type": "message",
+            "date_unixtime": "1781253900",
+            "from": "林晓",
+            "text": [
+              "周六早上八点在",
+              {
+                "type": "bold",
+                "text": "银杏桥"
+              },
+              "北侧集合。"
+            ]
+          },
+          {
+            "id": 85,
+            "type": "message",
+            "date_unixtime": "1781254200",
+            "from": "宁宁",
+            "text": "记得带水和头盔。"
+          },
+          {
+            "id": 86,
+            "type": "message",
+            "date_unixtime": "1781254320",
+            "from": "小周",
+            "text": "收到，周六见！"
+          }
+        ]
+      },
+      {
+        "name": "移动端协作 · 示例",
+        "type": "private_group",
+        "id": 502,
+        "messages": [
+          {
+            "id": 81,
+            "type": "message",
+            "date_unixtime": "1781167500",
+            "from": "小林",
+            "text": "明天验收深色界面和大字体。"
+          },
+          {
+            "id": 87,
+            "type": "message",
+            "date_unixtime": "1781254000",
+            "from": "陈默",
+            "text": "简报的暗色模式已更新。"
+          },
+          {
+            "id": 88,
+            "type": "message",
+            "date_unixtime": "1781255000",
+            "from": "小林",
+            "text": "已经确认小屏设备的排版。"
+          }
+        ]
+      }
+    ]
+  }
+}

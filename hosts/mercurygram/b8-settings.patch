@@ -1,0 +1,296 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+@@ -1512,4 +1512,13 @@
+                 }
+                 switch (entry) {
++                    case B8_MENU: icon = R.drawable.settings_folders; break;
++                    case B8_DOUBLE: icon = R.drawable.outline_profile_message_24; break;
++                    case B8_VOICE: icon = R.drawable.settings_calls; break;
++                    case B8_STICKER: case B8_SIZE: icon = R.drawable.outline_poll_emoji_24; break;
++                    case B8_FOLD: icon = R.drawable.outline_saved_24; break;
++                    case B8_QUALITY: icon = R.drawable.outline_profile_photo; break;
++                    case B8_DENSITY: icon = R.drawable.outline_caption_24; break;
++                    case B8_RADIUS: icon = R.drawable.settings_account; break;
++                    case B8_BACKUP: icon = R.drawable.settings_data; break;
+                     case SEARCH: case DISABLE_GLOBAL_SEARCH: icon = R.drawable.outline_header_search; break;
+                     case REPORT: case SHOW_CHAR_COUNTER: case USE_SYSTEM_FONT: icon = R.drawable.outline_caption_24; break;
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
+@@ -18,4 +18,7 @@
+ import org.telegram.ui.Components.UniversalRecyclerView;
+ import org.telegram.ui.IllgramMenuActivity;
++import org.telegram.ui.IllgramFeatures;
++import org.telegram.ui.IllgramFeatureSettings;
++import org.telegram.ui.IllgramBackup;
+ import org.telegram.ui.PrivateRecalls;
+ import org.telegram.ui.SettingsActivity;
+@@ -133,5 +136,28 @@
+     }
+
++    // 系统文件选择器常在页面恢复前返回，只暂存本页发起的结果。
++    private Runnable pendingFeatureResult;
++
++    private boolean featureOwner() {
++        return sameOwner(getParentActivity());
++    }
++
++    @Override
++    public void onActivityResultFragment(int requestCode, int resultCode, android.content.Intent data) {
++        if (IllgramBackup.accepts(this, requestCode)) {
++            Runnable result = () -> IllgramBackup.result(this, requestCode, resultCode, data,
++                    chinese(), this::refreshList, this::featureOwner);
++            if (isPaused()) {
++                if (pendingFeatureResult == null) pendingFeatureResult = result;
++            } else {
++                result.run();
++            }
++            return;
++        }
++        super.onActivityResultFragment(requestCode, resultCode, data);
++    }
++
+     private SettingsHub.State read(SettingsRegistry entry) {
++        if (entry.featureKey != null) return checked(IllgramFeatures.on(entry.featureKey));
+         if (entry.scope == SettingsRegistry.Scope.MODULE) {
+             return NativeMenu.integrated(entry) ? checked(NativeMenu.enabled(getParentActivity(), entry)) : null;
+@@ -206,4 +232,8 @@
+         SettingsRegistry entry = (SettingsRegistry) item.object;
+         if (read(entry) == null) return;
++        if (entry.featureKey != null) {
++            IllgramFeatureSettings.open(this, entry, chinese(), this::refreshList, this::featureOwner);
++            return;
++        }
+         if (NativeMenu.integrated(entry)) {
+             NativeMenu.toggle(getParentActivity(), entry);
+@@ -430,4 +460,9 @@
+     @Override public void onResume() {
+         super.onResume();
++        if (pendingFeatureResult != null) {
++            Runnable result = pendingFeatureResult;
++            pendingFeatureResult = null;
++            result.run();
++        }
+         PrivateRecalls.observe(recallListener);
+         refreshList();
+@@ -440,4 +475,5 @@
+
+     @Override public void onFragmentDestroy() {
++        pendingFeatureResult = null;
+         PrivateRecalls.detach(recallListener);
+         super.onFragmentDestroy();
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/IllgramFeatureSettings.java b/TMessagesProj/src/main/java/org/telegram/ui/IllgramFeatureSettings.java
+new file mode 100644
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/IllgramFeatureSettings.java
+@@ -0,0 +1,157 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++package org.telegram.ui;
++
++import android.content.Context;
++import android.content.res.ColorStateList;
++import android.view.View;
++import android.widget.FrameLayout;
++import android.widget.LinearLayout;
++import android.widget.RadioButton;
++import android.widget.RadioGroup;
++import android.widget.Toast;
++import java.util.function.BooleanSupplier;
++import org.fluxgram.ui.SettingsRegistry;
++import org.telegram.messenger.AndroidUtilities;
++import org.telegram.ui.ActionBar.AlertDialog;
++import org.telegram.ui.ActionBar.BaseFragment;
++import org.telegram.ui.ActionBar.Theme;
++import static org.telegram.messenger.AndroidUtilities.dp;
++
++public final class IllgramFeatureSettings {
++    private IllgramFeatureSettings() {}
++
++    public static void open(BaseFragment owner, SettingsRegistry entry, boolean zh,
++                            Runnable refreshed, BooleanSupplier current) {
++        String key = entry.featureKey;
++        if (key == null || !current.getAsBoolean()) return;
++        boolean enabled = IllgramFeatures.on(key);
++        switch (entry) {
++            case B8_MENU:
++                IllgramMenuOptions.Editor saved = new IllgramMenuOptions.Editor(() -> {
++                    IllgramFeatures.enable(key, true);
++                    refreshed.run();
++                }, builder -> showMenuDialog(owner, zh, builder.create(), null));
++                if (!enabled) {
++                    IllgramMenuOptions.show(owner, zh, current, saved);
++                    return;
++                }
++                boolean[] edit = {false};
++                showMenuDialog(owner, zh, newMenu(owner, entry, zh).setItems(zh
++                        ? new String[]{"调整菜单", "恢复原版菜单"}
++                        : new String[]{"Edit menu", "Use original menu"}, (d, index) -> {
++                    if (!current.getAsBoolean() || owner.getVisibleDialog() != d) return;
++                    if (index == 0) edit[0] = true;
++                    else if (index == 1) {
++                        IllgramFeatures.enable(key, false);
++                        refreshed.run();
++                    }
++                }).create(), dismissed -> {
++                    if (!edit[0] || owner.getVisibleDialog() != dismissed) return;
++                    // 宿主在关闭回调返回后才清空旧弹窗引用。
++                    AndroidUtilities.runOnUIThread(() -> {
++                        if (!current.getAsBoolean() || owner.getVisibleDialog() != null || !IllgramFeatures.on(key)) return;
++                        IllgramMenuOptions.show(owner, zh, current, saved);
++                    });
++                });
++                return;
++            case B8_DOUBLE:
++                String[] choices = zh
++                        ? new String[]{"回应", "回复", "复制", "编辑", "翻译", "无动作", "恢复原版"}
++                        : new String[]{"React", "Reply", "Copy", "Edit", "Translate", "Do nothing", "Use original"};
++                int selected = enabled ? IllgramFeatures.value(key, 0) : 6;
++                if (selected >= 0 && selected < choices.length) choices[selected] = "✓  " + choices[selected];
++                owner.showDialog(newMenu(owner, entry, zh).setItems(choices, (d, index) -> {
++                    if (!current.getAsBoolean()) return;
++                    if (index == 6) IllgramFeatures.enable(key, false);
++                    else IllgramFeatures.choose(key, index);
++                    refreshed.run();
++                }).create());
++                return;
++            case B8_SIZE:
++                appearance(owner, entry, zh, refreshed, current, new int[]{0, 60, 75, 90},
++                        new String[]{"60%", "75%", "90%"});
++                return;
++            case B8_DENSITY:
++                appearance(owner, entry, zh, refreshed, current, new int[]{0, 4, 8, 12}, zh
++                        ? new String[]{"稍宽", "宽松", "更宽松"} : new String[]{"Slightly wider", "Roomy", "Extra space"});
++                return;
++            case B8_RADIUS:
++                appearance(owner, entry, zh, refreshed, current, new int[]{0, 6, 12, 18}, zh
++                        ? new String[]{"小圆角", "中圆角", "大圆角"} : new String[]{"Small", "Medium", "Large"});
++                return;
++            case B8_BACKUP:
++                if (enabled) {
++                    IllgramBackup.show(owner, zh, refreshed, current);
++                } else {
++                    IllgramBackup.show(owner, zh, refreshed, current, () -> {
++                        IllgramFeatures.enable(key, true);
++                        refreshed.run();
++                    });
++                }
++                return;
++            default:
++                IllgramFeatures.enable(key, !enabled);
++                refreshed.run();
++        }
++    }
++
++    private static AlertDialog.Builder newMenu(BaseFragment owner, SettingsRegistry entry, boolean zh) {
++        return new AlertDialog.Builder(owner.getParentActivity(), owner.getResourceProvider())
++                .setTitle(entry.title(zh)).setNegativeButton(zh ? "取消" : "Cancel", null);
++    }
++
++    private static void showMenuDialog(BaseFragment owner, boolean zh, AlertDialog dialog,
++                                       AlertDialog.OnDismissListener dismissed) {
++        if (owner.showDialog(dialog, dismissed) != null && owner.getVisibleDialog() == dialog && dialog.isShowing()) return;
++        if (owner.getVisibleDialog() == dialog) owner.setVisibleDialog(null);
++        if (dialog.isShowing()) dialog.dismiss();
++        Context context = owner.getParentActivity();
++        if (context != null) Toast.makeText(context, zh ? "无法打开菜单设置，请重试" : "Couldn’t open menu settings. Try again.",
++                Toast.LENGTH_SHORT).show();
++    }
++
++    private static void appearance(BaseFragment owner, SettingsRegistry entry, boolean zh,
++                                   Runnable refreshed, BooleanSupplier current, int[] values, String[] labels) {
++        Context context = owner.getParentActivity();
++        String key = entry.featureKey;
++        LinearLayout panel = new LinearLayout(context);
++        panel.setOrientation(LinearLayout.VERTICAL);
++        panel.setPadding(dp(12), 0, dp(12), 0);
++        FrameLayout preview = new FrameLayout(context);
++        RadioGroup group = new RadioGroup(context);
++        int initial = IllgramFeatures.on(key) ? IllgramFeatures.value(key, values[2]) : 0;
++        int blue = Theme.getColor(Theme.key_dialogTextBlue, owner.getResourceProvider());
++        int neutral = Theme.getColor(Theme.key_dialogCheckboxSquareUnchecked, owner.getResourceProvider());
++        ColorStateList tint = new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
++                new int[]{blue, neutral});
++        int initialId = View.NO_ID;
++        for (int i = 0; i < values.length; i++) {
++            RadioButton button = new RadioButton(context);
++            button.setId(View.generateViewId());
++            button.setText(i == 0 ? (zh ? "恢复原版" : "Use original") : labels[i - 1]);
++            button.setButtonTintList(tint);
++            button.setMinHeight(dp(48));
++            button.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, owner.getResourceProvider()));
++            if (i == 0 || initial == values[i]) initialId = button.getId();
++            group.addView(button);
++        }
++        group.setOnCheckedChangeListener((g, id) -> {
++            int index = g.indexOfChild(g.findViewById(id));
++            if (index < 0) return;
++            preview.removeAllViews();
++            preview.addView(IllgramAppearance.preview(context, key, values[index]));
++        });
++        group.check(initialId);
++        panel.addView(preview);
++        panel.addView(group);
++        owner.showDialog(newMenu(owner, entry, zh).setView(panel)
++                .setPositiveButton(zh ? "保存" : "Save", (d, which) -> {
++                    if (!current.getAsBoolean()) return;
++                    int index = group.indexOfChild(group.findViewById(group.getCheckedRadioButtonId()));
++                    if (index < 0) return;
++                    if (index == 0) IllgramFeatures.enable(key, false);
++                    else IllgramFeatures.choose(key, values[index]);
++                    refreshed.run();
++                }).create());
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/IllgramMenuOptions.java b/TMessagesProj/src/main/java/org/telegram/ui/IllgramMenuOptions.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/IllgramMenuOptions.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/IllgramMenuOptions.java
+@@ -88,8 +88,28 @@
+     public static void show(BaseFragment owner, boolean chinese) {
+-        if (owner.getParentActivity() == null) return;
+-        load().edit(owner, chinese);
++        show(owner, chinese, () -> true, () -> {});
++    }
++
++    static void show(BaseFragment owner, boolean chinese,
++                     java.util.function.BooleanSupplier current, Runnable saved) {
++        show(owner, chinese, current, new Editor(saved, builder -> owner.showDialog(builder.create())));
++    }
++
++    static final class Editor {
++        final Runnable save;
++        final java.util.function.Consumer<AlertDialog.Builder> present;
++        Editor(Runnable save, java.util.function.Consumer<AlertDialog.Builder> present) {
++            this.save = save;
++            this.present = present;
++        }
++    }
++
++    static void show(BaseFragment owner, boolean chinese,
++                     java.util.function.BooleanSupplier current, Editor editor) {
++        if (owner.getParentActivity() == null || !current.getAsBoolean()) return;
++        load().edit(owner, chinese, current, editor);
+     }
+
+-    private void edit(BaseFragment owner, boolean chinese) {
++    private void edit(BaseFragment owner, boolean chinese,
++                      java.util.function.BooleanSupplier current, Editor editor) {
+         Context context = owner.getParentActivity();
+         Theme.ResourcesProvider theme = owner.getResourceProvider();
+@@ -152,10 +172,12 @@
+         refresh.run();
+-        owner.showDialog(new AlertDialog.Builder(context, theme)
++        editor.present.accept(new AlertDialog.Builder(context, theme)
+                 .setTitle(chinese ? "消息长按菜单" : "Message menu")
+                 .setView(list)
+                 .setNegativeButton(chinese ? "取消" : "Cancel", null)
+-                .setPositiveButton(chinese ? "保存" : "Save", (dialog, which) ->
+-                        IllgramFeatures.saveMenu(encode(), hidden))
+-                .create());
++                .setPositiveButton(chinese ? "保存" : "Save", (dialog, which) -> {
++                    if (!current.getAsBoolean()) return;
++                    IllgramFeatures.saveMenu(encode(), hidden);
++                    editor.save.run();
++                }));
+     }
+ }

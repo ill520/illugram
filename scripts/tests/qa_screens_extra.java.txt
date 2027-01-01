@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+package org.fluxgram.ui;
+
+import static org.junit.Assert.*;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.graphics.*;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+import java.util.Arrays;
+import java.util.Locale;
+import java.util.concurrent.TimeUnit;
+import org.fluxgram.core.Desk;
+import org.fluxgram.core.Desk.Chat;
+import org.fluxgram.core.DraftBook;
+import org.fluxgram.core.Guard;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.*;
+import org.robolectric.shadows.ShadowAlertDialog;
+import org.robolectric.shadows.ShadowLooper;
+
+/** 沿用 BoardTest 的真实行点击和 ReplyTemplatesTest 的存储注入。所有内容都是测试常量。 */
+@RunWith(RobolectricTestRunner.class)
+@Config(manifest=Config.NONE, sdk=34, qualifiers="zh-rCN-w411dp-h891dp-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@LooperMode(LooperMode.Mode.PAUSED)
+public final class ExtraRender {
+  private static final int HEIGHT = 891;
+  private Board board;
+  private String mode;
+  private int width;
+  private boolean zh, dark;
+
+  private static void settle() { ShadowLooper.idleMainLooper(220, TimeUnit.MILLISECONDS); }
+
+  private static View find(View v, Class<?> kind, String text) {
+    if (kind.isInstance(v) && (text == null || text.contentEquals(((TextView)v).getText()))) return v;
+    if (v instanceof ViewGroup) {
+      ViewGroup group = (ViewGroup)v;
+      for (int i = 0; i < group.getChildCount(); i++) {
+        View child = find(group.getChildAt(i), kind, text);
+        if (child != null) return child;
+      }
+    }
+    return null;
+  }
+
+  private static AlertDialog modal() {
+    settle();
+    AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+    assertNotNull(dialog);
+    assertTrue(dialog.isShowing());
+    return dialog;
+  }
+
+  private void select(Chat target, boolean hold) {
+    settle();
+    ListView list = (ListView)find(board, ListView.class, null);
+    for (int i = list.getHeaderViewsCount(); i < list.getCount(); i++) {
+      if (list.getItemAtPosition(i) != target) continue;
+      View view = list.getAdapter().getView(i, null, list);
+      long id = list.getItemIdAtPosition(i);
+      if (hold) assertTrue(list.getOnItemLongClickListener().onItemLongClick(list, view, i, id));
+      else assertTrue(list.performItemClick(view, i, id));
+      return;
+    }
+    fail("缺少合成聊天 " + target.title);
+  }
+
+  private void capture(int page, AlertDialog... dialogs) throws IOException {
+    settle();
+    board.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+        View.MeasureSpec.makeMeasureSpec(HEIGHT, View.MeasureSpec.EXACTLY));
+    board.layout(0, 0, width, HEIGHT);
+    // 额外标识位于截图之外。弹窗独立绘制，不伪装成 WindowManager 的屏幕截图。
+    Bitmap image = Bitmap.createBitmap(width, HEIGHT + 30, Bitmap.Config.ARGB_8888);
+    Canvas canvas = new Canvas(image);
+    canvas.drawColor(0xff134262);
+    Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    paint.setColor(Color.WHITE);
+    paint.setTextSize(13);
+    canvas.drawText(zh ? "合成数据 · 旧工作台 · " + mode : "Synthetic · Legacy workspace · " + mode,
+        12, 20, paint);
+    canvas.translate(0, 30);
+    canvas.clipRect(0, 0, width, HEIGHT);
+    board.draw(canvas);
+    for (AlertDialog dialog : dialogs) {
+      View decor = dialog.getWindow().getDecorView();
+      assertTrue(dialog.isShowing());
+      assertTrue(decor.getWidth() > 0 && decor.getHeight() > 0);
+      assertTrue("弹窗越界 " + mode, decor.getWidth() <= width && decor.getHeight() <= HEIGHT);
+      canvas.drawColor(0x66000000);
+      canvas.save();
+      canvas.translate((width - decor.getWidth()) / 2f, (HEIGHT - decor.getHeight()) / 2f);
+      decor.draw(canvas);
+      canvas.restore();
+    }
+    String name = String.format(Locale.ROOT, "%s-%02d.png", mode, page);
+    try (FileOutputStream out = new FileOutputStream(new File(System.getProperty("qa.frames"), name))) {
+      assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, out));
+    } finally { image.recycle(); }
+  }
+
+  private void compose(Activity activity, Chat chat) throws IOException {
+    select(chat, true);
+    ListView choices = modal().getListView();
+    String draft = zh ? "起草回复" : "Draft reply";
+    int i = 0;
+    while (i < choices.getCount() && !draft.equals(choices.getItemAtPosition(i))) i++;
+    assertTrue(draft, i < choices.getCount());
+    assertTrue(choices.performItemClick(choices.getAdapter().getView(i, null, choices), i,
+        choices.getItemIdAtPosition(i)));
+    AlertDialog form = modal();
+    EditText edit = (EditText)find(form.getWindow().getDecorView(), EditText.class, null);
+    assertNotNull(edit);
+    edit.setText(zh ? "收到，我会在周四前确认。" : "Thanks, I will confirm by Thursday.");
+    capture(6, form);
+    ReplyTemplates.show(activity, dark, chat.owner, edit, () -> true, new DraftBook.Storage() {
+      private byte[] data;
+      public byte[] read(String key) { return data; }
+      public void write(String key, byte[] bytes) { data = bytes.clone(); }
+      public void remove(String key) { data = null; }
+    });
+    AlertDialog templates = modal();
+    assertNotSame(form, templates);
+    View root = templates.getWindow().getDecorView();
+    View save = find(root, TextView.class, zh ? "保存当前输入为模板" : "Save current text as template");
+    assertNotNull(save);
+    assertTrue(save.performClick());
+    settle();
+    assertNotNull(find(root, TextView.class, zh ? "已保存到本机" : "Saved on this device"));
+    capture(7, form, templates);
+    templates.dismiss();
+    form.dismiss();
+  }
+
+  private void run(Activity activity) throws IOException {
+    String work = zh ? "工作" : "Work";
+    Chat project = new Chat(1,0,7,1,work,zh?"项目组":"Project",zh?"确认报价":"Check quote",3,1,false,false,9,true);
+    Chat design = new Chat(1,0,8,2,work,zh?"设计":"Design",zh?"周四评审":"Review Thursday",2,0,true,false,8,true);
+    Chat personal = new Chat(2,1,9,3,zh?"个人":"Personal",zh?"小林":"Lin",zh?"明天见":"See you tomorrow",1,0,false,true,7,true);
+    Desk desk = new Desk(new Prefs(activity.getSharedPreferences("qa-" + mode, 0), 1));
+    desk.replace(Arrays.asList(project, design, personal));
+    desk.level(project, Guard.Level.REVIEW);
+    desk.level(design, Guard.Level.REVIEW);
+    desk.toggle(design);
+    assertTrue(desk.marked(design));
+    assertTrue(desk.propose(project, zh ? "周四下午前给你确认。" : "I will confirm by Thursday afternoon."));
+    board = new Board(activity, desk, new Board.Host() {
+      public String source() { return zh ? "合成数据" : "Synthetic data"; }
+      public void refresh() {}
+      public boolean open(Chat chat, String draft) { throw new AssertionError("不应打开真实聊天"); }
+      public boolean currentAccount(Chat chat) { return chat.owner == 1; }
+      public boolean nativeEditor() { return true; }
+      public boolean hasNativeChatList() { return true; }
+    }, dark);
+    activity.setContentView(board);
+    board.openSection(NativeMenu.Target.REPORT);
+    capture(0);
+    board.openSection(NativeMenu.Target.PERMISSIONS);
+    capture(1);
+    board.openSection(NativeMenu.Target.SEARCH);
+    capture(2);
+    board.openSection(NativeMenu.Target.TODO);
+    capture(3);
+    board.openSection(NativeMenu.Target.ACCOUNTS);
+    AlertDialog accounts = modal();
+    assertEquals(3, accounts.getListView().getCount());
+    capture(4, accounts);
+    accounts.dismiss();
+    board.openSection(NativeMenu.Target.REVIEW);
+    select(project, false);
+    AlertDialog review = modal();
+    assertNotNull(find(review.getWindow().getDecorView(), TextView.class, zh ? "审核回复" : "Review reply"));
+    capture(5, review);
+    review.dismiss();
+    compose(activity, design);
+    assertNotNull(desk.pending(project));
+    assertNull(desk.pending(design));
+    board.dismissOverlay();
+  }
+
+  @Test public void render() throws IOException {
+    for (String variant : new String[]{/*MODES*/}) {
+      mode = variant;
+      zh = mode.startsWith("zh");
+      dark = mode.endsWith("dark");
+      width = mode.endsWith("360") ? 360 : 411;
+      RuntimeEnvironment.setQualifiers((zh ? "zh-rCN" : "en-rUS") + "-w" + width
+          + "dp-h891dp-" + (dark ? "night" : "notnight") + "-mdpi");
+      RuntimeEnvironment.setFontScale(mode.endsWith("large") ? 1.45f : 1f);
+      try (ActivityController<Activity> ac = Robolectric.buildActivity(Activity.class).setup()) {
+        assertEquals(zh, "zh".equals(UiText.locale().getLanguage()));
+        assertEquals(width, ac.get().getResources().getConfiguration().screenWidthDp);
+        run(ac.get());
+      }
+    }
+  }
+}

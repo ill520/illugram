@@ -1,0 +1,633 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+package org.telegram.messenger;
+import java.util.*;
+import java.util.concurrent.atomic.AtomicLong;
+
+@QUIET@
+class SharedPreferences {
+    final Map<String,Integer> data = new HashMap<>();
+    boolean broken;
+    int getInt(String key, int fallback) {
+        if (broken) throw new IllegalStateException("合成存储故障");
+        return data.getOrDefault(key, fallback);
+    }
+    SharedPreferences edit() { return this; }
+    SharedPreferences remove(String key) { data.remove(key); return this; }
+    SharedPreferences putInt(String key, int val) { data.put(key, val); return this; }
+    boolean commit() { return true; }
+}
+class UiText { static String pick(String zh, String en) { return zh; } }
+class Toast {
+    static int count, LENGTH_LONG;
+    static Toast makeText(Object context, String message, int duration) { return new Toast(); }
+    void show() { count++; }
+}
+class DialogObject {
+    static boolean isEncryptedDialog(long did) { return did == 10000000000L; }
+    static int getEncryptedChatId(long did) { return 9; }
+    static boolean isChatDialog(long did) { return did < 0; }
+    static boolean isUserDialog(long did) { return did > 0 && !isEncryptedDialog(did); }
+}
+class ChatObject { static boolean isChannel(long did, int account) { return did == 12; } }
+class SystemClock {
+    static long time = 10000;
+    static long elapsedRealtime() { return time; }
+}
+class TLObject {
+    static final int FLAG_0 = 1;
+    int max_id, msg_id, read_max_id, max_date, flags, top_msg_id;
+    TLRPC.InputPeer peer, parent_peer, saved_peer_id;
+    TLRPC.InputChannel channel;
+    ArrayList<Integer> id = new ArrayList<>();
+}
+class TLRPC {
+    static class TL_sendMessageStopDraftAction { long random_id; }
+    static class TL_messages_setTyping extends TLObject { TL_sendMessageStopDraftAction action; }
+    static class TL_messages_getBotCallbackAnswer extends TLObject { boolean game; byte[] data; }
+    static class User {}
+    static class Chat {}
+    static class Dialog { int unread_count, top_message, read_inbox_max_id, unread_reactions_count, unread_poll_votes_count; boolean unread_mark; long id; }
+    static class TL_forumTopic extends Dialog {}
+    static class TL_boolTrue extends TLObject {}
+    static class TL_messages_readReactions extends TLObject {}
+    static class TL_messages_readPollVotes extends TLObject {}
+    static class TL_channels_readHistory extends TLObject {}
+    static class TL_messages_readHistory extends TLObject {}
+    static class TL_messages_readDiscussion extends TLObject {}
+    static class TL_messages_readSavedHistory extends TLObject {}
+    static class TL_messages_readEncryptedHistory extends TLObject {}
+    static class TL_channels_readMessageContents extends TLObject {}
+    static class TL_messages_readMessageContents extends TLObject {}
+    static class TL_messages_readMentions extends TLObject {}
+    static class TL_messages_affectedMessages extends TLObject { int pts, pts_count; }
+    static class InputPeer { long value, access_hash; int chat_id; }
+    static class TL_inputPeerChannel extends InputPeer {}
+    static class TL_inputEncryptedChat extends InputPeer {}
+    static class InputChannel {
+        long value;
+        int getObjectSize() { return 0; }
+        void serializeToStream(NativeByteBuffer b) {}
+    }
+    static class Peer { long channel_id, dialog; }
+    static class TL_messageActionTopicCreate { String title; }
+    static class TL_message extends Message {}
+    static class Message {
+        int id; boolean mentioned, out, media_unread = true;
+        long random_id; Peer peer_id; String message; TL_messageActionTopicCreate action;
+        static Message TLdeserialize(NativeByteBuffer data, int type, boolean fail) { return data.message; }
+        void readAttachPath(NativeByteBuffer data, long user) {}
+    }
+    static class EncryptedChat { int id, ttl; byte[] auth_key = new byte[2]; long access_hash; }
+    static class TL_encryptedChat extends EncryptedChat {}
+}
+
+class NativeByteBuffer {
+    TLRPC.Message message;
+    NativeByteBuffer(int size) {}
+    void writeInt32(int v) {}
+    void writeInt64(long v) {}
+    int readInt32(boolean fail) { return 0; }
+    void reuse() {}
+}
+class MessageObject {
+    final TLRPC.Message messageOwner;
+    final int currentAccount;
+    boolean scheduled, secret;
+    MessageObject(int slot, TLRPC.Message msg, boolean a, boolean b) { currentAccount = slot; messageOwner = msg; }
+    int getId() { return messageOwner.id; }
+    long getDialogId() { return messageOwner.peer_id.dialog; }
+    boolean isSecretMedia() { return secret; }
+    static boolean isVoiceMessage(TLRPC.Message msg) { return true; }
+}
+class Dispatch {
+    final Queue<Runnable> pending = new ArrayDeque<>();
+    boolean delayed;
+    void postRunnable(Runnable r) { if (delayed) pending.add(r); else r.run(); }
+    void drain() { delayed = false; while (!pending.isEmpty()) pending.remove().run(); }
+}
+class Utilities {
+    static String bytesToHex(byte[] data) { return HexFormat.of().formatHex(data); }
+    static final Dispatch stageQueue = new Dispatch(), globalQueue = new Dispatch();
+    interface Callback<T> { void run(T value); }
+}
+class FileLog { static void e(Exception e) { throw new AssertionError(e); } }
+class LongSparseIntArray { LongSparseIntArray(int n) {} void put(long k, int v) {} }
+class AndroidUtilities {
+    static void cancelRunOnUIThread(Runnable r) {}
+    static void runOnUIThread(Runnable r) { r.run(); }
+    static void runOnUIThread(Runnable r, long delay) { throw new AssertionError("意外的延迟回调"); }
+}
+class NotificationCenter {
+    static int updateInterfaces, dialogsNeedReload, messagesReadContent, botForumDraftDelete;
+    static NotificationCenter getInstance(int slot) { return new NotificationCenter(); }
+    void postNotificationName(Object... ignored) {}
+}
+class UserConfig {
+    static final int MAX_ACCOUNT_COUNT = 2;
+    static UserConfig getInstance(int i) { return MessagesController.slots[i].config; }
+    final SharedPreferences prefs = new SharedPreferences();
+    SharedPreferences getPreferences() { return prefs; }
+    boolean isConfigLoaded() { return true; }
+    static int selectedAccount = 1;
+    static boolean isValidAccount(int n) { return n >= 0 && n < 2; }
+    long clientUserId = 207;
+    long getClientUserId() { return clientUserId; }
+}
+class Context {}
+class Intent {
+    int slot, tag;
+    long dialog, thread;
+    boolean voices;
+    Intent(int slot, long dialog, long thread) { this.slot = tag = slot; this.dialog = dialog; this.thread = thread; }
+    int getIntExtra(String key, int fallback) {
+        return switch (key) { case "max_id" -> 81; case "currentAccount" -> slot; default -> fallback; };
+    }
+    long getLongExtra(String key, long fallback) {
+        return switch (key) { case "dialog_id" -> dialog; case "topic_id" -> thread; default -> fallback; };
+    }
+    int[] getIntArrayExtra(String key) { return voices && key.equals("voice_msg_ids") ? new int[]{79} : null; }
+    boolean hasCategory(String s) { return s.equals(NotificationsController.dialogNotificationTag(tag)); }
+}
+class NotificationsController {
+    static final String EXTRA_VOICE_REPLY = "message";
+    static String dialogNotificationTag(int slot) { return "tag" + slot; }
+    boolean showBadgeMessages;
+    void processReadMessages(Object... args) {}
+    void processDialogsUpdateRead(Object arg) {}
+}
+class ApplicationLoader { static Object applicationContext = new Object(); static void postInitApplication() {} }
+class Bundle { CharSequence getCharSequence(String key) { return "reply"; } }
+class RemoteInput { static Bundle getResultsFromIntent(Intent i) { return new Bundle(); } }
+class TextUtils {
+    static boolean isEmpty(CharSequence text) { return text == null || text.length() == 0; }
+    static String join(String sep, ArrayList<Integer> ids) { assert ids.equals(List.of(79)); return "79"; }
+}
+class SQLiteCursor {
+    boolean seen;
+    boolean next() { if (seen) return false; seen = true; return true; }
+    NativeByteBuffer byteBufferValue(int n) {
+        var result = new NativeByteBuffer(0);
+        result.message = new TLRPC.Message();
+        result.message.id = 79;
+        result.message.peer_id = new TLRPC.Peer();
+        result.message.peer_id.dialog = 10;
+        return result;
+    }
+    void dispose() {}
+}
+record AccountInstance(int slot) {
+    static AccountInstance getInstance(int i) { return new AccountInstance(i); }
+    int getCurrentAccount() { return slot; }
+    MessagesController getMessagesController() { return MessagesController.getInstance(slot); }
+    MessagesController getMessagesStorage() { return getMessagesController(); }
+    UserConfig getUserConfig() { return getMessagesController().getUserConfig(); }
+    SendMessagesHelper getSendMessagesHelper() { return new SendMessagesHelper(slot); }
+}
+record SendMessagesHelper(int slot) {
+    record SendMessageParams(long did) {
+        static SendMessageParams of(String text, long did, Object... args) {
+            assert text.equals("reply");
+            return new SendMessageParams(did);
+        }
+    }
+    void sendMessage(SendMessageParams params) {
+        assert params.did == 10 || params.did == -12;
+        MessagesController.getInstance(slot).replies++;
+    }
+}
+class WearReplyReceiver { @WEAR@ }
+class AutoMessageHeardReceiver { @HEARD@ }
+interface ConversationCallback { void onTextReply(String text); void onMarkAsRead(); }
+@interface NonNull {}
+class ConnectionsManager { static int RequestFlagFailOnServerErrors = 1; }
+class BotDraftMessage {
+    boolean removed, keepOnStop;
+    int localMessageId;
+    Runnable selfDestruct;
+}
+record BotForumTextDraftDeleteNotification(long userId, long topicId, int messageId) {}
+class LongSparseArray<T> extends LinkedHashMap<Long, T> {
+    long keyAt(int index) { return new ArrayList<>(keySet()).get(index); }
+    T valueAt(int index) { return get(keyAt(index)); }
+}
+class Drafts<T> {
+    final Map<List<Long>, LongSparseArray<T>> data = new HashMap<>();
+    LongSparseArray<T> get(long user, long topic) { return data.get(List.of(user, topic)); }
+    void put(long user, long topic, long id, T value) {
+        data.computeIfAbsent(List.of(user, topic), k -> new LongSparseArray<>()).put(id, value);
+    }
+    void remove(long user, long topic, long id) { get(user, topic).remove(id); }
+}
+class MessagesController {
+    final Map<String, Boolean> waitingForCallback = new HashMap<>();
+    final Map<String, List<String>> waitingForCallbackMap = new HashMap<>();
+    final Drafts<BotDraftMessage> botTextDraftsByRandomIds = new Drafts<>();
+    final Drafts<Object> botTextDraftsByRandomIdsBlocklist = new Drafts<>();
+    static final MessagesController[] slots = {new MessagesController(0), new MessagesController(1)};
+    static MessagesController getInstance(int i) { return slots[i]; }
+    final Map<Long, ReadTask> readTasksMap = new HashMap<>();
+    final Map<String, ReadTask> threadsReadTasksMap = new HashMap<>();
+    final List<ReadTask> readTasks = new ArrayList<>(), repliesReadTasks = new ArrayList<>();
+    final Map<Long, Integer> dialogs_read_inbox_max = new HashMap<>();
+    final Map<Long, TLRPC.Dialog> dialogs_dict = new HashMap<>();
+    final List<Long> removed = new ArrayList<>();
+    final Dispatch storageQueue = new Dispatch();
+    final MessagesController topicsController = this;
+    final NotificationsController notifications = new NotificationsController();
+    int unreadUnmutedDialogs, UPDATE_MASK_READ_DIALOG_MESSAGE, UPDATE_MASK_REACTIONS_READ;
+    int localContent, localMention, localDialogs, secretAcks, created, deleted, replies;
+    boolean isDialogMuted(long id, int topic) { return false; }
+    boolean dialogsListsHideRead() { return false; }
+    void sortDialogs(Object ignored) {}
+    boolean isMonoForum(long id) { return id == -14; }
+    boolean isMonoForumWithManageRights(long id) { return isMonoForum(id); }
+    boolean isForum(long id) { return id == -12; }
+    final UserConfig config = new UserConfig();
+    UserConfig getUserConfig() { return config; }
+    boolean cached = true;
+    final MessagesController database = this;
+    TLRPC.Peer getPeer(long did) {
+        var p = new TLRPC.Peer();
+        p.dialog = did;
+        if (did == -12) p.channel_id = 12;
+        return p;
+    }
+    TLRPC.User getUser(long id) { return cached ? getUserSync(id) : null; }
+    TLRPC.Chat getChat(long id) { return cached ? getChatSync(id) : null; }
+    TLRPC.User getUserSync(long id) { return new TLRPC.User(); }
+    TLRPC.Chat getChatSync(long id) { return new TLRPC.Chat(); }
+    void putUser(TLRPC.User user, boolean fromCache) { cached = true; }
+    void putChat(TLRPC.Chat chat, boolean fromCache) { cached = true; }
+    boolean isEmpty(ArrayList<Integer> ids) { return ids == null || ids.isEmpty(); }
+    void checkSQLException(Exception e) { throw new AssertionError(e); }
+    SQLiteCursor queryFinalized(String sql) {
+        assert sql.contains("uid = 10 AND mid IN (79)");
+        return new SQLiteCursor();
+    }
+    MessagesController getMessagesStorage() { return this; }
+    MessagesController getSecretChatHelper() { return this; }
+    Dispatch getStorageQueue() { return storageQueue; }
+    NotificationCenter getNotificationCenter() { return NotificationCenter.getInstance(currentAccount); }
+    NotificationsController getNotificationsController() { return notifications; }
+    void markMessagesContentAsRead(long did, ArrayList<Integer> ids, int a, int b) { localContent++; }
+    void markMentionMessageAsRead(long channel, int mid, long did) { localMention++; }
+    void markAllReactionsAsRead(long... v) {}
+    void markAllPollVotesAsRead(long... v) {}
+    void updateUnreadReactionsCount(long... v) {}
+    void updateUnreadPollVotesCount(long... v) {}
+    void resetMentionsCount(long... v) {}
+    void processPendingRead(long did, int max, int min, int count) { localDialogs++; }
+    void setDialogUnread(long did, boolean unread) {}
+    void sendMessagesReadMessage(Object... args) { secretAcks++; }
+    void createTaskForSecretChat(Object... args) {}
+    void createTaskForMid(Object... args) { deleted++; }
+    long createPendingTask(NativeByteBuffer data) { return ++created; }
+    void removePendingTask(long id) { removed.add(id); }
+    int getCurrentTime() { return 300; }
+    final int currentAccount;
+    MessagesController(int account) { currentAccount = account; config.clientUserId += account; }
+    static void toggle(int slot, int mode) {
+        UserConfig.getInstance(slot).prefs.broken = mode == -1;
+        if (mode == -1) {
+            assert QuietRead.state(slot) == -1;
+            assert Toast.count > 0;
+        } else {
+            QuietRead.setEnabled(slot, mode == 1, ok -> { assert ok; });
+        }
+    }
+    final Map<Long, ArrayList<TLRPC.Message>> locationsCache = new HashMap<>();
+    final Map<Long, Integer> lastReadLocationTime = new HashMap<>();
+    final List<TLObject> requests = new ArrayList<>();
+    MessagesController getConnectionsManager() { return this; }
+    MessagesController getMessagesController() { return this; }
+    TLRPC.InputPeer getInputPeer(long id) {
+        TLRPC.InputPeer peer = id == -12 ? new TLRPC.TL_inputPeerChannel() : new TLRPC.InputPeer();
+        peer.value = id;
+        return peer;
+    }
+    TLRPC.InputChannel getInputChannel(long id) {
+        var channel = new TLRPC.InputChannel();
+        channel.value = id;
+        return channel;
+    }
+    TLRPC.EncryptedChat getEncryptedChat(int id) { return new TLRPC.TL_encryptedChat(); }
+    void processNewDifferenceParams(int a, int b, int c, int d) {}
+    interface Reply { void done(TLObject result, Object error); }
+    boolean reject;
+    void sendRequestTyped(TLObject req, Reply reply) { sendRequest(req, reply); }
+    void sendRequest(TLObject req, Reply reply, int... flags) {
+        requests.add(req);
+        if (reply != null) {
+            TLObject result = req instanceof TLRPC.TL_messages_readMessageContents
+                    ? new TLRPC.TL_messages_affectedMessages() : new TLRPC.TL_boolTrue();
+            reply.done(reject ? null : result, reject ? new Object() : null);
+        }
+    }
+
+    @METHODS@
+
+    void expect(String label, String... types) {
+        List<String> actual = requests.stream().map(r -> r.getClass().getSimpleName().substring(3)).toList();
+        assert actual.equals(Arrays.asList(types)) : label + " 实际发送 " + actual;
+        requests.clear();
+    }
+
+    void read(long did, long thread, long mono) {
+        ReadTask task = new ReadTask();
+        @TASK_OWNER@
+        task.dialogId = did;
+        task.replyId = thread;
+        task.monoForumPeerId = mono;
+        task.maxId = 81;
+        completeReadTask(task);
+    }
+
+    static void history() {
+        for (int slot : new int[]{1, 0}) {
+            MessagesController c = slots[slot];
+            c.read(10, 0, 0);
+            c.read(-12, 0, 0);
+            c.read(-12, 3, 0);
+            c.read(-12, 3, 3);
+            for (long id : new long[]{10, -12}) {
+                c.locationsCache.put(id, new ArrayList<>(List.of(new TLRPC.Message())));
+                c.markLiveLoactionsAsRead(id);
+            }
+            if (slot == 1) c.expect("关闭", "messages_readHistory", "channels_readHistory",
+                "messages_readDiscussion", "messages_readSavedHistory",
+                "messages_readMessageContents", "channels_readMessageContents");
+            else c.expect("开启");
+        }
+        for (int mode : new int[]{1, -1, 0}) {
+            toggle(0, mode);
+            MessagesController c = slots[0];
+            TLRPC.Dialog dialog = new TLRPC.Dialog();
+            dialog.unread_count = 2;
+            dialog.unread_mark = true;
+            dialog.top_message = 81;
+            c.dialogs_dict.put(10L, dialog);
+            c.auto(10, 0, 81, true);
+            c.auto(-11, 0, 81, true);
+            c.auto(-12, 0, 81, true);
+            c.auto(-12, 3, 81, true);
+            c.auto(-14, 3, 81, true);
+            assert dialog.unread_count == 0 && !dialog.unread_mark;
+            assert c.dialogs_read_inbox_max.get(10L) == 81;
+            if (mode == 0) c.expect("恢复", "messages_readHistory", "messages_readHistory",
+                    "channels_readHistory", "messages_readDiscussion", "messages_readSavedHistory");
+            else c.expect("普通聊天或话题被动阅读");
+        }
+    }
+
+    void auto(long did, long thread, int max, boolean now) {
+        markDialogAsReadAuto(did, max, max, 100, false, thread, 0, now, 0);
+    }
+
+    MessageObject message(long did, int id) {
+        TLRPC.Message msg = new TLRPC.Message();
+        msg.id = id;
+        msg.peer_id = getPeer(did);
+        msg.random_id = 88;
+        return new MessageObject(currentAccount, msg, false, false);
+    }
+
+    void flush() {
+        SystemClock.time += 5001;
+        checkReadTasks();
+        assert readTasksMap.isEmpty() && threadsReadTasksMap.isEmpty();
+        assert readTasks.isEmpty() && repliesReadTasks.isEmpty();
+    }
+
+    void queue() {
+        toggle(0, 0);
+        auto(10, 0, 75, false);
+        auto(-12, 3, 80, false);
+        assert readTasks.size() == 1 && repliesReadTasks.size() == 1;
+        toggle(0, 1);
+        markDialogAsReadNow(10, 0);
+        flush();
+        expect("开关打开后旧队列失效");
+        auto(10, 0, 86, false);
+        auto(-12, 3, 87, false);
+        toggle(0, 0);
+        markDialogAsReadNow(-12, 3);
+        flush();
+        expect("关掉后不补发");
+        Utilities.stageQueue.delayed = true;
+        auto(10, 0, 91, true);
+        toggle(0, 1);
+        toggle(0, 0);
+        Utilities.stageQueue.drain();
+        expect("队列跨越开关周期");
+        auto(10, 0, 95, false);
+        auto(10, 0, 93, false);
+        auto(-12, 3, 81, false);
+        assert requests.isEmpty();
+        flush();
+        assert requests.get(0).max_id == 95 && requests.get(1).read_max_id == 81;
+        expect("正常恢复", "messages_readHistory", "messages_readDiscussion");
+    }
+
+    List<Boolean> results = new ArrayList<>();
+    void sendNow(long did, long thread, int max) throws Exception {
+        var method = getClass().getMethod("sendReadNow", long.class, long.class, int.class, Utilities.Callback.class);
+        method.invoke(this, did, thread, max, (Utilities.Callback<Boolean>)results::add);
+    }
+    void manual() throws Exception {
+        markDialogAsRead(10, 81, 81, 100, false, 0, 0, true, 0);
+        expect("列表主动", "messages_readHistory");
+        sendNow(-12, 3, 90);
+        sendNow(-14, 4, 91);
+        assert requests.get(0).peer.value == -12 && requests.get(0).msg_id == 3 && requests.get(0).read_max_id == 90;
+        assert requests.get(1).parent_peer.value == -14 && requests.get(1).peer.value == 4 && requests.get(1).max_id == 91;
+        assert results.equals(List.of(true, true));
+        expect("只发当前话题", "messages_readDiscussion", "messages_readSavedHistory");
+        auto(10, 0, 98, true);
+        Map<String,Integer> positions = new HashMap<>(config.prefs.data);
+        assert positions.containsValue(98);
+        reject = true;
+        sendNow(10, 0, 98);
+        sendNow(10, 0, 0);
+        assert results.equals(List.of(true, true, false, false)) && positions.equals(config.prefs.data);
+        expect("失败不确认", "messages_readHistory");
+        reject = false;
+        toggle(0, 0);
+        auto(10, 0, 92, false);
+        auto(-12, 3, 89, false);
+        sendNow(10, 0, 90);
+        sendNow(-12, 3, 91);
+        flush();
+        assert requests.get(0).max_id == 92 && requests.get(1).read_max_id == 91;
+        expect("主动合并同代任务", "messages_readHistory", "messages_readDiscussion");
+        auto(10, 0, 99, false);
+        toggle(0, 1);
+        sendNow(10, 0, 94);
+        auto(10, 0, 98, false);
+        flush();
+        assert requests.get(0).max_id == 94;
+        expect("不夹带过期和后来的被动任务", "messages_readHistory");
+    }
+
+    void media() {
+        for (int mode : new int[]{1, -1, 0}) {
+            toggle(currentAccount, mode);
+            int content = localContent, mention = localMention;
+            for (long id : new long[]{10, -12}) {
+                var audio = message(id, 81);
+                audio.messageOwner.mentioned = true;
+                markMessageContentAsRead(audio);
+            }
+            assert localContent == content + 2 && localMention == mention + 2;
+            if (mode == 0) expect("语音与圆视频恢复", "messages_readMessageContents", "channels_readMessageContents");
+            else expect("媒体已听");
+        }
+    }
+
+    void reply() {
+        var wear = new WearReplyReceiver();
+        var intent = new Intent(0, 10, 0);
+        intent.voices = true;
+        wear.onReceive(null, intent);
+        assert replies == 1 && localContent == 1 && localDialogs == 1;
+        expect("通知回复保留本地已听");
+        cached = false;
+        Utilities.globalQueue.delayed = storageQueue.delayed = true;
+        wear.onReceive(null, intent);
+        assert replies == 1;
+        toggle(0, 0);
+        Utilities.globalQueue.drain();
+        storageQueue.drain();
+        assert replies == 2 && localContent == 2 && localDialogs == 2;
+        expect("异步加载期间关闭");
+        wear.onReceive(null, intent);
+        assert replies == 3;
+        expect("关闭后回复", "messages_readMessageContents", "messages_readHistory");
+        toggle(0, 1);
+        wear.onReceive(null, new Intent(0, -12, 3));
+        assert replies == 4;
+        expect("话题快捷回复");
+        var auto = new TelegramConversationCallback(0, 10, 81);
+        auto.onTextReply("reply");
+        assert replies == 5;
+        expect("车机回复");
+        auto.onMarkAsRead();
+        expect("车机主动", "messages_readHistory", "messages_readReactions");
+        sendNotificationCallback(10, 81, new byte[]{1});
+        assert waitingForCallback.isEmpty();
+        expect("通知机器人按钮", "messages_getBotCallbackAnswer");
+        toggle(0, 0);
+        auto.onTextReply("reply");
+        assert replies == 6;
+        expect("关闭后车机回复", "messages_readHistory");
+        sendNotificationCallback(10, 81, new byte[]{1});
+        expect("关闭后通知按钮", "messages_getBotCallbackAnswer", "messages_readHistory");
+        assert slots[1].replies == 0 && slots[1].requests.isEmpty();
+    }
+
+    void notification() {
+        var heard = new AutoMessageHeardReceiver();
+        for (boolean known : new boolean[]{true, false}) {
+            cached = known;
+            heard.onReceive(null, new Intent(0, 10, 0));
+            assert requests.get(0).peer.value == 10 && requests.get(0).max_id == 81;
+            expect("通知主动私聊", "messages_readHistory", "messages_readReactions");
+            cached = known;
+            heard.onReceive(null, new Intent(0, -12, 0));
+            assert requests.get(0).channel.value == 12 && requests.get(0).max_id == 81;
+            expect("通知主动群聊", "channels_readHistory", "messages_readReactions");
+        }
+        assert slots[1].requests.isEmpty();
+    }
+
+    void stale() throws Exception {
+        var heard = new AutoMessageHeardReceiver();
+        var wear = new WearReplyReceiver();
+        var intent = new Intent(0, 10, 0);
+        intent.tag = 1;
+        heard.onReceive(null, intent);
+        wear.onReceive(null, intent);
+        expect("旧通知类别");
+        intent.tag = 0;
+        cached = false;
+        Utilities.globalQueue.delayed = Utilities.stageQueue.delayed = true;
+        heard.onReceive(null, intent);
+        wear.onReceive(null, intent);
+        sendNow(10, 0, 81);
+        var auto = new TelegramConversationCallback(0, 10, 81);
+        config.clientUserId++;
+        auto.onTextReply("reply");
+        auto.onMarkAsRead();
+        Utilities.globalQueue.drain();
+        Utilities.stageQueue.drain();
+        expect("同槽已换账号");
+        assert replies == 0 && results.equals(List.of(false));
+    }
+
+    // 在 27c 和最新补丁上共用相同断言，默认状态不操作开关。
+    void normal() {
+        auto(10, 0, 81, false);
+        auto(-12, 0, 81, false);
+        auto(-12, 3, 81, false);
+        auto(-14, 4, 81, false);
+        expect("延迟发送前");
+        flush();
+        expect("正常已读", "messages_readHistory", "channels_readHistory",
+                "messages_readDiscussion", "messages_readSavedHistory");
+        markMessageContentAsRead(message(10, 82));
+        markMessageContentAsRead(message(-12, 83));
+        expect("正常已听", "messages_readMessageContents", "channels_readMessageContents");
+        new WearReplyReceiver().onReceive(null, new Intent(0, 10, 0));
+        assert replies == 1;
+        expect("正常快捷回复", "messages_readHistory");
+    }
+
+    public static void main(String[] args) throws Exception {
+        if ("normal".equals(args[0])) {
+            slots[0].normal();
+            return;
+        }
+        toggle(0, 1);
+        MessagesController c = slots[0];
+        switch (args[0]) {
+            case "history" -> history();
+            case "media" -> c.media();
+            case "exceptions" -> c.exceptions();
+            case "queue" -> c.queue();
+            case "manual" -> c.manual();
+            case "reply" -> c.reply();
+            case "notification" -> c.notification();
+            case "stale" -> c.stale();
+            default -> throw new AssertionError("未知用例");
+        }
+    }
+
+    void exceptions() {
+        for (int mode : new int[]{0, 1}) {
+            toggle(currentAccount, mode);
+            var draft = new BotDraftMessage();
+            botTextDraftsByRandomIds.put(10, 3, 72, draft);
+            stopStreaming(10, 3);
+            var stop = (TLRPC.TL_messages_setTyping) requests.get(0);
+            assert stop.action.random_id == 72 && stop.peer.value == 10 && stop.top_msg_id == 3 && stop.flags == 1;
+            assert botTextDraftsByRandomIds.get(10, 3).isEmpty();
+            expect("停止机器人生成", "messages_setTyping");
+            auto(10000000000L, 0, -1, true);
+            int secrets = secretAcks;
+            markMessageContentAsRead(message(10000000000L, -1));
+            assert secretAcks == secrets + 1;
+            expect("密聊", "messages_readEncryptedHistory");
+            markMessageAsRead2(10, 80, null, 12, 901);
+            markMessageAsRead2(-12, 81, getInputChannel(12), 0, 902, false);
+            assert removed.containsAll(List.of(901L, 902L)) && created == 0;
+            removed.clear();
+            expect("恢复限时与限次任务", "messages_readMessageContents", "channels_readMessageContents");
+            markMentionMessageAsRead(81, 0L, 10L);
+            markMentionMessageAsRead(81, 12L, -12L);
+            markMentionsAsRead(10, 0);
+            markReactionsAsRead(10, 0);
+            markPollVotesAsRead(10, 0);
+            expect("官方提醒", "messages_readMessageContents", "channels_readMessageContents",
+                    "messages_readMentions", "messages_readReactions", "messages_readPollVotes");
+        }
+    }
+}

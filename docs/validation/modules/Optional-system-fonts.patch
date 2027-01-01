@@ -1,0 +1,28 @@
+--- a/TMessagesProj/build.gradle
++++ b/TMessagesProj/build.gradle
+@@ -161,7 +161,7 @@
+ 
+     // Drop the entire renderer asset tree from library variants, too.
+     androidResources {
+-        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~:!WidgetSandbox:!WidgetJS:!renderer-bundle.js:!sandbox-bundle.js:!validator-bundle.js'
++        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~:!WidgetSandbox:!WidgetJS:!renderer-bundle.js:!sandbox-bundle.js:!validator-bundle.js:!num.otf:!rextrabold.ttf'
+     }
+ 
+     // Retain the Binder contracts used by the disabled client adapters.
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/AndroidUtilities.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/AndroidUtilities.java
+@@ -2497,6 +2497,14 @@
+     }
+ 
+     public static Typeface getTypeface(String assetPath) {
++        // Fluxgram optional font reduction: omit two bundled, unverified assets.
++        if ("fonts/num.otf".equals(assetPath)) {
++            return Typeface.DEFAULT_BOLD;
++        }
++        if (TYPEFACE_ROBOTO_EXTRA_BOLD.equals(assetPath)) {
++            Typeface system = it.belloworld.mercurygram.MgSystemFont.typefaceFor(assetPath);
++            return system != null ? system : Typeface.DEFAULT_BOLD;
++        }
+         if (SharedConfig.useSystemFont) {
+             Typeface sys = it.belloworld.mercurygram.MgSystemFont.typefaceFor(assetPath);
+             if (sys != null) {

@@ -1,0 +1,54 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/EmojiView.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/EmojiView.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/EmojiView.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/EmojiView.java
+@@ -6274,4 +6274,7 @@
+
+         if (stickersGridAdapter != null) {
++            if (stickersGridAdapter.limitRecentRows != org.telegram.ui.IllgramFeatures.on("recent")) {
++                stickersGridAdapter.notifyDataSetChanged();
++            }
+             observersGroup
+                 .add(NotificationCenter.stickersDidLoad)
+@@ -6866,4 +6869,14 @@
+         private SparseIntArray positionToRow = new SparseIntArray();
+         private int totalItems;
++
++        // illgram 2026-12-30. Idea only: kotatogram/kotatogram-desktop
++        // 4561e1a33bb55feb692282d8ae5ba1bf6f7a72f3, kotato_settings_menu.cpp (GPL-3.0+ with exceptions).
++        // Keep the original list for header identity, clear history and sticker membership.
++        private boolean limitRecentRows;
++
++        private int visibleStickerCount(ArrayList<TLRPC.Document> documents) {
++            return limitRecentRows && documents == recentStickers
++                    ? Math.min(documents.size(), stickersPerRow * 2) : documents.size();
++        }
+
+         public StickersGridAdapter(Context context) {
+@@ -7129,5 +7142,5 @@
+                                     cell.setHeight(AndroidUtilities.dp(8));
+                                 } else {
+-                                    int height = pager.getHeight() - (int) Math.ceil(documents.size() / (float) stickersPerRow) * AndroidUtilities.dp(82);
++                                    int height = pager.getHeight() - (int) Math.ceil(visibleStickerCount(documents) / (float) stickersPerRow) * AndroidUtilities.dp(82);
+                                     cell.setHeight(height > 0 ? height : 1);
+                                 }
+@@ -7199,4 +7212,5 @@
+             stickersPerRow = width / AndroidUtilities.dp(72);
+             stickersLayoutManager.setSpanCount(stickersPerRow);
++            limitRecentRows = org.telegram.ui.IllgramFeatures.on("recent");
+             rowStartPack.clear();
+             packStartPosition.clear();
+@@ -7264,5 +7278,6 @@
+                     continue;
+                 }
+-                int count = (int) Math.ceil(documents.size() / (float) stickersPerRow);
++                int visibleCount = visibleStickerCount(documents);
++                int count = (int) Math.ceil(visibleCount / (float) stickersPerRow);
+                 if (pack != null) {
+                     cache.put(totalItems, pack);
+@@ -7271,5 +7286,5 @@
+                 }
+                 positionToRow.put(totalItems, startRow);
+-                for (int b = 0; b < documents.size(); b++) {
++                for (int b = 0; b < visibleCount; b++) {
+                     int num = 1 + b + totalItems;
+                     cache.put(num, documents.get(b));

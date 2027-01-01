@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+package org.telegram.ui.Cells;
+
+import static org.junit.Assert.*;
+import static org.robolectric.util.ReflectionHelpers.*;
+
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.text.Layout;
+import android.text.Spanned;
+import android.text.StaticLayout;
+import android.text.TextPaint;
+import android.text.TextUtils;
+import android.text.style.CharacterStyle;
+import android.text.style.MetricAffectingSpan;
+import com.google.gson.internal.UnsafeAllocator;
+import it.belloworld.mercurygram.ModulesHostTest;
+import java.util.ArrayList;
+import java.util.HashMap;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+import org.telegram.messenger.AccountSlots;
+import org.telegram.messenger.ImageReceiver;
+import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.MessageObject;
+import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.SharedConfig;
+import org.telegram.messenger.time.FastDateFormat;
+import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.Reactions.ReactionsLayoutInBubble;
+import org.telegram.utils.localization.Localization;
+
+/** 只提供合成消息和资源，时间排版及编辑动画走整体编译的宿主。 */
+@RunWith(RobolectricTestRunner.class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = 34, manifest = Config.NONE, application = android.app.Application.class)
+public class RecallRedTest {
+  private Bubble cell;
+  private MessageObject message;
+  private static final long RECALL = 1700000000000L;
+
+  // 用蓝色模拟主题字色，去掉壁纸和媒体底色，便于分开统计红字与原色像素。
+  private static class Bubble extends ChatMessageCell {
+    Bubble() { super(null, 0); }
+    boolean selected;
+    @Override public boolean isDrawSelectionBackground() { return selected; }
+    @Override public int getThemedColor(int key) { return Color.BLUE; }
+    @Override public Paint getThemedPaint(String key) {
+      Paint background = new Paint();
+      background.setColor(Color.TRANSPARENT);
+      return background;
+    }
+    @Override public void applyServiceShaderMatrix() {}
+  }
+
+  @Before public void setup() throws Exception {
+    new ModulesHostTest().context();
+    RuntimeEnvironment.setQualifiers("en-rUS");
+    // 跳过会启动账号、网络及整页视图初始化的构造器。
+    LocaleController locale = UnsafeAllocator.INSTANCE.newInstance(LocaleController.class);
+    HashMap<String, String> strings = new HashMap<>();
+    strings.put("EditedMessage", "edited");
+    Localization labels = new Localization.Builder().addLocalization(strings).build();
+    setField(locale, "localizationExternal", labels);
+    setField(locale, "localizationInternal", labels);
+    setField(locale, "formatterDay", FastDateFormat.getInstance("HH:mm"));
+    setStaticField(LocaleController.class, "Instance", locale);
+    MessagesController controller = UnsafeAllocator.INSTANCE.newInstance(MessagesController.class);
+    setField(controller, "mainPreferences", RuntimeEnvironment.getApplication().getSharedPreferences("test", 0));
+    AccountSlots<MessagesController> accounts = getStaticField(MessagesController.class, "Instance");
+    accounts.put(0, controller);
+    assertSame(controller, MessagesController.getInstance(0));
+    Theme.chat_timePaint = new TextPaint();
+    Theme.chat_timePaint.setTextSize(14);
+    message = UnsafeAllocator.INSTANCE.newInstance(MessageObject.class);
+    message.messageOwner = new TLRPC.TL_message();
+    message.messageOwner.dialog_id = 1;
+    message.messageOwner.peer_id = new TLRPC.TL_peerUser();
+    message.messageOwner.peer_id.user_id = 1;
+    message.mgDeletedGhost = true;
+    message.illgramRecallTime = RECALL;
+    cell = UnsafeAllocator.INSTANCE.newInstance(Bubble.class);
+    cell.currentMessageObject = message;
+    cell.botButtons = new ArrayList<>();
+    setField(cell, "reactionsLayoutInBubble", new ReactionsLayoutInBubble(cell));
+    cell.reactionsLayoutInBubble.isEmpty = true;
+  }
+
+  private CharSequence measure(String author) {
+    message.messageOwner.post_author = author;
+    cell.measureTime(message);
+    return cell.currentTimeString;
+  }
+
+  private static StaticLayout layout(CharSequence text, int width) {
+    return new StaticLayout(text, Theme.chat_timePaint, width, Layout.Alignment.ALIGN_NORMAL, 1, 0, false);
+  }
+
+  private static int colorAt(CharSequence text, int i, int color) {
+    TextPaint paint = new TextPaint();
+    paint.setColor(color);
+    assertEquals(color >>> 24, paint.getAlpha());
+    if (text instanceof Spanned) {
+      for (CharacterStyle span : ((Spanned) text).getSpans(i, i + 1, CharacterStyle.class)) {
+        span.updateDrawState(paint);
+      }
+    }
+    return paint.getColor();
+  }
+
+  private static void check(CharSequence text, String expected, String label) {
+    assertEquals(expected, text.toString());
+    int start = expected.lastIndexOf(label);
+    assertTrue(start >= 0);
+    for (int i = 0; i < text.length(); i++) {
+      boolean red = i >= start && i < start + label.length();
+      assertEquals("字符 " + i, red ? 0xffff0000 : 0xff325476, colorAt(text, i, 0xff325476));
+    }
+  }
+
+  private String sent() { return LocaleController.getInstance().getFormatterDay().format(0L); }
+  private String recalled() { return android.text.format.DateFormat.format("HH:mm", RECALL).toString(); }
+
+  @Test public void chineseAuthorAndLabel() {
+    RuntimeEnvironment.setQualifiers("zh-rCN");
+    check(measure("已撤回的作者"), "已撤回的作者, " + sent() + " （已撤回 " + recalled() + "）", "已撤回");
+  }
+
+  @Test public void englishLabelAndWidth() {
+    CharSequence text = measure(null);
+    String plain = sent() + " (deleted " + recalled() + ")";
+    check(text, plain, "deleted");
+    assertEquals((int) Math.ceil(Theme.chat_timePaint.measureText(plain)), cell.timeTextWidth);
+    assertEquals(0, ((Spanned) text).getSpans(0, text.length(), MetricAffectingSpan.class).length);
+    for (int width : new int[]{cell.timeTextWidth, cell.timeTextWidth / 2}) {
+      StaticLayout before = layout(plain, width), after = layout(text, width);
+      assertEquals(before.getLineCount(), after.getLineCount());
+      for (int i = 0; i < before.getLineCount(); i++) {
+        assertEquals(before.getLineEnd(i), after.getLineEnd(i));
+        assertEquals(before.getLineWidth(i), after.getLineWidth(i), 0f);
+      }
+    }
+  }
+
+  @Test public void noRecallOrMissingTime() {
+    measure(null);
+    message.mgDeletedGhost = false;
+    CharSequence ordinary = measure("deleted");
+    assertEquals("deleted, " + sent(), ordinary.toString());
+    message.mgDeletedGhost = true;
+    message.illgramRecallTime = 0;
+    CharSequence legacy = measure(null);
+    assertTrue(legacy.toString().endsWith(" · " + sent()));
+    for (CharSequence text : new CharSequence[]{ordinary, legacy}) {
+      for (int i = 0; i < text.length(); i++) assertEquals(0xff325476, colorAt(text, i, 0xff325476));
+    }
+  }
+
+  @Test public void followsTimePaintAlpha() {
+    message.type = MessageObject.TYPE_ROUND_VIDEO;
+    CharSequence text = layout(measure(null), 500).getText();
+    int start = text.toString().indexOf("deleted");
+    assertTrue(start >= 0);
+    for (int alpha : new int[]{128, 0, 1, 255}) {
+      int base = (alpha << 24) | 0x345678;
+      assertEquals((alpha << 24) | 0xff0000, colorAt(text, start, base));
+      assertEquals(base, colorAt(text, start - 1, base));
+    }
+  }
+
+  @Test public void editAnimationKeepsLabel() {
+    SharedConfig.compactMode = true;
+    CharSequence text = TextUtils.concat("edited ", measure(null));
+    cell.timeLayout = layout(text, 500);
+    cell.edited = true;
+    ChatMessageTransitionParams transition = new ChatMessageTransitionParams(cell);
+    transition.wasDraw = true;
+    assertTrue(transition.animateChange());
+    assertTrue(transition.animateEditedEnter);
+    assertNotNull(transition.animateTimeLayout);
+    check(transition.animateTimeLayout.getText(), text.toString(), "deleted");
+  }
+
+  @Test public void drawSelectedCompactAndMedia() {
+    setField(message, "agentBotDialog", (byte) 1);
+    setField(cell, "transitionParams", new ChatMessageTransitionParams(cell));
+    setField(cell, "timeAlpha", 1f);
+    cell.rect = new RectF();
+    cell.drawTime = true;
+    cell.layoutHeight = 80;
+    cell.timeX = 10;
+    cell.photoImage = new ImageReceiver();
+    cell.photoImage.setImageCoords(0, 0, 320, 80);
+    Bitmap bitmap = Bitmap.createBitmap(320, 80, Bitmap.Config.ARGB_8888);
+    Canvas canvas = new Canvas(bitmap);
+    for (int type : new int[]{MessageObject.TYPE_TEXT, MessageObject.TYPE_PHOTO,
+                              MessageObject.TYPE_VIDEO, MessageObject.TYPE_ROUND_VIDEO}) {
+      message.type = type;
+      cell.mediaBackground = type != MessageObject.TYPE_TEXT;
+      cell.documentAttachType = type == MessageObject.TYPE_ROUND_VIDEO ? ChatMessageCell.DOCUMENT_ATTACH_TYPE_ROUND : 0;
+      cell.selected = type == MessageObject.TYPE_TEXT;
+      setField(cell, "currentSelectedBackgroundAlpha", cell.selected ? 1f : 0f);
+      SharedConfig.compactMode = cell.selected;
+      assertEquals(cell.mediaBackground, cell.shouldDrawTimeOnMedia());
+      cell.timeLayout = layout(measure(null), 300);
+      for (float alpha : new float[]{1f, 0.5f, 0f}) {
+        bitmap.eraseColor(Color.TRANSPARENT);
+        cell.drawTime(canvas, alpha, false);
+        int red = 0, blue = 0;
+        for (int y = 0; y < bitmap.getHeight(); y++) {
+          for (int x = 0; x < bitmap.getWidth(); x++) {
+            int pixel = bitmap.getPixel(x, y);
+            if (Color.red(pixel) > 240) red = Math.max(red, Color.alpha(pixel));
+            if (Color.blue(pixel) > 240) blue = Math.max(blue, Color.alpha(pixel));
+          }
+        }
+        String mode = "消息类型 " + type + " 透明度 " + alpha;
+        assertEquals(mode, (int) (255 * alpha), red, 1);
+        assertEquals(mode, (int) (255 * alpha), blue, 1);
+        if (alpha == 0) assertEquals(mode, 0, red);
+      }
+    }
+  }
+}

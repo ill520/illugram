@@ -1,0 +1,28 @@
+diff --git a/TMessagesProj/build.gradle b/TMessagesProj/build.gradle
+--- a/TMessagesProj/build.gradle
++++ b/TMessagesProj/build.gradle
+@@ -279,6 +279,16 @@
+ task patchNativeSources {
+     description = 'Init native submodules and apply source patches.'
+     doLast {
++        // Fluxgram 2026-12-26. Use the licensed, code-identical tinylid commit.
++        def revision = new ByteArrayOutputStream()
++        nativeExec.exec {
++            workingDir file('jni/tinylid')
++            commandLine 'git', 'rev-parse', 'HEAD'
++            standardOutput = revision
++        }
++        if (revision.toString().trim() != '64739ceb84a49d2b57bf2b017ac5a70cb6659a4f') {
++            throw new GradleException('Run Fluxgram scripts/pin-tinylid.sh on this source tree.')
++        }
+         nativeExec.exec {
+             workingDir rootDir
+             commandLine 'git', 'submodule', 'update', '--init',
+@@ -298,7 +308,6 @@
+                 'TMessagesProj/jni/third_party/boost-regex',
+                 'TMessagesProj/jni/third_party/boringssl',
+                 'TMessagesProj/jni/tlottie',
+-                'TMessagesProj/jni/tinylid',
+                 'TMessagesProj/jni/tinyasr',
+                 'TMessagesProj/jni/td',
+                 'TMessagesProj/jni/whisper'

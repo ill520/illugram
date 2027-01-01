@@ -1,0 +1,36 @@
+AOSP Android 10, API 29, ARM64. Airplane mode, no account or connection.
+AOSP emulator, TCG software CPU. Dedicated blank image and virtual keyboard. Android system restarted during boot before either app was installed.
+Standalone instrumentation from scripts/arm-journey, same signer, synthetic accounts only.
+enabled
+airplane_mode_on=1
+mobile_data=0
+wifi_on=0
+Active default network: none
+RTNETLINK answers: Network is unreachable
+RTNETLINK answers: Network is unreachable
+done
+Performing Streamed Install
+Success
+package: name='org.fluxgram.mobile' versionCode='6' versionName='0.4.1-tdlib' platformBuildVersionName='15' platformBuildVersionCode='35' compileSdkVersion='35' compileSdkVersionCodename='15'
+PASS installed org.fluxgram.mobile SHA-256 355f50ad8dadf73b4715b4b0304668d7135b4b8b52b1206a994f3ca4f3d5f3b2
+PASS emulator-5584 booted in airplane mode
+Serving...
+Performing Incremental Install
+Unknown command: install-incremental
+Performing Streamed Install
+Success
+PASS installed org.fluxgram.armjourney SHA-256 55d4b9a5cf8eba3df70719841d9c652162ab490ffc1bfd61e51b29126cb470ad
+INSTRUMENTATION_STATUS: checkpoint=PASS MAIN/LAUNCHER org.fluxgram.mobile.ClientActivity
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: checkpoint=PASS 本机 TDLib 1.8.66 · 已加载，未建立会话
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: checkpoint=PASS org.fluxgram.preview.MainActivity 收件箱 · 示例数据
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: checkpoint=PASS 简报 · 已纳入 9 个聊天
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: checkpoint=PASS 返回收件箱
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_STATUS: checkpoint=PASS 返回原欢迎页 · 本机 TDLib 1.8.66 · 已加载，未建立会话
+INSTRUMENTATION_STATUS_CODE: 1
+INSTRUMENTATION_RESULT: status=PASS ARM_OFFLINE_JOURNEY
+INSTRUMENTATION_CODE: -1

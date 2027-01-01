@@ -1,0 +1,73 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java b/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
+@@ -2376,4 +2376,8 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
+             toggleRecordingPause(false);
+         } else if (raised) {
++            if (raiseChat.getChatActivityEnterView() == null || !raiseChat.getChatActivityEnterView().illgramBeginRaisedVoice()) {
++                raiseToEarRecord = false;
++                return;
++            }
+             startRecording(raiseChat.getCurrentAccount(), raiseChat.getDialogId(), null, raiseChat.getThreadMessage(), null, raiseChat.getClassGuid(), false, raiseChat != null ? raiseChat.getMessageChatSendParams() : null, raiseChat != null ? raiseChat.getSendMonoForumPeerId(): 0, raiseChat != null ? raiseChat.getSendMessageSuggestionParams(): null, raiseChat.getThreadId());
+         } else {
+@@ -2397,4 +2401,5 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
+             return;
+         }
++        if (raiseChat.getChatActivityEnterView() == null || !raiseChat.getChatActivityEnterView().illgramBeginRaisedVoice()) return;
+         raiseToEarRecord = true;
+         startRecording(raiseChat.getCurrentAccount(), raiseChat.getDialogId(), null, raiseChat.getThreadMessage(), null, raiseChat.getClassGuid(), false, raiseChat != null ? raiseChat.getMessageChatSendParams() : null, raiseChat != null ? raiseChat.getSendMonoForumPeerId(): 0, raiseChat != null ? raiseChat.getSendMessageSuggestionParams(): null, raiseChat.getThreadId());
+@@ -4588,4 +4593,6 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
+
+     private volatile IllgramTake illgramTake;
++    // 旧引擎停录后，编码队列仍在收尾。此时开新录音会让上一条被当成过期任务丢掉。
++    private volatile boolean illgramFinalizing;
+
+     private boolean illgramCurrent(IllgramTake take) {
+@@ -5718,5 +5725,5 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
+         if (!take.valid() || illgramParked.containsKey(illgramParkKey(take))
+                 || !illgramFinishPreviousVoice() || (illgramTake != null && illgramTake.pending != null)
+-                || (!audioRecorderV2Active && (audioRecorder != null || recordStartRunnable != null))) {
++                || (!audioRecorderV2Active && (audioRecorder != null || recordStartRunnable != null || illgramFinalizing))) {
+             AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount)
+                     .postNotificationName(NotificationCenter.recordStartError, guid, "illgramVoiceBlocked"));
+@@ -5976,5 +5983,5 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
+                 FileLog.d("stop recording internal filename " + (recordingAudioFile.getPath()));
+             }
+-            fileEncodingQueue.postRunnable(() -> {
++            final Runnable deliver = () -> {
+                 if (take != illgramTake) return;
+                 stopRecord();
+@@ -6043,4 +6050,13 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
+                     requestRecordAudioFocus(false);
+                 });
++            };
++            illgramFinalizing = true;
++            fileEncodingQueue.postRunnable(() -> {
++                try {
++                    deliver.run();
++                } finally {
++                    // 排在交付回调之后，上一条已交出或已转入试听才放行。
++                    AndroidUtilities.runOnUIThread(() -> illgramFinalizing = false);
++                }
+             });
+         } else {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java
+@@ -15779,4 +15779,16 @@ public class ChatActivityEnterView extends FrameLayout implements
+     }
+
++    // 抬手或贴耳开录不经过录音键。先绑定本页的录音归属，绑不上就不开录。
++    public boolean illgramBeginRaisedVoice() {
++        ChatActivity page = parentFragment;
++        if (destroyed || isPaused || page == null || page.isPaused() || page.isFinished || !page.isLastFragment()
++                || UserConfig.selectedAccount != currentAccount
++                || UserConfig.getInstance(currentAccount).getClientUserId() <= 0
++                || recordingGuid != page.getClassGuid() || recordingAudioVideo || illgramVoiceSwitchBusy()
++                || audioToSend != null || videoToSendMessageObject != null) return false;
++        illgramBeginVoice();
++        return illgramVoiceTargetMatches();
++    }
++
+     // 本进程恢复开始
+     private Object illgramRecoveryPrompt;

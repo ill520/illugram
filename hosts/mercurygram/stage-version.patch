@@ -1,0 +1,50 @@
+diff --git a/TMessagesProj/build.gradle b/TMessagesProj/build.gradle
+--- a/TMessagesProj/build.gradle
++++ b/TMessagesProj/build.gradle
+@@ -238,3 +238,8 @@
+         buildConfigField "int", "APP_ID", illgramIdentity.id
+         buildConfigField "String", "APP_HASH", illgramIdentity.quotedHash
++        def illgramStage = System.getenv("FLUX_CANDIDATE_RUN") ?: ""
++        if (illgramStage && !(illgramStage ==~ /[a-zA-Z0-9][a-zA-Z0-9._-]*/)) {
++            throw new GradleException("FLUX_CANDIDATE_RUN 请以字母或数字开头，只用字母、数字、点、下划线或短横线。")
++        }
++        buildConfigField "String", "ILLGRAM_STAGE", '"' + illgramStage + '"'
+     }
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
+@@ -26,4 +26,5 @@
+ import org.telegram.messenger.AndroidUtilities;
+ import org.telegram.messenger.ApplicationLoader;
++import org.telegram.messenger.BuildConfig;
+ import org.telegram.messenger.LocaleController;
+ import org.telegram.messenger.MessagesController;
+@@ -162,7 +163,9 @@
+             case TRANSLATION: return value(translationModeShortLabel());
+             case TRANSCRIPTION: return value(transcriptionShortLabel());
+             case UNIFIED_PUSH: return value(pushValue());
+-            case VERSION: return value(MgUpdateChecker.currentInstallVersion());
++            case VERSION:
++                return value(BuildConfig.ILLGRAM_STAGE.isEmpty()
++                        ? MgUpdateChecker.currentInstallVersion() : BuildConfig.ILLGRAM_STAGE);
+             case USE_SYSTEM_FONT: return checked(SharedConfig.useSystemFont);
+             case INAPP_CAMERA: return checked(SharedConfig.inappCamera);
+             case HIDE_CAMERA_TILE: return SharedConfig.inappCamera ? null : checked(SharedConfig.mg_hideCameraTile);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+@@ -1366,9 +1366,11 @@
+                 if (toggle) settingSwitch.setChecked(item.checked, entry == boundSetting);
+             }
+             if (entry != null || boundSetting != null) {
+-                valueView.setMaxWidth(entry == null ? Integer.MAX_VALUE : dp(94));
+-                valueView.setSingleLine(entry != null);
+-                valueView.setEllipsize(entry == null ? null : TextUtils.TruncateAt.END);
++                boolean version = entry == SettingsRegistry.VERSION;
++                boolean singleLine = entry != null && !version;
++                valueView.setMaxWidth(entry == null ? Integer.MAX_VALUE : dp(version ? 120 : 94));
++                valueView.setSingleLine(singleLine);
++                valueView.setEllipsize(singleLine ? TextUtils.TruncateAt.END : null);
+                 setContentDescription(entry == null ? null : item.text + ", " + item.subtext
+                         + (TextUtils.isEmpty(item.textValue) ? "" : ", " + item.textValue));
+             }

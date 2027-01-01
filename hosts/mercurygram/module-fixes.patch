@@ -1,0 +1,775 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/ProxyRotationController.java b/TMessagesProj/src/main/java/org/telegram/messenger/ProxyRotationController.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/ProxyRotationController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/ProxyRotationController.java
+@@ -18,8 +18,14 @@ public class ProxyRotationController implements NotificationCenter.NotificationC
+             5, 10, 15, 30, 60
+     );
+ 
++    private boolean isRotationScheduled;
+     private boolean isCurrentlyChecking;
+-    private Runnable checkProxyAndSwitchRunnable = () -> {
++
++    private final Runnable checkProxyAndSwitchRunnable = () -> {
++        isRotationScheduled = false;
++        if (!canRotate()) {
++            return;
++        }
+         isCurrentlyChecking = true;
+ 
+         int currentAccount = UserConfig.selectedAccount;
+@@ -46,7 +52,6 @@ public class ProxyRotationController implements NotificationCenter.NotificationC
+         }
+ 
+         if (!startedCheck) {
+-            isCurrentlyChecking = false;
+             switchToAvailable();
+         }
+     };
+@@ -55,31 +60,47 @@ public class ProxyRotationController implements NotificationCenter.NotificationC
+         INSTANCE.initInternal();
+     }
+ 
+-    @SuppressWarnings("ComparatorCombinators")
+-    private void switchToAvailable() {
+-        isCurrentlyChecking = false;
+-
+-        if (!SharedConfig.proxyRotationEnabled) {
+-            return;
+-        }
++    public static void onRotationDisabled() {
++        INSTANCE.cancelRotationCheck();
++    }
+ 
++    private boolean canRotate() {
+         // While the Tor toggle is ON, the synthetic mgInternal entry is the
+         // ONLY proxy MTProto may use — otherwise rotation could rank a
+         // user's leftover SOCKS5/MTProto-proxy entry above it by ping and
+         // silently switch off Tor while the "Use Tor" switch still reads
+         // ON. ProxyListActivity already blocks tap-select on non-mgInternal
+         // entries in this state; mirror the same invariant here.
+-        if (SharedConfig.mg_useTor) {
+-            return;
+-        }
++        return !SharedConfig.mg_useTor && SharedConfig.isProxyEnabled() && SharedConfig.proxyRotationEnabled
++                && SharedConfig.proxyList.size() > 1;
++    }
++
++    private void cancelRotationCheck() {
++        AndroidUtilities.cancelRunOnUIThread(checkProxyAndSwitchRunnable);
++        isRotationScheduled = false;
++        isCurrentlyChecking = false;
++    }
++
++    // Adapted from forkgram/TelegramAndroid 641bb7c8 (GPL-2.0).
++    @SuppressWarnings("ComparatorCombinators")
++    private void switchToAvailable() {
++        boolean waitingForAlternative = false;
+ 
+         List<SharedConfig.ProxyInfo> sortedList = new ArrayList<>(SharedConfig.proxyList);
+         Collections.sort(sortedList, (o1, o2) -> Long.compare(o1.ping, o2.ping));
+         for (SharedConfig.ProxyInfo info : sortedList) {
+-            if (info == SharedConfig.currentProxy || info.checking || !info.available || info.mgInternal) {
++            if (info == SharedConfig.currentProxy || info.mgInternal) {
++                continue;
++            }
++            if (info.checking) {
++                waitingForAlternative = true;
++                continue;
++            }
++            if (!info.available) {
+                 continue;
+             }
+ 
++            isCurrentlyChecking = false;
+             SharedPreferences.Editor editor = MessagesController.getGlobalMainSettings().edit();
+             editor.putBoolean("proxy_enabled", true);
+             info.settings.toSharedPreferences(editor);
+@@ -89,8 +110,10 @@ public class ProxyRotationController implements NotificationCenter.NotificationC
+             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged);
+             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxyChangedByRotation);
+             ConnectionsManager.setProxySettings(true, SharedConfig.currentProxy.settings);
+-            break;
++            return;
+         }
++        // An earlier failure must not discard a healthy alternative still being checked.
++        isCurrentlyChecking = waitingForAlternative;
+     }
+ 
+     private void initInternal() {
+@@ -104,26 +127,19 @@ public class ProxyRotationController implements NotificationCenter.NotificationC
+     @Override
+     public void didReceivedNotification(int id, int account, Object... args) {
+         if (id == NotificationCenter.proxyCheckDone) {
+-            if (!SharedConfig.isProxyEnabled() || !SharedConfig.proxyRotationEnabled || SharedConfig.proxyList.size() <= 1 || !isCurrentlyChecking) {
+-                return;
++            if (!canRotate()) {
++                cancelRotationCheck();
++            } else if (isCurrentlyChecking) {
++                switchToAvailable();
+             }
+-
+-            switchToAvailable();
+         } else if (id == NotificationCenter.proxySettingsChanged) {
+-            AndroidUtilities.cancelRunOnUIThread(checkProxyAndSwitchRunnable);
++            cancelRotationCheck();
+         } else if (id == NotificationCenter.didUpdateConnectionState && account == UserConfig.selectedAccount) {
+-            if (!SharedConfig.isProxyEnabled() && !SharedConfig.proxyRotationEnabled || SharedConfig.proxyList.size() <= 1) {
+-                return;
+-            }
+-
+-            int state = ConnectionsManager.getInstance(account).getConnectionState();
+-
+-            if (state == ConnectionsManager.ConnectionStateConnectingToProxy) {
+-                if (!isCurrentlyChecking) {
+-                    AndroidUtilities.runOnUIThread(checkProxyAndSwitchRunnable, ROTATION_TIMEOUTS.get(SharedConfig.proxyRotationTimeout) * 1000L);
+-                }
+-            } else {
+-                AndroidUtilities.cancelRunOnUIThread(checkProxyAndSwitchRunnable);
++            if (!canRotate() || ConnectionsManager.getInstance(account).getConnectionState() != ConnectionsManager.ConnectionStateConnectingToProxy) {
++                cancelRotationCheck();
++            } else if (!isRotationScheduled && !isCurrentlyChecking) {
++                isRotationScheduled = true;
++                AndroidUtilities.runOnUIThread(checkProxyAndSwitchRunnable, ROTATION_TIMEOUTS.get(SharedConfig.proxyRotationTimeout) * 1000L);
+             }
+         }
+     }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/utils/CopyUtilities.java b/TMessagesProj/src/main/java/org/telegram/messenger/utils/CopyUtilities.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/utils/CopyUtilities.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/utils/CopyUtilities.java
+@@ -28,6 +28,8 @@ import org.xml.sax.XMLReader;
+ 
+ import java.util.ArrayDeque;
+ import java.util.ArrayList;
++import java.util.regex.Matcher;
++import java.util.regex.Pattern;
+ 
+ public class CopyUtilities {
+ 
+@@ -35,8 +37,12 @@ public class CopyUtilities {
+     private final static int TYPE_MONO = 1;
+     private final static int TYPE_QUOTE = 2;
+     private final static int TYPE_COLLAPSE = 3;
++    private final static int TYPE_CODE = 4;
+ 
+     public static Spannable fromHTML(String html) {
++        if (html == null) {
++            return null;
++        }
+         Spanned spanned;
+         try {
+             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+@@ -82,6 +88,8 @@ public class CopyUtilities {
+                     } else {
+                         entities.add(setEntityStartEnd(new TLRPC.TL_messageEntityPre(), start, end));
+                     }
++                } else if (parsedSpan.type == TYPE_CODE) {
++                    entities.add(setEntityStartEnd(new TLRPC.TL_messageEntityCode(), start, end));
+                 } else if (parsedSpan.type == TYPE_QUOTE || parsedSpan.type == TYPE_COLLAPSE) {
+                     quotes.add(parsedSpan);
+                 }
+@@ -156,6 +164,11 @@ public class CopyUtilities {
+         private ContentHandler wrapped;
+         private Editable text;
+         private ArrayDeque<Boolean> tagStatus = new ArrayDeque<>();
++        private static final Pattern WHITE_SPACE = Pattern.compile("white-space(?:-collapse)?\\s*:\\s*([a-z-]+)", Pattern.CASE_INSENSITIVE);
++        // Html.fromHtml() collapses whitespace everywhere, even where the source says to keep it
++        private final ArrayDeque<Boolean> keepWhitespace = new ArrayDeque<>();
++        // a </pre> has just ended the line, so a line break right after it adds nothing
++        private boolean afterPre;
+ 
+         private HTMLTagAttributesHandler(TagHandler handler) {
+             this.handler = handler;
+@@ -168,11 +181,18 @@ public class CopyUtilities {
+                 wrapped = xmlReader.getContentHandler();
+                 xmlReader.setContentHandler(this);
+                 tagStatus.addLast(Boolean.FALSE);
++                keepWhitespace.addLast(Boolean.FALSE);
+             }
+         }
+ 
+         @Override
+         public void startElement(String uri, String localName, String qName, Attributes attributes) throws SAXException {
++            keepWhitespace.addLast(keepsWhitespace(localName, attributes));
++            if ("pre".equals(localName)) {
++                endLine();
++            } else if ("p".equals(localName) || "div".equals(localName)) {
++                afterPre = false;
++            }
+             boolean isHandled = handler.handleTag(true, localName, text, attributes);
+             tagStatus.addLast(isHandled);
+             if (!isHandled) {
+@@ -182,10 +202,36 @@ public class CopyUtilities {
+ 
+         @Override
+         public void endElement(String uri, String localName, String qName) throws SAXException {
+-            if (!tagStatus.removeLast()) {
++            keepWhitespace.removeLast();
++            final boolean isHandled = tagStatus.removeLast();
++            if (afterPre && "br".equals(localName)) {
++                afterPre = false;
++                return;
++            }
++            if (!isHandled) {
+                 wrapped.endElement(uri, localName, qName);
+             }
+             handler.handleTag(false, localName, text, null);
++            if ("pre".equals(localName)) {
++                endLine();
++                afterPre = true;
++            }
++        }
++
++        private boolean keepsWhitespace(String tag, Attributes attributes) {
++            final String style = getValue(attributes, "style");
++            final Matcher matcher = style == null ? null : WHITE_SPACE.matcher(style);
++            if (matcher != null && matcher.find()) {
++                final String value = matcher.group(1).toLowerCase();
++                return value.startsWith("pre") || value.equals("break-spaces");
++            }
++            return "pre".equals(tag) || keepWhitespace.getLast();
++        }
++
++        private void endLine() {
++            if (text.length() > 0 && text.charAt(text.length() - 1) != '\n') {
++                text.append('\n');
++            }
+         }
+ 
+         @Override
+@@ -200,6 +246,9 @@ public class CopyUtilities {
+ 
+         @Override
+         public void endDocument() throws SAXException {
++            if (afterPre && text.length() > 0) {
++                text.delete(text.length() - 1, text.length());
++            }
+             wrapped.endDocument();
+         }
+ 
+@@ -215,6 +264,15 @@ public class CopyUtilities {
+ 
+         @Override
+         public void characters(char[] ch, int start, int length) throws SAXException {
++            final String chars = new String(ch, start, length);
++            if (keepWhitespace.getLast()) {
++                text.append(afterPre && chars.startsWith("\n") ? chars.substring(1) : chars);
++                afterPre = false;
++                return;
++            }
++            if (!chars.trim().isEmpty()) {
++                afterPre = false;
++            }
+             wrapped.characters(ch, start, length);
+         }
+ 
+@@ -281,6 +339,30 @@ public class CopyUtilities {
+                     return true;
+                 } else {
+                     ParsedSpan obj = getLast(output, ParsedSpan.class, TYPE_MONO);
++                    if (obj != null) {
++                        int where = output.getSpanStart(obj);
++                        output.removeSpan(obj);
++                        while (output.length() > where && output.charAt(output.length() - 1) == '\n') {
++                            output.delete(output.length() - 1, output.length());
++                        }
++                        while (output.length() > where && output.charAt(where) == '\n') {
++                            output.delete(where, where + 1);
++                        }
++                        if (where != output.length()) {
++                            output.setSpan(obj, where, output.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
++                        }
++                        return true;
++                    }
++                }
++            } else if (tag.equals("code")) {
++                if (opening) {
++                    if (getLast(output, ParsedSpan.class, TYPE_MONO) != null) {
++                        return false;
++                    }
++                    output.setSpan(new ParsedSpan(TYPE_CODE), output.length(), output.length(), Spanned.SPAN_MARK_MARK);
++                    return true;
++                } else {
++                    ParsedSpan obj = getLast(output, ParsedSpan.class, TYPE_CODE);
+                     if (obj != null) {
+                         int where = output.getSpanStart(obj);
+                         output.removeSpan(obj);
+@@ -294,6 +376,7 @@ public class CopyUtilities {
+                 if (opening) {
+                     final String className = HTMLTagAttributesHandler.getValue(attributes, "class");
+                     final boolean collapsed = HTMLTagAttributesHandler.getValue(attributes, "data-collapsed") != null
++                            || HTMLTagAttributesHandler.getValue(attributes, "collapsed") != null
+                             || className != null && className.contains("telegram-collapsed-quote");
+                     output.setSpan(new ParsedSpan(collapsed ? TYPE_COLLAPSE : TYPE_QUOTE), output.length(), output.length(), Spanned.SPAN_MARK_MARK);
+                     return true;
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/utils/CustomHtml.java b/TMessagesProj/src/main/java/org/telegram/messenger/utils/CustomHtml.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/utils/CustomHtml.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/utils/CustomHtml.java
+@@ -176,7 +176,7 @@ public class CustomHtml {
+                 for (int j = 0; j < spans.length; ++j) {
+                     URLSpanMono span = spans[j];
+                     if (span != null) {
+-                        out.append("<pre>");
++                        out.append("<code>");
+                     }
+                 }
+             }
+@@ -187,7 +187,7 @@ public class CustomHtml {
+                 for (int j = 0; j < spans.length; ++j) {
+                     URLSpanMono span = spans[j];
+                     if (span != null) {
+-                        out.append("</pre>");
++                        out.append("</code>");
+                     }
+                 }
+             }
+@@ -278,7 +278,7 @@ public class CustomHtml {
+                     char d = text.charAt(i + 1);
+                     if (d >= 0xDC00 && d <= 0xDFFF) {
+                         i++;
+-                        int codepoint = 0x010000 | (int) c - 0xD800 << 10 | (int) d - 0xDC00;
++                        int codepoint = Character.toCodePoint(c, d);
+                         out.append("&#").append(codepoint).append(";");
+                     }
+                 }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/BubbleActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/BubbleActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/BubbleActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/BubbleActivity.java
+@@ -59,6 +59,9 @@ public class BubbleActivity extends BasePermissionsActivity implements INavigati
+     private Runnable lockRunnable;
+ 
+     private long dialogId;
++    // Account whose ConnectionsManager this activity holds a resume on, -1 if none.
++    private int networkResumedAccount = -1;
++    private boolean isResumed;
+ 
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
+@@ -179,7 +182,11 @@ public class BubbleActivity extends BasePermissionsActivity implements INavigati
+         actionBarLayout.removeAllFragments();
+         actionBarLayout.addFragmentToStack(chatActivity);
+         AccountInstance.getInstance(currentAccount).getNotificationsController().setOpenedInBubble(dialogId, true);
+-        AccountInstance.getInstance(currentAccount).getConnectionsManager().setAppPaused(false, false);
++        if (isResumed && networkResumedAccount != currentAccount) {
++            // Resumed before the account was known (passcode was showing), or the account changed.
++            pauseNetwork();
++            resumeNetwork();
++        }
+         actionBarLayout.showLastFragment();
+ 
+         return true;
+@@ -191,6 +198,22 @@ public class BubbleActivity extends BasePermissionsActivity implements INavigati
+         handleIntent(intent, true, false, false, UserConfig.selectedAccount, 0);
+     }
+ 
++    private void resumeNetwork() {
++        if (networkResumedAccount != -1 || !UserConfig.isValidAccount(currentAccount)) {
++            return;
++        }
++        networkResumedAccount = currentAccount;
++        AccountInstance.getInstance(networkResumedAccount).getConnectionsManager().setAppPaused(false, false);
++    }
++
++    private void pauseNetwork() {
++        if (networkResumedAccount == -1) {
++            return;
++        }
++        AccountInstance.getInstance(networkResumedAccount).getConnectionsManager().setAppPaused(true, false);
++        networkResumedAccount = -1;
++    }
++
+     private void onFinish() {
+         if (finished) {
+             return;
+@@ -214,6 +237,8 @@ public class BubbleActivity extends BasePermissionsActivity implements INavigati
+     @Override
+     protected void onPause() {
+         super.onPause();
++        isResumed = false;
++        pauseNetwork();
+         actionBarLayout.onPause();
+         ApplicationLoader.externalInterfacePaused = true;
+         onPasscodePause();
+@@ -226,9 +251,9 @@ public class BubbleActivity extends BasePermissionsActivity implements INavigati
+     @Override
+     protected void onDestroy() {
+         super.onDestroy();
++        pauseNetwork();
+         if (currentAccount != -1) {
+             AccountInstance.getInstance(currentAccount).getNotificationsController().setOpenedInBubble(dialogId, false);
+-            AccountInstance.getInstance(currentAccount).getConnectionsManager().setAppPaused(false, false);
+         }
+         onFinish();
+         instance = null;
+@@ -263,6 +288,8 @@ public class BubbleActivity extends BasePermissionsActivity implements INavigati
+     @Override
+     protected void onResume() {
+         super.onResume();
++        isResumed = true;
++        resumeNetwork();
+         actionBarLayout.onResume();
+         ApplicationLoader.externalInterfacePaused = false;
+         onPasscodeResume();
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+@@ -541,6 +541,11 @@ public class ChatActivity extends BaseFragment implements
+     private ChatActivitySideControlsButtonsLayout sideControlsButtonsLayout;
+     private boolean pagedownButtonShowedByScroll;
+     private int reactionsMentionCount;
++    // Reactions already taken off the badge by a tap on it, so the cell doesn't count them again.
++    private final HashSet<Integer> reactionsCountedByTap = new HashSet<>();
++    // Bumped whenever the reactions count is replaced, so a lookup started before that is ignored.
++    private int reactionsTapGeneration;
++    private boolean reactionsTapPending;
+     private int pollVotesMentionCount;
+     public Bulletin messageSeenPrivacyBulletin;
+     TextView webBotTitle;
+@@ -10891,6 +10896,7 @@ public class ChatActivity extends BaseFragment implements
+             }
+ 
+             reactionsMentionCount = topic != null ? topic.unread_reactions_count : 0;
++            resetReactionsTapState();
+             pollVotesMentionCount = topic != null ? topic.unread_poll_votes_count : 0;
+             updateReactionsMentionButton(false);
+             updatePollVotesMentionButton(false);
+@@ -10998,6 +11004,7 @@ public class ChatActivity extends BaseFragment implements
+             applyDraftMaybe(true, true);
+ 
+             reactionsMentionCount = topic != null ? topic.unread_reactions_count : 0;
++            resetReactionsTapState();
+             pollVotesMentionCount = topic != null ? topic.unread_poll_votes_count : 0;
+             updateReactionsMentionButton(false);
+             updatePollVotesMentionButton(false);
+@@ -17424,7 +17431,9 @@ public class ChatActivity extends BaseFragment implements
+                     updatePollVotesMentionButton(true);
+                 }
+                 if (messageObject != null && fragmentOpened && openAnimationEnded && (chatListItemAnimator == null || !chatListItemAnimator.isRunning()) && messageCell.checkUnreadReactions(clipTop, chatListView.getMeasuredHeight() - blurredViewBottomOffset)) {
+-                    reactionsMentionCount--;
++                    if (!reactionsCountedByTap.remove(messageObject.getId())) {
++                        reactionsMentionCount--;
++                    }
+                     getMessagesStorage().markMessageReactionsAsRead(getDialogId(), getTopicId(), messageObject.getId());
+                     if (reactionsMentionCount <= 0) {
+                         getMessagesController().markReactionsAsRead(dialog_id, getTopicId());
+@@ -17458,7 +17467,9 @@ public class ChatActivity extends BaseFragment implements
+                 }
+                 hasTopicSeparator = cell.topicSeparator != null;
+                 if (messageObject != null && fragmentOpened && openAnimationEnded && (chatListItemAnimator == null || !chatListItemAnimator.isRunning()) && cell.checkUnreadReactions(clipTop, chatListView.getMeasuredHeight() - blurredViewBottomOffset)) {
+-                    reactionsMentionCount--;
++                    if (!reactionsCountedByTap.remove(messageObject.getId())) {
++                        reactionsMentionCount--;
++                    }
+                     getMessagesStorage().markMessageReactionsAsRead(getDialogId(), getTopicId(), messageObject.getId());
+                     if (reactionsMentionCount <= 0) {
+                         getMessagesController().markReactionsAsRead(dialog_id, getTopicId());
+@@ -18479,6 +18490,16 @@ public class ChatActivity extends BaseFragment implements
+     private boolean pinnedProgressIsShowing;
+     Runnable updatePinnedProgressRunnable;
+ 
++    public int getSharedMediaJumpLoadIndex(int account, long targetDialogId, long sourceDialogId, long topicId) {
++        if (isFinishing() || isRemovingFromStack() || isInPreviewMode() || isReport()
++                || currentAccount != account || dialog_id != targetDialogId || chatMode != MODE_DEFAULT
++                || getTopicId() != topicId || isThreadChat() != (topicId != 0)
++                || chatAdapter == null || chatAdapter.isFiltered || waitingForGetDifference) {
++            return -1;
++        }
++        return sourceDialogId == dialog_id ? 0 : sourceDialogId == mergeDialogId && mergeDialogId != 0 && topicId == 0 ? 1 : -1;
++    }
++
+     public void scrollToMessageId(int id, int fromMessageId, boolean select, int loadIndex, boolean forceScroll, int forcePinnedMessageId) {
+         scrollToMessageId(id, fromMessageId, select, loadIndex, forceScroll, forcePinnedMessageId, null, null);
+     }
+@@ -26212,6 +26233,7 @@ public class ChatActivity extends BaseFragment implements
+             long topicId = (long) args[1];
+             if (dialogId == dialog_id && ((!isTopic && (!ChatObject.isMonoForum(currentChat) || getTopicId() == 0)) || topicId == getTopicId())) {
+                 reactionsMentionCount = (int) args[2];
++                resetReactionsTapState();
+                 ArrayList<Integer> messages = null;
+                 if (args[2] != null) {
+                     messages = (ArrayList<Integer>) args[3];
+@@ -37880,6 +37902,9 @@ public class ChatActivity extends BaseFragment implements
+         } else if (scrimPopupWindow != null) {
+             if (invoked) closeMenu();
+             return false;
++        } else if (chatActivityEnterView != null && chatActivityEnterView.isRecordLocked() && chatActivityEnterView.isPopupShowing() && chatActivityEnterView.canHidePopupByBackButton()) {
++            if (invoked) chatActivityEnterView.hidePopup(true);
++            return false;
+         } else if (checkRecordLocked(invoked, false)) {
+             return false;
+         } else if (hasTextSelection()) {
+@@ -49942,6 +49967,12 @@ public class ChatActivity extends BaseFragment implements
+         }
+     }
+ 
++    private void resetReactionsTapState() {
++        reactionsTapGeneration++;
++        reactionsTapPending = false;
++        reactionsCountedByTap.clear();
++    }
++
+     private void onSideControlButtonOnClick(int buttonId, View v) {
+         if (buttonId == ChatActivitySideControlsButtonsLayout.BUTTON_PAGE_DOWN) {
+             onPageDownClicked();
+@@ -49949,12 +49980,32 @@ public class ChatActivity extends BaseFragment implements
+             loadLastUnreadMention();
+         } else if (buttonId == ChatActivitySideControlsButtonsLayout.BUTTON_REACTIONS) {
+             wasManualScroll = true;
++            // One lookup at a time: a second tap before the first returns would get the same
++            // message from the server and count it twice.
++            if (reactionsTapPending) {
++                return;
++            }
++            reactionsTapPending = true;
++            final int generation = reactionsTapGeneration;
+             getMessagesController().getNextReactionMention(dialog_id, getTopicId(), reactionsMentionCount, (messageId) -> {
++                if (generation != reactionsTapGeneration) {
++                    // The topic changed or the count was replaced meanwhile.
++                    return;
++                }
++                reactionsTapPending = false;
+                 if (messageId == 0) {
+                     reactionsMentionCount = 0;
+                     updateReactionsMentionButton(true);
+                     getMessagesController().markReactionsAsRead(dialog_id, getTopicId());
+                 } else {
++                    // getNextReactionMention cleared the unread flag in the stored message,
++                    // so the cell may never report it. Count it here instead.
++                    reactionsMentionCount--;
++                    reactionsCountedByTap.add(messageId);
++                    if (reactionsMentionCount <= 0) {
++                        reactionsMentionCount = 0;
++                        getMessagesController().markReactionsAsRead(dialog_id, getTopicId());
++                    }
+                     updateReactionsMentionButton(true);
+                     scrollToMessageId(messageId, 0, false, 0, true, 0);
+                 }
+@@ -50074,6 +50125,7 @@ public class ChatActivity extends BaseFragment implements
+                     messages.get(i).markReactionsAsRead();
+                 }
+                 reactionsMentionCount = 0;
++                resetReactionsTapState();
+                 updateReactionsMentionButton(true);
+                 getMessagesController().markReactionsAsRead(dialog_id, getTopicId());
+                 if (scrimPopupWindow != null) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/Paint/Views/LPhotoPaintView.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/Paint/Views/LPhotoPaintView.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/Paint/Views/LPhotoPaintView.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/Paint/Views/LPhotoPaintView.java
+@@ -2167,7 +2167,8 @@ public class LPhotoPaintView extends SizeNotifierFrameLayoutPhoto implements IPh
+         }
+ 
+         float x2 = (ev.getX() - renderView.getTranslationX() - getMeasuredWidth() / 2f) / renderView.getScaleX();
+-        float y2 = (ev.getY() - renderView.getTranslationY() - getMeasuredHeight() / 2f + dp(32) - (getAdditionalTop() - getAdditionalBottom()) / 2f) / renderView.getScaleY();
++        float renderCenterY = renderView.getTop() + renderView.getMeasuredHeight() / 2f;
++        float y2 = (ev.getY() - renderView.getTranslationY() - renderCenterY) / renderView.getScaleY();
+         float rotation = (float) Math.toRadians(-renderView.getRotation());
+         float x = (float) (x2 * Math.cos(rotation) - y2 * Math.sin(rotation)) + renderView.getMeasuredWidth() / 2f;
+         float y = (float) (x2 * Math.sin(rotation) + y2 * Math.cos(rotation)) + renderView.getMeasuredHeight() / 2f;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/SharedMediaLayout.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/SharedMediaLayout.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/SharedMediaLayout.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/SharedMediaLayout.java
+@@ -113,6 +113,7 @@ import org.telegram.ui.ActionBar.ActionBarPopupWindow;
+ import org.telegram.ui.ActionBar.AlertDialog;
+ import org.telegram.ui.ActionBar.BackDrawable;
+ import org.telegram.ui.ActionBar.BaseFragment;
++import org.telegram.ui.ActionBar.INavigationLayout;
+ import org.telegram.ui.ActionBar.BottomSheet;
+ import org.telegram.ui.ActionBar.SimpleActionBar;
+ import org.telegram.ui.ActionBar.SimpleActionBarDoneButton;
+@@ -183,6 +184,7 @@ import java.util.Calendar;
+ import java.util.Collections;
+ import java.util.HashMap;
+ import java.util.HashSet;
++import java.util.List;
+ import java.util.Objects;
+ 
+ @SuppressWarnings("unchecked")
+@@ -5324,8 +5326,12 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
+                 args.putLong("chat_id", -dialogId);
+             }
+             args.putInt("message_id", messageObject.getId());
++            if (showSelectedMediaInOpenChat(messageObject, dialogId)) {
++                return;
++            }
+             args.putBoolean("need_remove_previous_same_chat_activity", false);
+             ChatActivity chatActivity = new ChatActivity(args);
++            chatActivity.setCurrentAccount(profileActivity.getCurrentAccount());
+             chatActivity.highlightMessageId = messageObject.getId();
+             if (topicId != 0) {
+                 ForumUtilities.applyTopic(chatActivity, MessagesStorage.TopicKey.of(dialogId, topicId));
+@@ -5427,6 +5433,44 @@ public class SharedMediaLayout extends FrameLayout implements Theme.Colorable, N
+         }
+     }
+ 
++    private boolean showSelectedMediaInOpenChat(MessageObject message, long targetDialogId) {
++        INavigationLayout layout = profileActivity.getParentLayout();
++        if (layout == null || layout.getLastFragment() != profileActivity
++                || layout.isTransitionAnimationInProgress() || profileActivity.isInPreviewMode()) {
++            return false;
++        }
++        int targetIndex = -1;
++        int loadIndex = -1;
++        List<BaseFragment> stack = layout.getFragmentStack();
++        for (int i = stack.size() - 2; i >= 0; i--) {
++            if (stack.get(i) instanceof ChatActivity) {
++                ChatActivity chat = (ChatActivity) stack.get(i);
++                loadIndex = chat.getSharedMediaJumpLoadIndex(profileActivity.getCurrentAccount(),
++                        targetDialogId, message.getDialogId(), topicId);
++                if (loadIndex >= 0) {
++                    targetIndex = i;
++                    break;
++                }
++            }
++        }
++        if (targetIndex < 0) {
++            return false;
++        }
++        ChatActivity chat = (ChatActivity) stack.get(targetIndex);
++        // Remove intervening screens, never the destination chat. Closing the
++        // profile then restores the existing chat and its view.
++        for (int i = stack.size() - 2; i > targetIndex; i--) {
++            layout.removeFragmentFromStack(stack.get(i), true);
++        }
++        layout.closeLastFragment(false, true);
++        if (layout.getLastFragment() != chat) {
++            return false;
++        }
++        chat.scrollToMessageId(message.getId(), 0, true, loadIndex, true, 0);
++        return true;
++    }
++
++
+     private void pinOnUnpinStories(ArrayList<Integer> ids, boolean pin) {
+         if (storiesAdapter == null || storiesAdapter.storiesList == null)
+             return;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ProxyListActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ProxyListActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ProxyListActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ProxyListActivity.java
+@@ -479,6 +479,9 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
+                 }
+             } else if (position == rotationRow) {
+                 SharedConfig.proxyRotationEnabled = !SharedConfig.proxyRotationEnabled;
++                if (!SharedConfig.proxyRotationEnabled) {
++                    ProxyRotationController.onRotationDisabled();
++                }
+                 TextCheckCell textCheckCell = (TextCheckCell) view;
+                 textCheckCell.setChecked(SharedConfig.proxyRotationEnabled);
+                 SharedConfig.saveConfig();
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/iv/RichHtml.java b/TMessagesProj/src/main/java/org/telegram/ui/iv/RichHtml.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/iv/RichHtml.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/iv/RichHtml.java
+@@ -2,6 +2,7 @@ package org.telegram.ui.iv;
+ 
+ import static org.telegram.messenger.AndroidUtilities.dp;
+ 
++import android.text.Html;
+ import android.text.SpannableStringBuilder;
+ import android.text.Spanned;
+ import android.text.TextUtils;
+@@ -576,6 +577,8 @@ public class RichHtml {
+                 if (!isBlank(node.text)) {
+                     if (pending == null) pending = new SpannableStringBuilder();
+                     pending.append(decode(node.text));
++                } else if (pending != null) {
++                    pending.append(' ');
+                 }
+                 continue;
+             }
+@@ -585,7 +588,7 @@ public class RichHtml {
+                 appendInlineNode(pending, node, 0, null, 0);
+                 continue;
+             }
+-            pending = flushParagraph(rows, pending, level);
++            pending = flushParagraph(rows, pending, level, false);
+             switch (tag) {
+                 case "p":
+                     addText(rows, new TL_iv.pageBlockParagraph(), node, level);
+@@ -599,6 +602,8 @@ public class RichHtml {
+                         addRow(rows, parseGallery(node, false));
+                     } else if (low.contains("slideshow")) {
+                         addRow(rows, parseGallery(node, true));
++                    } else if (hasBlocks(node)) {
++                        parseBlocks(node.children, rows, level, authors);
+                     } else {
+                         addText(rows, new TL_iv.pageBlockParagraph(), node, level);
+                     }
+@@ -672,18 +677,52 @@ public class RichHtml {
+                     break;
+             }
+         }
+-        flushParagraph(rows, pending, level);
++        flushParagraph(rows, pending, level, true);
+     }
+ 
+-    private static SpannableStringBuilder flushParagraph(ArrayList<BlockRow> rows, SpannableStringBuilder pending, int level) {
+-        if (pending != null && !isBlank(pending.toString())) {
++    private static SpannableStringBuilder flushParagraph(ArrayList<BlockRow> rows, SpannableStringBuilder pending, int level, boolean last) {
++        if (pending == null) return null;
++        int start = 0, end = pending.length();
++        while (start < end && isWs(pending.charAt(start))) start++;
++        if (start == end) {
++            if (!last) addEmptyLines(rows, pending, 0, end, level);
++            return null;
++        }
++        while (isWs(pending.charAt(end - 1))) end--;
++        addEmptyLines(rows, pending, 0, start, level);
++        if (!isBlank(pending.toString())) {
+             TL_iv.pageBlockParagraph p = new TL_iv.pageBlockParagraph();
+             p.text = RichTextStyle.fromSpannable(trim(pending));
+             rows.add(new BlockRow(p, level, 0));
+         }
++        if (!last) addEmptyLines(rows, pending, end, pending.length(), level);
+         return null;
+     }
+ 
++    // the block next to the text already ends the line, so the first line break adds nothing
++    private static void addEmptyLines(ArrayList<BlockRow> rows, CharSequence text, int from, int to, int level) {
++        if (rows.isEmpty()) return;
++        boolean first = true;
++        for (int i = from; i < to; i++) {
++            if (text.charAt(i) != '\n') continue;
++            if (!first) rows.add(new BlockRow(new TL_iv.pageBlockParagraph(), level, 0));
++            first = false;
++        }
++    }
++
++    private static boolean hasBlocks(Node node) {
++        for (Node c : node.children) {
++            if (c.isText) continue;
++            switch (c.tag) {
++                case "div": case "p": case "pre": case "blockquote": case "ul": case "ol": case "table": case "hr":
++                case "h1": case "h2": case "h3": case "h4": case "h5": case "h6":
++                    return true;
++            }
++            if (hasBlocks(c)) return true;
++        }
++        return false;
++    }
++
+     private static void addText(ArrayList<BlockRow> rows, TL_iv.PageBlock block, Node node, int level) {
+         SpannableStringBuilder sb = new SpannableStringBuilder();
+         appendChildrenInline(sb, node, 0, null, 0);
+@@ -1227,6 +1266,10 @@ public class RichHtml {
+     }
+ 
+     private static String decode(String s) {
++        return it.belloworld.mercurygram.MgUrlCleaner.cleanText(decodeEntities(s)).toString();
++    }
++
++    private static String decodeEntities(String s) {
+         if (s == null) return "";
+         if (s.indexOf('&') < 0) return s;
+         StringBuilder out = new StringBuilder(s.length());
+@@ -1266,7 +1309,12 @@ public class RichHtml {
+                 return null;
+             }
+         }
+-        return null;
++        for (int i = 0; i < ent.length(); i++) {
++            if (!Character.isLetterOrDigit(ent.charAt(i))) return null;
++        }
++        // an unknown name comes back unchanged, as "&name;"
++        final String named = Html.fromHtml("&" + ent + ";").toString();
++        return named.length() <= 2 ? named : null;
+     }
+ 
+     private static class Node {

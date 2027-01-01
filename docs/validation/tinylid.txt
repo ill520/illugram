@@ -1,0 +1,4 @@
+tinylid 64739ceb84a49d2b57bf2b017ac5a70cb6659a4f, GPL-3.0-or-later, sources and model match 5fea3f090665ecec763589a5b1c5af43595e3e6d
+ Cargo.toml |   1 +
+ LICENSE    | 674 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 675 insertions(+)

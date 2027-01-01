@@ -1,0 +1,119 @@
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgQrLogin.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgQrLogin.java
+index 296a0749011d54bc1433167a55c549d05eab6ffc..34c4f3f1044513528bd07c8e934f7033d9225378 100644
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgQrLogin.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgQrLogin.java
+@@ -69,10 +69,11 @@ public final class MgQrLogin {
+
+     public static int addButton(LinearLayout parent, LoginActivity fragment, int currentAccount) {
+         TextView button = new TextView(parent.getContext());
+-        button.setText(UiText.pick("用其他已登录的 Telegram 验证\n另一台设备扫码，无需接收验证码", "Verify with another signed-in Telegram app\nScan on another device. No login code needed."));
++        button.setText(UiText.pick("未完工 · 用其他已登录的 Telegram 验证\n另一台设备扫码，无需接收验证码", "Unfinished · Verify with another signed-in Telegram app\nScan on another device. No login code needed."));
+         button.setGravity(Gravity.CENTER);
+         button.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+-        button.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4));
++        // 还没有在第二台设备上走完确认，先用灰字，仍可试用。
++        button.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+         button.setPadding(dp(4), dp(8), dp(4), dp(8));
+         button.setOnClickListener(v -> fragment.startQrLogin());
+         parent.addView(button, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 16, 8, 16, 0));
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
+index bacc0c81ba47f21939becbce454b1f7ff8a3fa4a..c39fea17755f61278e091f5796531f5f8492e773 100644
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
+@@ -327,6 +327,26 @@ public class MercurygramSettingsActivity extends IllgramMenuActivity {
+         return distributor != null ? MgEmbeddedFcmDistributor.label(distributor) : LocaleController.getString(R.string.NotSet);
+     }
+
++    // 本页里用户已经同意试用的那一项，连续切换时不重复提醒。
++    private SettingsRegistry trying;
++
++    // 灰色选项先说明还没验证完，用户仍可自行试用或关掉，已有状态不变。
++    private void explainUnfinished(SettingsRegistry entry, Runnable go) {
++        if (getParentActivity() == null) return;
++        boolean[] agreed = {false};
++        showDialog(new AlertDialog.Builder(getParentActivity())
++                .setTitle(entry.title(chinese()))
++                .setMessage(org.fluxgram.ui.UiText.pick("这个功能还没完工，没有完成实测。打开后可能没有效果，或和说明不一致。测好后会恢复正常颜色。", "This feature is unfinished. It has not been fully tested and may do nothing or differ from its description. It returns to its normal color once tested."))
++                .setNegativeButton(org.fluxgram.ui.UiText.pick("先不用", "Not now"), null)
++                .setPositiveButton(org.fluxgram.ui.UiText.pick("仍然使用", "Use anyway"), (d, which) -> agreed[0] = true)
++                .create(), d -> {
++                    if (!agreed[0]) return;
++                    trying = entry;
++                    // 等弹窗完全收起后再执行，否则会被当成重复点击。
++                    AndroidUtilities.runOnUIThread(go);
++                });
++    }
++
+     private void onClick(UItem item, View view, int position, float x, float y) {
+         if (!sameOwner(getParentActivity()) || getVisibleDialog() != null) return;
+         if (item.object instanceof SettingsHub.Section) {
+@@ -336,6 +356,10 @@ public class MercurygramSettingsActivity extends IllgramMenuActivity {
+         if (!(item.object instanceof SettingsRegistry)) return;
+         SettingsRegistry entry = (SettingsRegistry) item.object;
+         if (read(entry) == null) return;
++        if (entry.unfinished() && trying != entry) {
++            explainUnfinished(entry, () -> onClick(item, view, position, x, y));
++            return;
++        }
+         if (entry.featureKey != null) {
+             IllgramFeatureSettings.open(this, entry, chinese(), this::refreshList, this::featureOwner);
+             return;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LoginOptions.java b/TMessagesProj/src/main/java/org/telegram/ui/LoginOptions.java
+index 530982771ae3e19538cb656b483a4f28c67e9889..ec32e18139fcaad0f4718e69808684baf316fd3e 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LoginOptions.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LoginOptions.java
+@@ -48,7 +48,9 @@ final class LoginOptions extends LinearLayout {
+         addView(next, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+         LinearLayout actions = new LinearLayout(context);
+         actions.setGravity(Gravity.CENTER);
+-        actions.addView(button(UiText.pick("改用扫码", "Use QR code"), scan),
++        TextView qr = button(UiText.pick("改用扫码（未完工）", "Use QR code (unfinished)"), scan);
++        qr.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
++        actions.addView(qr,
+                 LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
+         actions.addView(button(UiText.pick("返回改号码", "Edit number"), edit),
+                 LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+index 02696ab542f7553419a9f00ec8d91a493af2506e..03e2846adbdc959bc65b9ee9d2fda237ba4bddf1 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+@@ -1333,9 +1333,10 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
+
+         @Override
+         public void updateColors() {
+-            titleView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
++            // 未完工的选项整行用灰字，和能放心用的选项一眼分开。
++            titleView.setTextColor(Theme.getColor(unfinished ? Theme.key_windowBackgroundWhiteGrayText : Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
+             subtitleView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText, resourcesProvider));
+-            valueView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText, resourcesProvider));
++            valueView.setTextColor(Theme.getColor(unfinished ? Theme.key_windowBackgroundWhiteGrayText : Theme.key_windowBackgroundWhiteBlueText, resourcesProvider));
+             iconBackground.setDrawBorder(hasBackground && (resourcesProvider != null ? resourcesProvider.isDark() : Theme.isCurrentThemeDark()));
+         }
+         @Override
+@@ -1348,6 +1349,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
+         private org.telegram.ui.Components.Switch settingSwitch;
+         private SettingsRegistry boundSetting;
+         private boolean heading;
++        private boolean unfinished;
+         private boolean needDivider;
+
+         private void bindIllgram(UItem item, boolean divider) {
+@@ -1393,6 +1395,10 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
+                 valueView.requestLayout();
+             }
+             boundSetting = entry;
++            unfinished = entry != null && entry.unfinished();
++            iconLayout.setAlpha(unfinished ? 0.45f : 1f);
++            if (settingSwitch != null) settingSwitch.setAlpha(unfinished ? 0.45f : 1f);
++            updateColors();
+         }
+
+         @Override protected void onDraw(Canvas canvas) {
+@@ -1695,6 +1701,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
+                 }
+                 UItem item = of(1 + entry.ordinal(), color.top, color.bottom, icon,
+                         rowTitle(entry, zh), entry.summary(zh), value);
++                if (entry.unfinished()) item.subtext = (zh ? "未完工 · " : "Unfinished · ") + item.subtext;
+                 item.object = entry;
+                 item.checked = Boolean.TRUE.equals(state.checked);
+                 item.enabled = entry != SettingsRegistry.VERSION;

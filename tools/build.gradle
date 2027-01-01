@@ -1,0 +1,103 @@
+plugins {
+    id 'java'
+}
+
+// Plain JVM project. It doesn't build or sign an APK.
+def sdk = System.getenv('ANDROID_HOME') ?: System.getenv('ANDROID_SDK_ROOT')
+def platform = providers.gradleProperty('platform').getOrElse('35')
+def androidJar = file("${sdk}/platforms/android-${platform}/android.jar")
+if (!sdk || !androidJar.isFile()) {
+    throw new GradleException("Set ANDROID_HOME and install platforms;android-${platform} or use -Pplatform=36")
+}
+if (providers.gradleProperty('uiBuildDir').isPresent()) {
+    layout.buildDirectory.set(file(providers.gradleProperty('uiBuildDir').get()))
+}
+
+repositories {
+    mavenCentral {
+        content { excludeGroupByRegex 'androidx[.].*' }
+        metadataSources { mavenPom(); ignoreGradleMetadataRedirection() }
+    }
+    google {
+        content { includeGroupByRegex 'androidx[.].*' }
+        metadataSources { mavenPom(); ignoreGradleMetadataRedirection() }
+    }
+}
+
+sourceSets {
+    // Only the JVM harness combines these sources. The two APKs keep separate manifests.
+    main.java.srcDirs = ['../core/src', '../android/src', '../preview/src', '../diagnostics/src']
+    test.java.srcDirs = ['../android/test', '../diagnostics/test']
+    if (providers.gradleProperty('tdProof').isPresent()) {
+        main.java.srcDirs += [file('../mobile/src'), file('../mobile/vendor')]
+        test.java.srcDir '../mobile/test'
+    }
+}
+java {
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
+}
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    // There are very few Java sources. Avoid scanning the entire Android SDK for deltas.
+    options.incremental = false
+    options.compilerArgs.add('-Xlint:-options')
+}
+
+configurations {
+    androidTestAars { transitive = false }
+    // Distinct configurations prevent conflict resolution from discarding API 34.
+    devicePlatform { transitive = false }
+    resourcePlatform { transitive = false }
+}
+
+def aarClasses = layout.buildDirectory.dir('aar-classes')
+def sdkJars = layout.buildDirectory.dir('robolectric-sdks')
+def unpackAars = tasks.register('unpackTestAars', Sync) {
+    from({ configurations.androidTestAars.collect { artifact ->
+        zipTree(artifact)
+    } }) {
+        include 'classes.jar'
+        eachFile { file -> file.name = file.file.parentFile.name + '.jar' }
+    }
+    into aarClasses
+}
+
+dependencies {
+    compileOnly files(androidJar)
+    testCompileOnly files(androidJar)
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation('org.robolectric:robolectric:4.14.1') {
+        exclude group: 'androidx.test', module: 'monitor'
+        exclude group: 'androidx.test.espresso', module: 'espresso-idling-resource'
+    }
+    androidTestAars 'androidx.test:monitor:1.7.2@aar'
+    androidTestAars 'androidx.test.espresso:espresso-idling-resource:3.6.1@aar'
+    testImplementation files(aarClasses.map { it.asFileTree.matching { include '*.jar' } }).builtBy(unpackAars)
+    // 34 is the device. Robolectric 4.14.1 also uses 35 as its resource SDK.
+    devicePlatform 'org.robolectric:android-all-instrumented:14-robolectric-10818077-i7'
+    resourcePlatform 'org.robolectric:android-all-instrumented:15-robolectric-12650502-i7'
+    testRuntimeOnly files(androidJar)
+}
+
+def prepareSdk = tasks.register('prepareRuntimePlatforms', Sync) {
+    from configurations.devicePlatform
+    from configurations.resourcePlatform
+    into sdkJars
+}
+
+tasks.named('test', Test) {
+    dependsOn prepareSdk
+    useJUnit()
+    maxHeapSize = '1536m'
+    workingDir rootDir.parentFile
+    systemProperty 'java.awt.headless', 'true'
+    systemProperty 'robolectric.offline', 'true'
+    systemProperty 'robolectric.dependency.dir', sdkJars.get().asFile.absolutePath
+    systemProperty 'robolectric.graphicsMode', 'NATIVE'
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+        exceptionFormat 'full'
+        showStandardStreams = true
+    }
+}

@@ -1,0 +1,131 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/SharedDocumentCell.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/SharedDocumentCell.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/SharedDocumentCell.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/SharedDocumentCell.java
+@@ -391,7 +391,7 @@
+         message = messageObject;
+         loaded = false;
+         loading = false;
+-        if (!animated) {
++        if (!animated || org.telegram.ui.IllgramFeatures.on("downloadpercent")) {
+             downloadedSize = 0;
+         }
+
+@@ -511,6 +511,14 @@
+             fileSize = AndroidUtilities.formatFileSize(message.getDocument().size);
+         } else {
+             fileSize = String.format(Locale.ENGLISH, "%s / %s", AndroidUtilities.formatFileSize(downloadedSize), AndroidUtilities.formatFileSize(message.getDocument().size));
++            long total = message.getDocument().size;
++            if (downloadedSize > 0 && downloadedSize < total && org.telegram.ui.IllgramFeatures.on("downloadpercent")) {
++                // 只在乘法会溢出时使用大整数，确保剩余一个字节时仍显示 99%。
++                long percent = downloadedSize <= Long.MAX_VALUE / 100 ? downloadedSize * 100 / total
++                        : java.math.BigInteger.valueOf(downloadedSize).multiply(java.math.BigInteger.valueOf(100))
++                                .divide(java.math.BigInteger.valueOf(total)).longValue();
++                fileSize = percent + "% " + fileSize;
++            }
+         }
+         if (viewType == VIEW_TYPE_GLOBAL_SEARCH) {
+             CharSequence fromName = FilteredSearchView.createFromInfoString(message, true, 2, dateTextView.getPaint());
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatAttachAlertDocumentLayout.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatAttachAlertDocumentLayout.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatAttachAlertDocumentLayout.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatAttachAlertDocumentLayout.java
+@@ -151,6 +151,7 @@ public class ChatAttachAlertDocumentLayout extends ChatAttachAlert.AttachAlertLa
+     private int maxSelectedFiles = -1;
+     private boolean canSelectOnlyImageFiles;
+     private boolean allowMusic;
++    private boolean hideRecentFiles;
+
+     private boolean searching;
+     private int preSearchPosition = RecyclerView.NO_POSITION, preSearchOffset;
+@@ -1104,6 +1105,10 @@ public class ChatAttachAlertDocumentLayout extends ChatAttachAlert.AttachAlertLa
+         });
+     }
+
++    private boolean shouldHideRecentFiles() {
++        return !isSoundPicker && !allowMusic && org.telegram.ui.IllgramFeatures.on("hiderecentfiles");
++    }
++
+     @Override
+     public void onResume() {
+         super.onResume();
+@@ -1117,6 +1122,8 @@ public class ChatAttachAlertDocumentLayout extends ChatAttachAlert.AttachAlertLa
+
+     @Override
+     public void onShow(ChatAttachAlert.AttachAlertLayout previousLayout) {
++        // 沿用 Forkgram 的隐藏选项，只隐藏普通附件的最近分区，保留主动搜索所需的文件列表。
++        hideRecentFiles = shouldHideRecentFiles();
+         selectedFiles.clear();
+         selectedMessages.clear();
+         searchAdapter.currentSearchFilters.clear();
+@@ -1487,7 +1494,7 @@ public class ChatAttachAlertDocumentLayout extends ChatAttachAlert.AttachAlertLa
+         @Override
+         public int getItemCount() {
+             int count = items.size();
+-            if (history.isEmpty() && !recentItems.isEmpty()) {
++            if (!hideRecentFiles && history.isEmpty() && !recentItems.isEmpty()) {
+                 count += recentItems.size() + 2;
+             }
+             return count + 1;
+@@ -1497,7 +1504,7 @@ public class ChatAttachAlertDocumentLayout extends ChatAttachAlert.AttachAlertLa
+             int itemsSize = items.size();
+             if (position < itemsSize) {
+                 return items.get(position);
+-            } else if (history.isEmpty() && !recentItems.isEmpty() && position != itemsSize && position != itemsSize + 1) {
++            } else if (!hideRecentFiles && history.isEmpty() && !recentItems.isEmpty() && position != itemsSize && position != itemsSize + 1) {
+                 position -= items.size() + 2;
+                 if (position < recentItems.size()) {
+                     return recentItems.get(position);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
+@@ -21137,6 +21137,10 @@
+         return true;
+     }
+
++    private int illgramSeekStepMs() {
++        return IllgramFeatures.on("seekfive") ? 5000 : 10000;
++    }
++
+     private boolean canDoubleTapSeekVideo(MotionEvent e) {
+         if (videoPlayer == null && !(photoViewerWebView != null && photoViewerWebView.isControllable())) {
+             return false;
+@@ -21146,7 +21150,7 @@
+         boolean forward = x >= width / 3 * 2;
+         long current = getCurrentVideoPosition();
+         long total = getVideoDuration();
+-        return current != C.TIME_UNSET && total > 15 * 1000 && (!forward || total - current > 10000);
++        return current != C.TIME_UNSET && total > 15 * 1000 && (!forward || total - current > illgramSeekStepMs());
+     }
+
+     long totalRewinding;
+@@ -21160,18 +21164,19 @@
+             int width = getContainerViewWidth();
+             boolean forward = x >= width / 3 * 2;
+             if (canDoubleTapSeekVideo(e)) {
++                int stepMs = illgramSeekStepMs();
+                 long old = current;
+                 if (x >= width / 3 * 2) {
+-                    current += 10000;
++                    current += stepMs;
+                 } else if (x < width / 3) {
+-                    current -= 10000;
++                    current -= stepMs;
+                 }
+                 if (old != current) {
+                     boolean apply = true;
+                     if (current > total) {
+                         current = total;
+                     } else if (current < 0) {
+-                        if (current < -9000) {
++                        if (current < 1000 - stepMs) {
+                             apply = false;
+                         }
+                         current = 0;
+@@ -21179,7 +21184,7 @@
+                     if (apply) {
+                         videoForwardDrawable.setOneShootAnimation(true);
+                         videoForwardDrawable.setLeftSide(x < width / 3);
+-                        videoForwardDrawable.addTime(10000);
++                        videoForwardDrawable.addTime(stepMs);
+                         seekVideoOrWebTo(current);
+                         containerView.invalidate();
+                         videoPlayerSeekbar.setProgress(current / (float) total, true);

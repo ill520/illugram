@@ -1,0 +1,320 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Replace Android services and the transport only. Markers receive host source.
+import java.io.File;
+import java.util.*;
+
+class DownloadOperation {
+    static class ConfigFlag { boolean value; boolean get() { return value; } }
+    static class MessagesController {
+        static final MessagesController[] accounts = {new MessagesController(), new MessagesController()};
+        static MessagesController getInstance(int account) { return accounts[account]; }
+        final MessagesController config = this;
+        ConfigFlag downloadImprovementKillswitch = new ConfigFlag(), getfileExperimentalParams = new ConfigFlag();
+    }
+    static class ConnectionsManager {
+        /*constants*/
+        static final ConnectionsManager[] accounts = {new ConnectionsManager(), new ConnectionsManager()};
+        static ConnectionsManager getInstance(int account) { return accounts[account]; }
+        List<Integer> paused = new ArrayList<>(), discarded = new ArrayList<>();
+        List<Runnable> callbacks = new ArrayList<>();
+        void failNotRunningRequest(int token) { paused.add(token); }
+        void cancelRequest(int token, boolean notify) { throw new AssertionError(); }
+        void cancelRequest(int token, boolean notify, Runnable callback) { callbacks.add(callback); }
+        void discardConnection(int dc, int type) { discarded.add(type >>> 16); }
+        int size(Object object, int flags, int connectionType) {
+            /*size*/
+            return downloadSize;
+        }
+    }
+    static class TLRPC {
+        static class InputFileLocation { String thumb_size = ""; }
+        static class TL_inputDocumentFileLocation extends InputFileLocation {}
+        static class TL_upload_getFile { int limit = 131072; }
+        static class TL_upload_getWebFile { int limit = 32768; }
+        static class TL_upload_getCdnFile { int limit = 524288; }
+    }
+    static class RequestInfo {
+        int requestToken, connectionType, chunkSize, offset;
+        boolean cancelling, cancelled;
+        Runnable whenCancelled;
+        RequestInfo(int token, int slot, int bytes) {
+            requestToken = token;
+            connectionType = 2 | (slot << 16);
+            chunkSize = bytes;
+        }
+    }
+    static class Utilities {
+        static final Utilities stageQueue = new Utilities();
+        void postRunnable(Runnable r) { r.run(); }
+    }
+    static class AndroidUtilities { static void runOnUIThread(Runnable r) { r.run(); } }
+    static class FileLog { static void d(String s) {} static void e(Exception e) { throw new AssertionError(e); } }
+    static class BuildVars { static final boolean LOGS_ENABLED = false; }
+    static class DownloadSpeedEstimator { static boolean isFast() { return false; } }
+    static class FileLoader { static final long DEFAULT_MAX_FILE_SIZE = 1L << 32; }
+    /*defaults*/
+    /*pool*/
+    /*ranges*/
+    /*restore*/
+    static final int MiB = 1 << 20;
+    int currentAccount, currentMaxDownloadRequests, currentDownloadChunkSize;
+    int state=stateDownloading, streamPriorityStartOffset, preloadPrefixSize, moovFound, datacenterId, cdnDatacenterId;
+    long totalBytesCount=32*MiB, requestedBytesCount, speedStartTime;
+    boolean paused, useDownloadByteBudget, forceSmallChunk, isStory, isStream, isCdn, encryptFile;
+    boolean isPreloadVideoOperation, requestingReference, reuploadingCdn, nextPartWasPreloaded, isForceRequest;
+    Object key;
+    ArrayList<Range> notRequestedBytesRanges = new ArrayList<>();
+    File cacheFileFinal, cacheFileTemp, cacheFileParts, cacheIvTemp, cacheFilePreload;
+    String fileName;
+    final boolean FULL_LOGS = false;
+    ArrayList<RequestInfo> requestInfos = new ArrayList<>(), delayedRequestInfos = new ArrayList<>();
+    ArrayList<Integer> uiRequestTokens = new ArrayList<>();
+    int available, completions;
+    void clearOperation(Object o, boolean a, boolean b) { throw new AssertionError(); }
+    void onFail(boolean thread, int reason) {
+        assert reason == 1;
+        state = stateCanceled;
+        completions++;
+    }
+
+    /*params*/
+    /*policy*/
+    /*pause*/
+    /*cancel*/
+    /*threshold*/
+    void begin() {
+        /*start*/
+    }
+    void startDownloadRequest(int useConnectionType) {
+        available = 0;
+        /*limits*/
+        for (int i = 0; i < count; i++) {
+            long downloadOffset = requestedBytesCount + (long) i * currentDownloadChunkSize;
+            /*end_of_file*/
+            available++;
+        }
+    }
+    int flags(int requestsCount) {
+        int useConnectionType = -1;
+        /*flags*/
+        assert connectionType >>> 16 == Math.floorMod(requestsCount, downloadConnectionsCount);
+        return flags;
+    }
+    void queuedFailure(RequestInfo requestInfo) {
+        class Error { int code = -2000; }
+        Error error = new Error();
+        int connectionType = requestInfo.connectionType;
+        /*cancelled*/
+    }
+    /*finish_codes*/
+    static class EndProbe extends DownloadOperation {
+        int currentType = ConnectionsManager.FileTypeFile;
+        TLRPC.InputFileLocation location = new TLRPC.TL_inputDocumentFileLocation();
+        long downloadedBytes = 128 * 1024;
+        boolean ungzip;
+        Object stream;
+        ArrayList<Range> notLoadedBytesRanges = new ArrayList<>();
+        EndProbe() {
+            totalBytesCount = MiB;
+            begin();
+            notLoadedBytesRanges.add(new Range(downloadedBytes, totalBytesCount));
+        }
+        @Override void onFail(boolean thread, int reason) {
+            assert !thread && reason == (state == stateCancelling ? 1 : 0);
+            state = reason == 1 ? stateCanceled : stateFailed;
+        }
+        /*finish*/
+        }
+        boolean emptyChunk() {
+            java.nio.ByteBuffer bytes = java.nio.ByteBuffer.allocate(0);
+            /*empty_chunk*/
+            throw new AssertionError();
+        }
+        void invalidOffset() {
+            class Error { String text = "OFFSET_INVALID"; }
+            Error error = new Error();
+            /*offset_error*/
+        }
+    }
+    public static void main(String[] args) {
+        DownloadOperation op = new DownloadOperation();
+        ConnectionsManager transport = ConnectionsManager.getInstance(0);
+        MessagesController.getInstance(1).downloadImprovementKillswitch.value = true;
+        switch (args[0]) {
+            case "empty-chunk", "bad-offset", "missing-range" -> {
+                EndProbe probe = new EndProbe();
+                if (args[0].equals("bad-offset")) probe.invalidOffset();
+                else if (args[0].equals("empty-chunk")) probe.emptyChunk();
+                else {
+                    probe.downloadedBytes = probe.totalBytesCount;
+                    probe.onFinishLoadingFile(true, FINISH_CODE_DEFAULT, false);
+                }
+                assert probe.state == stateFailed : "partial document state=" + probe.state;
+                assert probe.notLoadedBytesRanges.size() == 1;
+            }
+            case "empty-range" -> {
+                EndProbe probe = new EndProbe();
+                probe.downloadedBytes = probe.totalBytesCount;
+                probe.notLoadedBytesRanges.clear();
+                probe.notLoadedBytesRanges.add(new Range(probe.downloadedBytes, probe.totalBytesCount));
+                probe.onFinishLoadingFile(true, FINISH_CODE_DEFAULT, false);
+                assert probe.state == stateFinished : "empty trailing range state=" + probe.state;
+                EndProbe mixed = new EndProbe();
+                mixed.downloadedBytes = mixed.totalBytesCount;
+                mixed.notLoadedBytesRanges.add(0, new Range(0, 0));
+                mixed.onFinishLoadingFile(true, FINISH_CODE_DEFAULT, false);
+                assert mixed.state == stateFailed : "real gap after an empty range";
+            }
+            case "finish-boundaries" -> {
+                for (String scenario : List.of("unknown", "video", "prefix", "web", "thumbnail", "gzip",
+                        "stream", "story", "complete", "existing", "preload", "encrypted", "animation")) {
+                    EndProbe probe = new EndProbe();
+                    int code = FINISH_CODE_DEFAULT;
+                    boolean preload = false;
+                    switch (scenario) {
+                        case "unknown" -> probe.totalBytesCount = 0;
+                        case "video" -> probe.isPreloadVideoOperation = true;
+                        case "prefix" -> probe.preloadPrefixSize = 65536;
+                        case "web" -> probe.location = null;
+                        case "thumbnail" -> probe.location.thumb_size = "s";
+                        case "gzip" -> probe.ungzip = true;
+                        case "stream" -> probe.stream = new Object();
+                        case "story" -> probe.isStory = true;
+                        case "existing" -> code = FINISH_CODE_FILE_ALREADY_EXIST;
+                        case "preload" -> preload = true;
+                        case "encrypted" -> probe.encryptFile = true;
+                        case "animation" -> probe.isStream = true;
+                        case "complete" -> {
+                            probe.downloadedBytes = probe.totalBytesCount;
+                            probe.notLoadedBytesRanges.clear();
+                        }
+                        default -> throw new AssertionError(scenario);
+                    }
+                    probe.onFinishLoadingFile(true, code, preload);
+                    assert probe.state == stateFinished : scenario;
+                }
+                EndProbe cancelled = new EndProbe();
+                cancelled.state = stateCancelling;
+                cancelled.emptyChunk();
+                assert cancelled.state == stateCanceled;
+                EndProbe single = new EndProbe();
+                single.notLoadedBytesRanges = null;
+                single.totalBytesCount = 1024;
+                single.downloadedBytes = 0;
+                single.emptyChunk();
+                assert single.state == stateFailed;
+            }
+            case "budget" -> {
+                for (int chunks : new int[]{512, 128, 32}) {
+                    op = new DownloadOperation();
+                    MessagesController.getInstance(0).getfileExperimentalParams.value = chunks == 32;
+                    if (chunks == 512) op.totalBytesCount = 19000;
+                    op.begin();
+                    assert op.currentMaxDownloadRequests == chunks && op.downloadConnectionsCount == 8;
+                    assert chunks * op.currentDownloadChunkSize == 16 * MiB;
+                    for (int i = -8; i <= 8; i++) op.flags(i);
+                    int flags = op.flags(Integer.MIN_VALUE);
+                    assert ((flags & 131072) != 0) == (chunks == 512);
+                    assert transport.size(new TLRPC.TL_upload_getFile(), flags, 2) == 131072;
+                    assert transport.size(new TLRPC.TL_upload_getWebFile(), flags, 2) == 32768;
+                    assert transport.size(new TLRPC.TL_upload_getCdnFile(), flags, 2 | (7 << 16)) == 524288;
+                    assert transport.size(new TLRPC.TL_upload_getFile(), flags, 1) == 0;
+                    op.startDownloadRequest(-1);
+                    assert op.available == (chunks == 512 ? 1 : chunks);
+                    op.requestInfos.add(null);
+                    op.delayedRequestInfos.addAll(Collections.nCopies(chunks - 2, null));
+                    op.startDownloadRequest(-1);
+                    assert op.available == 1;
+                    op.delayedRequestInfos.add(null);
+                    op.startDownloadRequest(-1);
+                    assert op.available == 0;
+                }
+            }
+            case "fallback" -> {
+                for (int i = 0; i < 9; i++) {
+                    op = new DownloadOperation();
+                    switch (i) {
+                        case 0 -> op.currentAccount = 1;
+                        case 1 -> op.key = new Object();
+                        case 2 -> op.encryptFile = true;
+                        case 3 -> op.isPreloadVideoOperation = true;
+                        case 4 -> op.preloadPrefixSize = 1;
+                        case 5 -> op.totalBytesCount = 0;
+                        case 6 -> op.forceSmallChunk = true;
+                        case 7 -> op.isStory = true;
+                        case 8 -> op.isStream = true;
+                    }
+                    op.begin();
+                    assert !op.useDownloadByteBudget && op.downloadConnectionsCount == 2;
+                    assert op.currentMaxDownloadRequests <= 8;
+                    assert transport.size(new TLRPC.TL_upload_getFile(), op.flags(3), 2) == 0;
+                }
+            }
+            case "pause", "resume" -> {
+                op.totalBytesCount = 32768;
+                op.begin();
+                RequestInfo r = new RequestInfo(21, 0, op.currentDownloadChunkSize);
+                op.requestInfos.add(r);
+                op.uiRequestTokens.add(21);
+                op.requestedBytesCount = r.chunkSize;
+                op.pause();
+                assert transport.paused.equals(List.of(21)) && ConnectionsManager.getInstance(1).paused.isEmpty();
+                op.startDownloadRequest(-1);
+                assert op.available == 0;
+                if (args[0].equals("resume")) {
+                    op.begin();
+                    op.startDownloadRequest(-1);
+                    assert op.available == 0;
+                }
+                op.queuedFailure(r);
+                assert op.requestInfos.isEmpty() && op.requestedBytesCount == 0;
+                Range restored = op.notRequestedBytesRanges.get(0);
+                assert restored.start == 0 && restored.end == r.chunkSize;
+                assert (op.available > 0) == !op.paused;
+                assert op.uiRequestTokens.isEmpty();
+            }
+            case "switch" -> {
+                DownloadOperation other = new DownloadOperation();
+                other.currentAccount = 1;
+                op.begin();
+                other.begin();
+                assert op.useDownloadByteBudget && !other.useDownloadByteBudget;
+                op.requestInfos.add(new RequestInfo(21, 7, 131072));
+                other.requestInfos.add(new RequestInfo(21, 0, 32768));
+                other.pause();
+                op.cancel();
+                assert transport.paused.isEmpty() && transport.callbacks.size() == 1;
+                ConnectionsManager second = ConnectionsManager.getInstance(1);
+                assert second.paused.equals(List.of(21)) && second.callbacks.isEmpty();
+                transport.callbacks.get(0).run();
+                assert op.state == stateCanceled && other.paused && other.state == stateDownloading;
+            }
+            case "cancel" -> {
+                op.begin();
+                for (int i = 0; i < 128; i++) op.requestInfos.add(new RequestInfo(i+1, i%8, 131072));
+                op.cancel();
+                op.cancel();
+                assert transport.discarded.equals(List.of(0,1,2,3,4,5,6,7));
+                assert transport.callbacks.size() == 128 && ConnectionsManager.getInstance(1).callbacks.isEmpty();
+                Collections.reverse(transport.callbacks);
+                for (Runnable r : transport.callbacks) {
+                    assert op.completions == 0;
+                    r.run();
+                    r.run();
+                }
+                assert op.completions == 1 && op.state == stateCanceled;
+            }
+            case "empty" -> {
+                for (int i = 0; i < 3; i++) {
+                    op = new DownloadOperation();
+                    if (i == 1) op.requestInfos = null;
+                    if (i == 2) op.requestInfos.add(new RequestInfo(0, 0, 32768));
+                    op.cancel();
+                    op.cancel();
+                    assert op.completions == 1 && op.state == stateCanceled;
+                }
+            }
+            default -> throw new AssertionError();
+        }
+    }
+}

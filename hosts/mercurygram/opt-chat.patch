@@ -1,0 +1,334 @@
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
+index f3a701842a5092ef14e9ea263639bf19e6839109..bacc0c81ba47f21939becbce454b1f7ff8a3fa4a 100644
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
+@@ -160,9 +160,16 @@ public class MercurygramSettingsActivity extends IllgramMenuActivity {
+             for (java.util.Map.Entry<SettingsHub.Card, java.util.List<SettingsHub.Row>> card : hub.page(section, rows).entrySet()) {
+                 items.add(UItem.asHeader(card.getKey().title(zh)));
+                 CharSequence footer = null;
++                // 条件不满足时看不到选项本身，用现有页脚说明入口何时出现。
++                if (card.getKey() == SettingsHub.Card.LOGINS) {
++                    footer = org.fluxgram.ui.UiText.pick("至少有两个可见账号才能调整顺序", "You need at least two visible accounts to change their order.");
++                } else if (card.getKey() == SettingsHub.Card.TRANSFER_SETTINGS) {
++                    footer = org.fluxgram.ui.UiText.pick("检测到旧版留档时才会显示清除入口", "The cleanup option appears only when legacy records are found.");
++                }
+                 for (SettingsHub.Row row : card.getValue()) {
+                     items.add(SettingsActivity.SettingCell.Factory.option(row.item, zh, row.state));
+                     if (row.item == SettingsRegistry.REDUCE_TRACKING_FINGERPRINT) footer = fingerprintFooter();
++                    if (row.item == SettingsRegistry.ACCOUNT_ORDER || row.item == SettingsRegistry.CLEAR_SAVED_HISTORY) footer = null;
+                 }
+                 lastFooter = UItem.asShadow(footer);
+                 items.add(lastFooter);
+@@ -246,6 +253,7 @@ public class MercurygramSettingsActivity extends IllgramMenuActivity {
+     }
+
+     private SettingsHub.State read(SettingsRegistry entry) {
++        if (entry == SettingsRegistry.B8_DOUBLE) return value(IllgramFeatureSettings.doubleTapLabel(chinese()));
+         if (entry.featureKey != null) return checked(IllgramFeatures.on(entry.featureKey));
+         if (entry.scope == SettingsRegistry.Scope.MODULE) {
+             return NativeMenu.integrated(entry) ? checked(NativeMenu.enabled(getParentActivity(), entry)) : null;
+@@ -595,7 +603,8 @@ public class MercurygramSettingsActivity extends IllgramMenuActivity {
+         String local = org.fluxgram.ui.UiText.pick("本机消除未读，其他设备仍显示未读，同步后红点可能再出现。关闭时不补发，下次打开聊天恢复正常。", "Chats stay unread on other devices. Badges may return after sync. Turning this off sends nothing until you reopen a chat.");
+         String online = org.fluxgram.ui.UiText.pick("对方仍能看到你是否在线，可在官方隐私设置里改。", "Others can still see if you’re online. You can change this in Telegram’s privacy settings.");
+         String warning = state < 0 ? org.fluxgram.ui.UiText.pick("读不到设置，已暂停自动发送已读和输入状态。请重试，保存失败后请重启应用。", "Setting unavailable. Automatic receipts and typing are paused. Try again, or restart the app after a failed save.") + "\n" : "";
+-        return warning + local + "\n" + online;
++        String manual = org.fluxgram.ui.UiText.pick("想让对方看到已读，在聊天菜单点「现在发送已读」。", "To show you’ve read a message, tap “Send read receipt now” in the chat menu.");
++        return warning + local + "\n" + manual + "\n" + online;
+     }
+
+     private static String quietReadRisk() {
+@@ -694,11 +703,15 @@ public class MercurygramSettingsActivity extends IllgramMenuActivity {
+                 if (d != null) d.dismiss();
+             });
+         }
+-        Dialog dialog = new AlertDialog.Builder(context)
++        AlertDialog.Builder builder = new AlertDialog.Builder(context)
+                 .setTitle(SettingsRegistry.DEFAULT_FOLDER.title(chinese()))
+-                .setView(linearLayout)
+-                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
+-                .create();
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null);
++        if (linearLayout.getChildCount() == 0) {
++            builder.setMessage(org.fluxgram.ui.UiText.pick("暂无可选文件夹，请稍后重试。", "No folders available. Try again later."));
++        } else {
++            builder.setView(linearLayout);
++        }
++        Dialog dialog = builder.create();
+         dialogRef.set(dialog);
+         showDialog(dialog);
+     }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+index c3a0fd998ff83b538d57fec8cfe57f3a172235a5..3c1b14532ce697c921ffd6cde45ed96e172d365b 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+@@ -15643,7 +15643,14 @@ public class ChatActivity extends BaseFragment implements
+         // gating it suppresses the account.getWebPagePreview RPC URL leak
+         // regardless of entry point (#26). Other compose surfaces gate at their
+         // own call sites — see it.belloworld.mercurygram.MgLinkPreview.
+-        if (it.belloworld.mercurygram.MgLinkPreview.suppressed(currentAccount)) {
++        final int account = currentAccount;
++        final long owner = UserConfig.getInstance(account).getClientUserId();
++        // 等待查找和返回结果期间，原账号可能退出，也可能已禁止预览。
++        final java.util.function.BooleanSupplier allowed = () -> !isFinished && !isFinishing()
++                && account == currentAccount && owner != 0 && owner == UserConfig.getInstance(account).getClientUserId()
++                && (android.os.Looper.myLooper() != android.os.Looper.getMainLooper() || account == UserConfig.selectedAccount)
++                && !it.belloworld.mercurygram.MgLinkPreview.suppressed(account);
++        if (!allowed.getAsBoolean()) {
+             return;
+         }
+         if (currentEncryptedChat != null && getMessagesController().secretWebpagePreview == 0 || editingMessageObject != null && (!editingMessageObject.isWebpage() || editingMessageObject.messageOwner.media.webpage instanceof TLRPC.TL_webPagePending)) {
+@@ -15694,6 +15701,7 @@ public class ChatActivity extends BaseFragment implements
+         }
+         final MessagesController messagesController = getMessagesController();
+         Utilities.searchQueue.postRunnable(() -> {
++            if (!allowed.getAsBoolean()) return;
+             boolean requestAnyway = false;
+             if (linkSearchRequestId != 0) {
+                 getConnectionsManager().cancelRequest(linkSearchRequestId, true);
+@@ -15737,9 +15745,11 @@ public class ChatActivity extends BaseFragment implements
+                         return;
+                     }
+                 }
++                if (!allowed.getAsBoolean()) return;
+                 foundUrls = urls;
+                 if (urls == null) {
+                     AndroidUtilities.runOnUIThread(() -> {
++                        if (!allowed.getAsBoolean()) return;
+                         foundWebPage = null;
+                         fallbackFieldPanel();
+                     });
+@@ -15751,6 +15761,7 @@ public class ChatActivity extends BaseFragment implements
+                 String text = charSequence.toString().toLowerCase();
+                 if (charSequence.length() < 13 || !text.contains("http://") && !text.contains("https://")) {
+                     AndroidUtilities.runOnUIThread(() -> {
++                        if (!allowed.getAsBoolean()) return;
+                         foundWebPage = null;
+                         fallbackFieldPanel();
+                     });
+@@ -15762,9 +15773,11 @@ public class ChatActivity extends BaseFragment implements
+
+             if (currentEncryptedChat != null && messagesController.secretWebpagePreview == 2) {
+                 AndroidUtilities.runOnUIThread(() -> {
++                    if (!allowed.getAsBoolean()) return;
+                     AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity(), themeDelegate);
+                     builder.setTitle(LocaleController.getString(R.string.AppName));
+                     builder.setPositiveButton(LocaleController.getString(R.string.OK), (dialog, which) -> {
++                        if (!allowed.getAsBoolean()) return;
+                         messagesController.secretWebpagePreview = 1;
+                         MessagesController.getGlobalMainSettings().edit().putInt("secretWebpage2", getMessagesController().secretWebpagePreview).commit();
+                         foundUrls = null;
+@@ -15790,8 +15803,17 @@ public class ChatActivity extends BaseFragment implements
+                 return;
+             }
+             final int myId = ++waitingForWebpageId;
+-            requestLinkPreviewCached(req, (success, webpage) -> AndroidUtilities.runOnUIThread(() -> {
+-                if (waitingForWebpageId != myId) {
++            final java.util.function.BooleanSupplier current = () -> {
++                if (waitingForWebpageId != myId) return false;
++                if (allowed.getAsBoolean()) return true;
++                // 丢弃的任务不算已预览，重新允许后同一链接仍可重试。
++                linkSearchRequestId = 0;
++                foundUrls = null;
++                return false;
++            };
++            // 在界面线程核对前台账号，避免排队期间切号后仍发起请求。
++            AndroidUtilities.runOnUIThread(() -> requestLinkPreviewCached(req, current, (success, webpage) -> {
++                if (!current.getAsBoolean()) {
+                     return;
+                 }
+                 if (success) {
+@@ -15827,7 +15849,8 @@ public class ChatActivity extends BaseFragment implements
+
+     private HashMap<String, TLRPC.WebPage> lastLinkPreviewResults;
+
+-    private void requestLinkPreviewCached(TL_account.getWebPagePreview req, Utilities.Callback2<Boolean, TLRPC.WebPage> done) {
++    private void requestLinkPreviewCached(TL_account.getWebPagePreview req, java.util.function.BooleanSupplier allowed, Utilities.Callback2<Boolean, TLRPC.WebPage> done) {
++        if (!allowed.getAsBoolean()) return;
+         if (lastLinkPreviewResults == null) {
+             lastLinkPreviewResults = new HashMap<>();
+         }
+@@ -15835,7 +15858,8 @@ public class ChatActivity extends BaseFragment implements
+         if (result != null) {
+             done.run(true, result);
+         } else {
+-            requestLinkPreview(req, (success, webpage) -> {
++            requestLinkPreview(req, allowed, (success, webpage) -> {
++                if (!allowed.getAsBoolean()) return;
+                 if (success && !(webpage instanceof TLRPC.TL_webPagePending)) {
+                     Iterator<String> keys = lastLinkPreviewResults.keySet().iterator();
+                     while (keys.hasNext() && lastLinkPreviewResults.size() > 5) {
+@@ -15849,9 +15873,11 @@ public class ChatActivity extends BaseFragment implements
+         }
+     }
+
+-    private void requestLinkPreview(TL_account.getWebPagePreview req, Utilities.Callback2<Boolean, TLRPC.WebPage> done) {
++    private void requestLinkPreview(TL_account.getWebPagePreview req, java.util.function.BooleanSupplier allowed, Utilities.Callback2<Boolean, TLRPC.WebPage> done) {
+         cancelSearchLinks();
++        if (!allowed.getAsBoolean()) return;
+         linkSearchRequestId = getConnectionsManager().sendRequestTyped(req, AndroidUtilities::runOnUIThread, (response, error) -> {
++            if (!allowed.getAsBoolean()) return;
+             linkSearchRequestId = 0;
+             TLRPC.TL_messageMediaWebPage media = null;
+             if (response != null) {
+@@ -15884,6 +15910,7 @@ public class ChatActivity extends BaseFragment implements
+                     final TLRPC.TL_webPageAttributeStory attrStory = _attrStory;
+                     final TLRPC.TL_messageMediaWebPage finalMedia = media;
+                     getMessagesStorage().getStorageQueue().postRunnable(() -> {
++                        if (!allowed.getAsBoolean()) return;
+                         try {
+                             LongSparseArray<ArrayList<MessageObject>> array = new LongSparseArray<>();
+                             TLRPC.TL_message message = new TLRPC.TL_message();
+@@ -21067,7 +21094,7 @@ public class ChatActivity extends BaseFragment implements
+                 BulletinFactory.of(this).createErrorBulletin(hideTranslate
+                         ? String.format(org.fluxgram.ui.UiText.pick("无法识别语言，请在「%1$s」中勾选「翻译」", "Language unknown. Enable Translate in %1$s."),
+                                 org.fluxgram.ui.SettingsRegistry.B8_MENU.title("zh".equals(org.fluxgram.ui.UiText.locale().getLanguage())))
+-                        : org.fluxgram.ui.UiText.pick("无法识别语言，长按消息可手动翻译", "Language unknown. Touch and hold the message to translate.")).show();
++                        : org.fluxgram.ui.UiText.pick("无法识别语言，轻点消息可手动翻译", "Language unknown. Tap the message to translate.")).show();
+                 return;
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java
+index 94d5665c60b42007e0a4d067b03a2a8b0474a52b..0e602209ef69a984ad44f5ee37e966189a9ad104 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java
+@@ -9140,7 +9140,7 @@ public class ChatActivityEnterView extends FrameLayout implements
+                 // the condition above instead of reading captionLimitView's visibility: that view
+                 // stays VISIBLE for the whole 100ms fade-out, so a read here would keep the
+                 // counter hidden until the next keystroke.
+-                it.belloworld.mercurygram.ui.MgCharCounter.update(ChatActivityEnterView.this, resourcesProvider, currentAccount, codePointCount, currentLimit > 0 && currentLimit - codePointCount <= (isLiveComment ? 5 : 100));
++                updateCharCounter(codePointCount);
+
+                 if (doneButtonEnabled != doneButtonEnabledLocal && (doneButton != null)) {
+                     doneButtonEnabled = doneButtonEnabledLocal;
+@@ -11551,6 +11551,11 @@ public class ChatActivityEnterView extends FrameLayout implements
+         }, 500);
+     }
+
++    private void updateCharCounter(int count) {
++        it.belloworld.mercurygram.ui.MgCharCounter.update(this, resourcesProvider, currentAccount, count,
++                currentLimit > 0 && currentLimit - count <= (isLiveComment ? 5 : 100));
++    }
++
+     public void onResume() {
+         isPaused = false;
+         refreshIllgramRecipientHint();
+@@ -11562,6 +11567,11 @@ public class ChatActivityEnterView extends FrameLayout implements
+                 }, d);
+             }
+         }
++        // 从设置返回时只刷新字数，避免重新触发输入和发送逻辑。
++        if (messageEditText != null) {
++            CharSequence text = messageEditText.getText();
++            updateCharCounter(text == null ? 0 : Character.codePointCount(text, 0, text.length()));
++        }
+         if (hideKeyboardRunnable != null) {
+             AndroidUtilities.cancelRunOnUIThread(hideKeyboardRunnable);
+             hideKeyboardRunnable = null;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/IllgramFeatureSettings.java b/TMessagesProj/src/main/java/org/telegram/ui/IllgramFeatureSettings.java
+index 0f63d24a800922723b4ff7fa3fb1b9a507812cd8..e29b9bf5e2959282d660252d6484f54ff9995ded 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/IllgramFeatureSettings.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/IllgramFeatureSettings.java
+@@ -22,6 +22,24 @@ import static org.telegram.messenger.AndroidUtilities.dp;
+ public final class IllgramFeatureSettings {
+     private IllgramFeatureSettings() {}
+
++    private static String[] doubleTapChoices(boolean zh) {
++        return zh
++                ? new String[]{"回应（同 Telegram 默认）", "回复", "复制", "编辑", "翻译", "无动作", "Telegram 默认"}
++                : new String[]{"React (same as Telegram default)", "Reply", "Copy", "Edit", "Translate", "Do nothing", "Telegram default"};
++    }
++
++    private static int doubleTapIndex(boolean enabled) {
++        int saved = enabled ? IllgramFeatures.value(SettingsRegistry.B8_DOUBLE.featureKey, 0) : 6;
++        return saved >= 0 && saved < 6 ? saved : 6;
++    }
++
++    public static String doubleTapLabel(boolean zh) {
++        String key = SettingsRegistry.B8_DOUBLE.featureKey;
++        int index = doubleTapIndex(IllgramFeatures.on(key));
++        if (index == 0) return zh ? "回应" : "React";
++        return doubleTapChoices(zh)[index];
++    }
++
+     public static void open(BaseFragment owner, SettingsRegistry entry, boolean zh,
+                             Runnable refreshed, BooleanSupplier current) {
+         String key = entry.featureKey;
+@@ -57,10 +75,8 @@ public final class IllgramFeatureSettings {
+                 });
+                 return;
+             case B8_DOUBLE:
+-                String[] choices = zh
+-                        ? new String[]{"回应", "回复", "复制", "编辑", "翻译", "无动作", "Telegram 默认"}
+-                        : new String[]{"React", "Reply", "Copy", "Edit", "Translate", "Do nothing", "Telegram default"};
+-                int selected = enabled ? IllgramFeatures.value(key, 0) : 6;
++                String[] choices = doubleTapChoices(zh);
++                int selected = doubleTapIndex(enabled);
+                 Dialog[] box = {null};
+                 LinearLayout list = new LinearLayout(owner.getParentActivity());
+                 list.setOrientation(LinearLayout.VERTICAL);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+index c5f57b6408c96e1b72211c3abef101550e21c669..02696ab542f7553419a9f00ec8d91a493af2506e 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+@@ -1607,7 +1607,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
+                     case INPUT: color = IconBackgroundColors.GREEN; icon = R.drawable.outline_profile_edit_24;
+                         summary = zh ? "提示收件人、试听语音、确认贴纸" : "Recipient, voice and sticker checks"; break;
+                     case MESSAGES: color = IconBackgroundColors.BLUE; icon = R.drawable.outline_profile_message_24;
+-                        summary = zh ? "自选长按菜单、双击动作和折叠规则" : "Long press, double tap and folding"; break;
++                        summary = zh ? "轻点菜单、双击动作和折叠规则" : "Tap menu, double tap and folding"; break;
+                     case MEDIA: color = IconBackgroundColors.BLUE_DEEP; icon = R.drawable.settings_data;
+                         summary = zh ? "并行上传、语音转文字、看图防误触" : "Fast uploads, transcripts, tap guard"; break;
+                     case APPEARANCE: color = IconBackgroundColors.PURPLE; icon = R.drawable.settings_features;
+@@ -1690,7 +1690,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
+                     case HIDE_PREVIEWS: icon = R.drawable.outline_profile_message_24; break;
+                 }
+                 CharSequence value = state.value;
+-                if (SettingsHub.opensPicker(entry)) {
++                if (SettingsHub.opensPicker(entry) && value == null) {
+                     value = Boolean.TRUE.equals(state.checked) ? (zh ? "已开启" : "On") : (zh ? "已关闭" : "Off");
+                 }
+                 UItem item = of(1 + entry.ordinal(), color.top, color.bottom, icon,
+diff --git a/TMessagesProj/src/main/res/values/mg_strings.xml b/TMessagesProj/src/main/res/values/mg_strings.xml
+index 813119a84ef00662884df595140164f79f12f17f..adf27677a3c6ada41cad62482557b15c0c133a57 100644
+--- a/TMessagesProj/src/main/res/values/mg_strings.xml
++++ b/TMessagesProj/src/main/res/values/mg_strings.xml
+@@ -134,7 +134,7 @@
+     <string name="MercurygramEditHistoryCurrent">Current version</string>
+     <string name="MercurygramEditHistoryRevision">Revision %1$d of %2$d</string>
+     <string name="MercurygramDisableUnifiedPush">Disable UnifiedPush</string>
+-    <string name="MercurygramDisableUnifiedPushAbout">When disabled, illgram stops receiving push notifications. Background delivery then depends on Telegram\'s own connection: enable Background Connection or Keep-Alive Service in Settings → Notifications and Sounds if you still want messages while the app is closed.</string>
++    <string name="MercurygramDisableUnifiedPushAbout">If no options appear after enabling push, install a compatible push service. When disabled, illgram stops receiving push notifications. Background delivery then depends on Telegram\'s own connection: enable Background Connection or Keep-Alive Service in Settings → Notifications and Sounds if you still want messages while the app is closed.</string>
+     <string name="MercurygramBatteryOptimization">Disable battery optimization</string>
+     <string name="MercurygramBatteryOptimizationInfo">Android may put illgram to sleep, which can delay or drop notifications until you open the app. An exemption removes that restriction.</string>
+     <string name="MercurygramPushDiagnostics">Notification diagnostics</string>
+@@ -258,7 +258,7 @@
+     <string name="MercurygramTranslationPoweredBy">Translations are powered by\n**%1$s**.</string>
+     <string name="MercurygramTranslationChatsSection">Chats</string>
+     <string name="MercurygramHideTranslateBar">Hide translation bar</string>
+-    <string name="MercurygramHideTranslateBarAbout">Never show the ‘Translate to…’ bar at the top of chats. You can still translate a chat from its menu.</string>
++    <string name="MercurygramHideTranslateBarAbout">Hide the bar at the top of chats but keep it while translating so you can return to the original.</string>
+     <string name="MercurygramCreateMention">Mention</string>
+     <string name="MercurygramMentionUserIdHint">User ID</string>
+     <string name="MercurygramMentionChoose">Choose contact</string>
+diff --git a/TMessagesProj/src/main/res/values-zh/mg_strings.xml b/TMessagesProj/src/main/res/values-zh/mg_strings.xml
+index 3b3a55d706bd9422ea822e4b67475b5e89089d1c..9c2651601f78f76c00c31e1f20ed21bac8721ade 100644
+--- a/TMessagesProj/src/main/res/values-zh/mg_strings.xml
++++ b/TMessagesProj/src/main/res/values-zh/mg_strings.xml
+@@ -134,7 +134,7 @@
+     <string name="MercurygramEditHistoryCurrent">当前版本</string>
+     <string name="MercurygramEditHistoryRevision">第 %1$d 版，共 %2$d 版</string>
+     <string name="MercurygramDisableUnifiedPush">关闭 UnifiedPush</string>
+-    <string name="MercurygramDisableUnifiedPushAbout">关闭后，illgram 将停止接收推送通知，改用 Telegram 自身的连接。若仍需在应用关闭时接收消息，请在“设置 → 通知和声音”中开启后台连接或保活服务。</string>
++    <string name="MercurygramDisableUnifiedPushAbout">开启后若没有可选项，请先安装兼容的推送服务。关闭后，illgram 将停止接收推送通知，改用 Telegram 自身的连接。若仍需在应用关闭时接收消息，请在“设置 → 通知和声音”中开启后台连接或保活服务。</string>
+     <string name="MercurygramBatteryOptimization">关闭电池优化</string>
+     <string name="MercurygramBatteryOptimizationInfo">安卓系统可能会让 illgram 休眠，导致通知延迟或遗漏。允许应用在后台运行可减少这种影响。</string>
+     <string name="MercurygramPushDiagnostics">通知诊断</string>
+@@ -258,7 +258,7 @@
+     <string name="MercurygramTranslationPoweredBy">翻译服务由\n**%1$s** 提供。</string>
+     <string name="MercurygramTranslationChatsSection">聊天</string>
+     <string name="MercurygramHideTranslateBar">隐藏翻译栏</string>
+-    <string name="MercurygramHideTranslateBarAbout">不在聊天顶部显示翻译栏。仍可从聊天菜单翻译整个聊天。</string>
++    <string name="MercurygramHideTranslateBarAbout">隐藏聊天顶部的翻译栏，正在翻译时仍可切回原文。</string>
+     <string name="MercurygramCreateMention">提及</string>
+     <string name="MercurygramMentionUserIdHint">用户 ID</string>
+     <string name="MercurygramMentionChoose">选择联系人</string>

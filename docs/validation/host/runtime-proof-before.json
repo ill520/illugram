@@ -1,0 +1,1625 @@
+{
+  "apk_sha256": null,
+  "arm64": {
+    "lib/arm64-v8a/libmaplibre.so": {
+      "sha256": "afc899b956c15b17b88f238d893914349114235f27457265b3acaa5a0c50b8fb",
+      "source": "org.maplibre.gl:android-sdk-opengl:13.8.0"
+    }
+  },
+  "configuration": "afatFdArm64DebugRuntimeClasspath",
+  "counts": {
+    "arm64_external_libraries": 1,
+    "artifact_variants": 95,
+    "local_projects": 15,
+    "module_coordinates": 94,
+    "modules_without_direct_file": 8,
+    "selected_files": 94
+  },
+  "external_files": [
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "activity-1.8.1.aar",
+      "input_class_names": 118,
+      "notice_files": 0,
+      "selected": "androidx.activity:activity:1.8.1",
+      "sha256": "66bc2c13bd91fb8ea09e445b21f784d3e5d3a9ec9b180cd07e0e9208c2f939c6",
+      "variant": "androidx.activity:activity:1.8.1 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.activity:activity:1.8.1 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "annotation-experimental-1.4.1.aar",
+      "input_class_names": 6,
+      "notice_files": 0,
+      "selected": "androidx.annotation:annotation-experimental:1.4.1",
+      "sha256": "6bd4c7c7476f8260cd3bdbb81183583e93fc9f790c27dea7dc314181cbf87aa0",
+      "variant": "androidx.annotation:annotation-experimental:1.4.1 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.annotation:annotation-experimental:1.4.1 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "annotation-jvm-1.9.1.jar",
+      "input_class_names": 75,
+      "notice_files": 1,
+      "selected": "androidx.annotation:annotation-jvm:1.9.1",
+      "sha256": "1e343917ebf27ba96fe4dc52b1cad7fd32b738fbc6355bb6cd5b3b305d7212d0",
+      "variant": "androidx.annotation:annotation-jvm:1.9.1 variant jvmRuntimeElements-published",
+      "variants": [
+        "androidx.annotation:annotation-jvm:1.9.1 variant jvmRuntimeElements-published"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "appcompat-resources-1.8.0.aar",
+      "input_class_names": 31,
+      "notice_files": 1,
+      "selected": "androidx.appcompat:appcompat-resources:1.8.0",
+      "sha256": "3fe48cc3df409bed03063a4f5f5f9f8c51f1d63ea9e88d41e6489bf58495a5af",
+      "variant": "androidx.appcompat:appcompat-resources:1.8.0 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.appcompat:appcompat-resources:1.8.0 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "appcompat-1.8.0.aar",
+      "input_class_names": 389,
+      "notice_files": 1,
+      "selected": "androidx.appcompat:appcompat:1.8.0",
+      "sha256": "773f79306eb0ca2447af8752e923ce6269e201e7fe6b275cc76e2998ee87e838",
+      "variant": "androidx.appcompat:appcompat:1.8.0 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.appcompat:appcompat:1.8.0 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "core-common-2.2.0.jar",
+      "input_class_names": 9,
+      "notice_files": 0,
+      "selected": "androidx.arch.core:core-common:2.2.0",
+      "sha256": "65308a06b1c00ee186cb9e19321383f043b993813f1522c47f4a3e3303bdba41",
+      "variant": "androidx.arch.core:core-common:2.2.0 variant runtimeElements",
+      "variants": [
+        "androidx.arch.core:core-common:2.2.0 variant runtimeElements"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "core-runtime-2.2.0.aar",
+      "input_class_names": 5,
+      "notice_files": 0,
+      "selected": "androidx.arch.core:core-runtime:2.2.0",
+      "sha256": "a1be5e0caa2b07623862af6ae21b3ab0718123245184d0e30dea81b53f990a47",
+      "variant": "androidx.arch.core:core-runtime:2.2.0 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.arch.core:core-runtime:2.2.0 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "biometric-1.1.0.aar",
+      "input_class_names": 68,
+      "notice_files": 0,
+      "selected": "androidx.biometric:biometric:1.1.0",
+      "sha256": "270c7b7d99942d5ec1dd88594e4648feb33d8e31d8c3c2ab2321d49d9abdfc1f",
+      "variant": "androidx.biometric:biometric:1.1.0 variant releaseRuntimePublication",
+      "variants": [
+        "androidx.biometric:biometric:1.1.0 variant releaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "app-projected-1.4.0.aar",
+      "input_class_names": 21,
+      "notice_files": 0,
+      "selected": "androidx.car.app:app-projected:1.4.0",
+      "sha256": "867b445d8833191a02d7fe06ccca1e30beb73b2f98f8733fc4ffb13953039364",
+      "variant": "androidx.car.app:app-projected:1.4.0 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.car.app:app-projected:1.4.0 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "app-1.4.0.aar",
+      "input_class_names": 486,
+      "notice_files": 0,
+      "selected": "androidx.car.app:app:1.4.0",
+      "sha256": "1826d15e8a6802c0cbc97f788f2a113fd55dcff67a6b30e881a66b5d90d2c9ab",
+      "variant": "androidx.car.app:app:1.4.0 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.car.app:app:1.4.0 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "collection-jvm-1.4.2.jar",
+      "input_class_names": 143,
+      "notice_files": 0,
+      "selected": "androidx.collection:collection-jvm:1.4.2",
+      "sha256": "984ce9bd780055eafb8a105aca3f514686bf7b1b6272ec7c645a98ce40fc7db4",
+      "variant": "androidx.collection:collection-jvm:1.4.2 variant jvmRuntimeElements-published",
+      "variants": [
+        "androidx.collection:collection-jvm:1.4.2 variant jvmRuntimeElements-published"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "concurrent-futures-1.2.0.jar",
+      "input_class_names": 19,
+      "notice_files": 0,
+      "selected": "androidx.concurrent:concurrent-futures:1.2.0",
+      "sha256": "4810315a798690b5d3bb40c92bcd41c045fd2c36bbfc50b27cbac3d6a0eda190",
+      "variant": "androidx.concurrent:concurrent-futures:1.2.0 variant runtimeElements",
+      "variants": [
+        "androidx.concurrent:concurrent-futures:1.2.0 variant runtimeElements"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "core-ktx-1.16.0.aar",
+      "input_class_names": 130,
+      "notice_files": 1,
+      "selected": "androidx.core:core-ktx:1.16.0",
+      "sha256": "1766dbd82f64a12dcd359ecb6f15f3cf35db4d66d22961a7c51b2ffc6468314c",
+      "variant": "androidx.core:core-ktx:1.16.0 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.core:core-ktx:1.16.0 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "core-viewtree-1.0.0.aar",
+      "input_class_names": 1,
+      "notice_files": 1,
+      "selected": "androidx.core:core-viewtree:1.0.0",
+      "sha256": "dc1b678d58ebcf2bfa1587be68ff826694ce3d221251b9ef30d4d4b36297e6de",
+      "variant": "androidx.core:core-viewtree:1.0.0 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.core:core-viewtree:1.0.0 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "core-1.16.0.aar",
+      "input_class_names": 918,
+      "notice_files": 1,
+      "selected": "androidx.core:core:1.16.0",
+      "sha256": "6bf03d39dbe3744acce227d3b697374c3625aae1025fbec8ad9fd7bd58bce431",
+      "variant": "androidx.core:core:1.16.0 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.core:core:1.16.0 variant releaseVariantReleaseRuntimePublication",
+        "adhoc variant for androidx.core:core:1.16.0"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "credentials-1.6.0-alpha04.aar",
+      "input_class_names": 369,
+      "notice_files": 1,
+      "selected": "androidx.credentials:credentials:1.6.0-alpha04",
+      "sha256": "7c6a74ce557f1bb35b95922160edcbf11e93be316b5ed66b014664129de311d6",
+      "variant": "androidx.credentials:credentials:1.6.0-alpha04 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.credentials:credentials:1.6.0-alpha04 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "cursoradapter-1.0.0.aar",
+      "input_class_names": 9,
+      "notice_files": 0,
+      "selected": "androidx.cursoradapter:cursoradapter:1.0.0",
+      "sha256": "a81c8fe78815fa47df5b749deb52727ad11f9397da58b16017f4eb2c11e28564",
+      "variant": "androidx.cursoradapter:cursoradapter:1.0.0 configuration runtime",
+      "variants": [
+        "androidx.cursoradapter:cursoradapter:1.0.0 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "customview-1.0.0.aar",
+      "input_class_names": 15,
+      "notice_files": 0,
+      "selected": "androidx.customview:customview:1.0.0",
+      "sha256": "20e5b8f6526a34595a604f56718da81167c0b40a7a94a57daa355663f2594df2",
+      "variant": "adhoc variant for androidx.customview:customview:1.0.0",
+      "variants": [
+        "adhoc variant for androidx.customview:customview:1.0.0"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "documentfile-1.0.0.aar",
+      "input_class_names": 5,
+      "notice_files": 0,
+      "selected": "androidx.documentfile:documentfile:1.0.0",
+      "sha256": "865a061ef2fad16522f8433536b8d47208c46ff7c7745197dfa1eeb481869487",
+      "variant": "adhoc variant for androidx.documentfile:documentfile:1.0.0",
+      "variants": [
+        "adhoc variant for androidx.documentfile:documentfile:1.0.0"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "drawerlayout-1.0.0.aar",
+      "input_class_names": 11,
+      "notice_files": 0,
+      "selected": "androidx.drawerlayout:drawerlayout:1.0.0",
+      "sha256": "9402442cdc5a43cf62fb14f8cf98c63342d4d9d9b805c8033c6cf7e802749ac1",
+      "variant": "androidx.drawerlayout:drawerlayout:1.0.0 configuration runtime",
+      "variants": [
+        "androidx.drawerlayout:drawerlayout:1.0.0 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "dynamicanimation-1.0.0.aar",
+      "input_class_names": 36,
+      "notice_files": 0,
+      "selected": "androidx.dynamicanimation:dynamicanimation:1.0.0",
+      "sha256": "ce005162c229bf308d2d5b12fb6cad0874069cbbeaccee63a8193bd08d40de04",
+      "variant": "androidx.dynamicanimation:dynamicanimation:1.0.0 configuration runtime",
+      "variants": [
+        "androidx.dynamicanimation:dynamicanimation:1.0.0 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "emoji2-views-helper-1.3.0.aar",
+      "input_class_names": 17,
+      "notice_files": 0,
+      "selected": "androidx.emoji2:emoji2-views-helper:1.3.0",
+      "sha256": "9a1351295a4f739df0efe8344adaa9afb34856c3af584d4a9afbec105a45b90b",
+      "variant": "androidx.emoji2:emoji2-views-helper:1.3.0 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.emoji2:emoji2-views-helper:1.3.0 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "emoji2-1.3.0.aar",
+      "input_class_names": 112,
+      "notice_files": 0,
+      "selected": "androidx.emoji2:emoji2:1.3.0",
+      "sha256": "2bf23818b23a996ddaa1b5fd5bb32129daff6bbb2dce15166e2fccdd2010b1a5",
+      "variant": "androidx.emoji2:emoji2:1.3.0 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.emoji2:emoji2:1.3.0 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "exifinterface-1.3.6.aar",
+      "input_class_names": 13,
+      "notice_files": 0,
+      "selected": "androidx.exifinterface:exifinterface:1.3.6",
+      "sha256": "1804105e9e05fdd8f760413bad5de498c381aa329f4f9d94c851bc891ac654c6",
+      "variant": "androidx.exifinterface:exifinterface:1.3.6 variant releaseRuntimePublication",
+      "variants": [
+        "androidx.exifinterface:exifinterface:1.3.6 variant releaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "fragment-1.8.9.aar",
+      "input_class_names": 152,
+      "notice_files": 0,
+      "selected": "androidx.fragment:fragment:1.8.9",
+      "sha256": "12de5b89ab6641c1d8da82b63dc816652622b06d2781b949b6fbd2dff9fac492",
+      "variant": "androidx.fragment:fragment:1.8.9 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.fragment:fragment:1.8.9 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "interpolator-1.0.0.aar",
+      "input_class_names": 4,
+      "notice_files": 0,
+      "selected": "androidx.interpolator:interpolator:1.0.0",
+      "sha256": "33193135a64fe21fa2c35eec6688f1a76e512606c0fc83dc1b689e37add7732a",
+      "variant": "androidx.interpolator:interpolator:1.0.0 configuration runtime",
+      "variants": [
+        "androidx.interpolator:interpolator:1.0.0 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "legacy-support-core-utils-1.0.0.aar",
+      "input_class_names": 1,
+      "notice_files": 0,
+      "selected": "androidx.legacy:legacy-support-core-utils:1.0.0",
+      "sha256": "a7edcf01d5b52b3034073027bc4775b78a4764bb6202bb91d61c829add8dd1c7",
+      "variant": "adhoc variant for androidx.legacy:legacy-support-core-utils:1.0.0",
+      "variants": [
+        "adhoc variant for androidx.legacy:legacy-support-core-utils:1.0.0"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "lifecycle-common-java8-2.8.0.jar",
+      "input_class_names": 0,
+      "notice_files": 0,
+      "selected": "androidx.lifecycle:lifecycle-common-java8:2.8.0",
+      "sha256": "c6deada2fac53b8ea6523dbda77597b128006674616f140f04df23264c6d1aa3",
+      "variant": "androidx.lifecycle:lifecycle-common-java8:2.8.0 variant runtimeElements",
+      "variants": [
+        "androidx.lifecycle:lifecycle-common-java8:2.8.0 variant runtimeElements"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "lifecycle-common-jvm-2.8.0.jar",
+      "input_class_names": 39,
+      "notice_files": 0,
+      "selected": "androidx.lifecycle:lifecycle-common-jvm:2.8.0",
+      "sha256": "61c873a7327c946ec033c310bb98f3f92eeabcede0e1a5200ab8a1896483c7bf",
+      "variant": "androidx.lifecycle:lifecycle-common-jvm:2.8.0 variant jvmRuntimeElements-published",
+      "variants": [
+        "androidx.lifecycle:lifecycle-common-jvm:2.8.0 variant jvmRuntimeElements-published"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "lifecycle-livedata-core-ktx-2.8.0.aar",
+      "input_class_names": 0,
+      "notice_files": 0,
+      "selected": "androidx.lifecycle:lifecycle-livedata-core-ktx:2.8.0",
+      "sha256": "4532c9a2484655cde963661057b2829ff8c6a66ede6a5bf62e6cea57b3a9ca19",
+      "variant": "androidx.lifecycle:lifecycle-livedata-core-ktx:2.8.0 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.lifecycle:lifecycle-livedata-core-ktx:2.8.0 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "lifecycle-livedata-core-2.8.0.aar",
+      "input_class_names": 9,
+      "notice_files": 0,
+      "selected": "androidx.lifecycle:lifecycle-livedata-core:2.8.0",
+      "sha256": "ac09ef37b472e642356e500cba306ea775377d4a0646b2854382655ccd14b318",
+      "variant": "androidx.lifecycle:lifecycle-livedata-core:2.8.0 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.lifecycle:lifecycle-livedata-core:2.8.0 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "lifecycle-livedata-2.8.0.aar",
+      "input_class_names": 38,
+      "notice_files": 0,
+      "selected": "androidx.lifecycle:lifecycle-livedata:2.8.0",
+      "sha256": "9cd16fb530a486cec3f4e2a3e33128f8bb0b9b0b852c48443af38ca7c647c7b7",
+      "variant": "adhoc variant for androidx.lifecycle:lifecycle-livedata:2.8.0",
+      "variants": [
+        "adhoc variant for androidx.lifecycle:lifecycle-livedata:2.8.0"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "lifecycle-process-2.8.0.aar",
+      "input_class_names": 10,
+      "notice_files": 0,
+      "selected": "androidx.lifecycle:lifecycle-process:2.8.0",
+      "sha256": "68fb5e8a196764eeafee6a035bcdf781ba447f269bfecae77eae3145b1ed5084",
+      "variant": "androidx.lifecycle:lifecycle-process:2.8.0 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.lifecycle:lifecycle-process:2.8.0 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "lifecycle-runtime-release.aar",
+      "input_class_names": 31,
+      "notice_files": 0,
+      "selected": "androidx.lifecycle:lifecycle-runtime-android:2.8.0",
+      "sha256": "6135c58fe129a784454115804df851f619bd8afaf15024f0099afe2de6be9332",
+      "variant": "androidx.lifecycle:lifecycle-runtime-android:2.8.0 variant releaseRuntimeElements-published",
+      "variants": [
+        "androidx.lifecycle:lifecycle-runtime-android:2.8.0 variant releaseRuntimeElements-published"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "lifecycle-service-2.8.0.aar",
+      "input_class_names": 3,
+      "notice_files": 0,
+      "selected": "androidx.lifecycle:lifecycle-service:2.8.0",
+      "sha256": "984eeed9e5a670ca6f7dedd11120d6d15f65a46b7832e467bf204e50ca4a34ca",
+      "variant": "androidx.lifecycle:lifecycle-service:2.8.0 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.lifecycle:lifecycle-service:2.8.0 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "lifecycle-viewmodel-release.aar",
+      "input_class_names": 44,
+      "notice_files": 0,
+      "selected": "androidx.lifecycle:lifecycle-viewmodel-android:2.8.0",
+      "sha256": "774ec46bc6e9b0557b0d7e779d3ec59a9f82a385eb27ef3ac993b7d345234f34",
+      "variant": "androidx.lifecycle:lifecycle-viewmodel-android:2.8.0 variant releaseRuntimeElements-published",
+      "variants": [
+        "androidx.lifecycle:lifecycle-viewmodel-android:2.8.0 variant releaseRuntimeElements-published"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "lifecycle-viewmodel-savedstate-2.8.0.aar",
+      "input_class_names": 19,
+      "notice_files": 0,
+      "selected": "androidx.lifecycle:lifecycle-viewmodel-savedstate:2.8.0",
+      "sha256": "b905ae59b6f6b0991f66fe23601c4bd843e752468f913f5a3d2060242021cc50",
+      "variant": "androidx.lifecycle:lifecycle-viewmodel-savedstate:2.8.0 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.lifecycle:lifecycle-viewmodel-savedstate:2.8.0 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "lifecycle-viewmodel-2.8.0.aar",
+      "input_class_names": 0,
+      "notice_files": 0,
+      "selected": "androidx.lifecycle:lifecycle-viewmodel:2.8.0",
+      "sha256": "43d28a6c6da9c1cb72bfb5cc1b511a7937b2db8b79d52f37d0b7f14c79b090dd",
+      "variant": "adhoc variant for androidx.lifecycle:lifecycle-viewmodel:2.8.0",
+      "variants": [
+        "adhoc variant for androidx.lifecycle:lifecycle-viewmodel:2.8.0"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "loader-1.0.0.aar",
+      "input_class_names": 23,
+      "notice_files": 0,
+      "selected": "androidx.loader:loader:1.0.0",
+      "sha256": "11f735cb3b55c458d470bed9e25254375b518b4b1bad6926783a7026db0f5025",
+      "variant": "androidx.loader:loader:1.0.0 configuration runtime",
+      "variants": [
+        "androidx.loader:loader:1.0.0 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "localbroadcastmanager-1.0.0.aar",
+      "input_class_names": 4,
+      "notice_files": 0,
+      "selected": "androidx.localbroadcastmanager:localbroadcastmanager:1.0.0",
+      "sha256": "e71c328ceef5c4a7d76f2d86df1b65d65fe2acf868b1a4efd84a3f34336186d8",
+      "variant": "adhoc variant for androidx.localbroadcastmanager:localbroadcastmanager:1.0.0",
+      "variants": [
+        "adhoc variant for androidx.localbroadcastmanager:localbroadcastmanager:1.0.0"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "media-1.8.0.aar",
+      "input_class_names": 215,
+      "notice_files": 1,
+      "selected": "androidx.media:media:1.8.0",
+      "sha256": "6f9c02ee24904b34e107bc2fb22cfbf103c9a49a7e9290bcda34a82fa20b5a7d",
+      "variant": "androidx.media:media:1.8.0 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.media:media:1.8.0 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "multidex-2.0.1.aar",
+      "input_class_names": 15,
+      "notice_files": 0,
+      "selected": "androidx.multidex:multidex:2.0.1",
+      "sha256": "42dd32ff9f97f85771b82a20003a8d70f68ab7b4ba328964312ce0732693db09",
+      "variant": "androidx.multidex:multidex:2.0.1 configuration runtime",
+      "variants": [
+        "androidx.multidex:multidex:2.0.1 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "palette-1.0.0.aar",
+      "input_class_names": 12,
+      "notice_files": 0,
+      "selected": "androidx.palette:palette:1.0.0",
+      "sha256": "6054ee0184ba0ffd66dc825e060e8c9bf2f6c2ea54336cf3bef15c575037a743",
+      "variant": "androidx.palette:palette:1.0.0 configuration runtime",
+      "variants": [
+        "androidx.palette:palette:1.0.0 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "print-1.0.0.aar",
+      "input_class_names": 7,
+      "notice_files": 0,
+      "selected": "androidx.print:print:1.0.0",
+      "sha256": "1d5c7f3135a1bba661fc373fd72e11eb0a4adbb3396787826dd8e4190d5d9edd",
+      "variant": "adhoc variant for androidx.print:print:1.0.0",
+      "variants": [
+        "adhoc variant for androidx.print:print:1.0.0"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "profileinstaller-1.4.0.aar",
+      "input_class_names": 26,
+      "notice_files": 1,
+      "selected": "androidx.profileinstaller:profileinstaller:1.4.0",
+      "sha256": "d502141fcce902430f62b674c32aecd0f75262e7ee2cd15c74adb617cd13130a",
+      "variant": "androidx.profileinstaller:profileinstaller:1.4.0 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.profileinstaller:profileinstaller:1.4.0 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "resourceinspection-annotation-1.0.1.jar",
+      "input_class_names": 3,
+      "notice_files": 0,
+      "selected": "androidx.resourceinspection:resourceinspection-annotation:1.0.1",
+      "sha256": "8cff870ec6fb31db48a52f4a792335b4bf8de07e03bd37823181526433ccd5cb",
+      "variant": "androidx.resourceinspection:resourceinspection-annotation:1.0.1 variant runtimeElements",
+      "variants": [
+        "androidx.resourceinspection:resourceinspection-annotation:1.0.1 variant runtimeElements"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "savedstate-1.2.1.aar",
+      "input_class_names": 13,
+      "notice_files": 0,
+      "selected": "androidx.savedstate:savedstate:1.2.1",
+      "sha256": "21a7d4bcf6bdb94ad7b9283801529300b4fbb8808ca4f191e0cdce6fd8e4705a",
+      "variant": "androidx.savedstate:savedstate:1.2.1 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.savedstate:savedstate:1.2.1 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "sharetarget-1.2.0.aar",
+      "input_class_names": 20,
+      "notice_files": 0,
+      "selected": "androidx.sharetarget:sharetarget:1.2.0",
+      "sha256": "1d4e46d2c99b3ddf92163673cac212a4f0342ccf6827ff47606048b348ea78e3",
+      "variant": "androidx.sharetarget:sharetarget:1.2.0 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.sharetarget:sharetarget:1.2.0 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "startup-runtime-1.1.1.aar",
+      "input_class_names": 5,
+      "notice_files": 0,
+      "selected": "androidx.startup:startup-runtime:1.1.1",
+      "sha256": "e0a6329a371262fe4c450372b70fdaf33b769ef6917094723787cfce896b1dd3",
+      "variant": "androidx.startup:startup-runtime:1.1.1 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.startup:startup-runtime:1.1.1 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "swiperefreshlayout-1.0.0.aar",
+      "input_class_names": 18,
+      "notice_files": 0,
+      "selected": "androidx.swiperefreshlayout:swiperefreshlayout:1.0.0",
+      "sha256": "9761b3a809c9b093fd06a3c4bbc645756dec0e95b5c9da419bc9f2a3f3026e8d",
+      "variant": "androidx.swiperefreshlayout:swiperefreshlayout:1.0.0 configuration runtime",
+      "variants": [
+        "androidx.swiperefreshlayout:swiperefreshlayout:1.0.0 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "tracing-1.2.0.aar",
+      "input_class_names": 3,
+      "notice_files": 0,
+      "selected": "androidx.tracing:tracing:1.2.0",
+      "sha256": "6faa90390d1fdbf0adb9a99bf99de67b94c6c6f35aea9510593a9d17973736a2",
+      "variant": "androidx.tracing:tracing:1.2.0 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.tracing:tracing:1.2.0 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "vectordrawable-animated-1.1.0.aar",
+      "input_class_names": 13,
+      "notice_files": 0,
+      "selected": "androidx.vectordrawable:vectordrawable-animated:1.1.0",
+      "sha256": "76da2c502371d9c38054df5e2b248d00da87809ed058f3363eae87ce5e2403f8",
+      "variant": "androidx.vectordrawable:vectordrawable-animated:1.1.0 configuration runtime",
+      "variants": [
+        "androidx.vectordrawable:vectordrawable-animated:1.1.0 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "vectordrawable-1.1.0.aar",
+      "input_class_names": 12,
+      "notice_files": 0,
+      "selected": "androidx.vectordrawable:vectordrawable:1.1.0",
+      "sha256": "46fd633ac01b49b7fcabc263bf098c5a8b9e9a69774d234edcca04fb02df8e26",
+      "variant": "androidx.vectordrawable:vectordrawable:1.1.0 configuration runtime",
+      "variants": [
+        "androidx.vectordrawable:vectordrawable:1.1.0 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "versionedparcelable-1.1.1.aar",
+      "input_class_names": 15,
+      "notice_files": 0,
+      "selected": "androidx.versionedparcelable:versionedparcelable:1.1.1",
+      "sha256": "57e8d93260d18d5b9007c9eed3c64ad159de90c8609ebfc74a347cbd514535a4",
+      "variant": "androidx.versionedparcelable:versionedparcelable:1.1.1 configuration runtime",
+      "variants": [
+        "androidx.versionedparcelable:versionedparcelable:1.1.1 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "viewpager-1.0.0.aar",
+      "input_class_names": 24,
+      "notice_files": 0,
+      "selected": "androidx.viewpager:viewpager:1.0.0",
+      "sha256": "147af4e14a1984010d8f155e5e19d781f03c1d70dfed02a8e0d18428b8fc8682",
+      "variant": "androidx.viewpager:viewpager:1.0.0 configuration runtime",
+      "variants": [
+        "androidx.viewpager:viewpager:1.0.0 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "webkit-1.14.0.aar",
+      "input_class_names": 237,
+      "notice_files": 1,
+      "selected": "androidx.webkit:webkit:1.14.0",
+      "sha256": "265604786ea1c9679e3f860f7f13072375c141f46db9092ed8ef5ecd599a516d",
+      "variant": "androidx.webkit:webkit:1.14.0 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "androidx.webkit:webkit:1.14.0 variant releaseVariantReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "BSD 2-Clause License"
+      ],
+      "filename": "commonmark-ext-gfm-strikethrough-0.13.0.jar",
+      "input_class_names": 8,
+      "notice_files": 1,
+      "selected": "com.atlassian.commonmark:commonmark-ext-gfm-strikethrough:0.13.0",
+      "sha256": "5f3ad6d147eeab88f99b4f0f7be42969e1e876d4d3b851abd57a71b4af80ea6f",
+      "variant": "com.atlassian.commonmark:commonmark-ext-gfm-strikethrough:0.13.0 configuration runtime",
+      "variants": [
+        "com.atlassian.commonmark:commonmark-ext-gfm-strikethrough:0.13.0 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "BSD 2-Clause License"
+      ],
+      "filename": "commonmark-ext-gfm-tables-0.13.0.jar",
+      "input_class_names": 16,
+      "notice_files": 1,
+      "selected": "com.atlassian.commonmark:commonmark-ext-gfm-tables:0.13.0",
+      "sha256": "b4709a5149cd3cbfb9762216955ba0576abc88b52973b30dd6f697a7a6290d15",
+      "variant": "com.atlassian.commonmark:commonmark-ext-gfm-tables:0.13.0 configuration runtime",
+      "variants": [
+        "com.atlassian.commonmark:commonmark-ext-gfm-tables:0.13.0 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "BSD 2-Clause License"
+      ],
+      "filename": "commonmark-0.13.0.jar",
+      "input_class_names": 122,
+      "notice_files": 1,
+      "selected": "com.atlassian.commonmark:commonmark:0.13.0",
+      "sha256": "fd38aecef680649894ffd7b434e10081fc609e260c63e16c4323a3eaa2a9f096",
+      "variant": "com.atlassian.commonmark:commonmark:0.13.0 configuration runtime",
+      "variants": [
+        "com.atlassian.commonmark:commonmark:0.13.0 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "jsr305-3.0.2.jar",
+      "input_class_names": 35,
+      "notice_files": 0,
+      "selected": "com.google.code.findbugs:jsr305:3.0.2",
+      "sha256": "766ad2a0783f2687962c8ad74ceecc38a28b9f72a2d085ee438b7813e928d0c7",
+      "variant": "com.google.code.findbugs:jsr305:3.0.2 configuration runtime",
+      "variants": [
+        "com.google.code.findbugs:jsr305:3.0.2 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "Apache-2.0"
+      ],
+      "filename": "gson-2.13.2.jar",
+      "input_class_names": 203,
+      "notice_files": 0,
+      "selected": "com.google.code.gson:gson:2.13.2",
+      "sha256": "dd0ce1b55a3ed2080cb70f9c655850cda86c206862310009dcb5e5c95265a5e0",
+      "variant": "com.google.code.gson:gson:2.13.2 configuration runtime",
+      "variants": [
+        "com.google.code.gson:gson:2.13.2 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "Apache License, Version 2.0"
+      ],
+      "filename": "tink-1.24.0.jar",
+      "input_class_names": 1431,
+      "notice_files": 0,
+      "selected": "com.google.crypto.tink:tink:1.24.0",
+      "sha256": "463bb0cddc8131379c4f87d8185a0314f651286c28e52a8dea5df206d8a3e175",
+      "variant": "com.google.crypto.tink:tink:1.24.0 configuration runtime",
+      "variants": [
+        "com.google.crypto.tink:tink:1.24.0 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "Apache 2.0"
+      ],
+      "filename": "error_prone_annotations-2.41.0.jar",
+      "input_class_names": 29,
+      "notice_files": 0,
+      "selected": "com.google.errorprone:error_prone_annotations:2.41.0",
+      "sha256": "a56e782b5b50811ac204073a355a21d915a2107fce13ec711331ad036f660fcc",
+      "variant": "com.google.errorprone:error_prone_annotations:2.41.0 configuration runtime",
+      "variants": [
+        "com.google.errorprone:error_prone_annotations:2.41.0 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "failureaccess-1.0.2.jar",
+      "input_class_names": 2,
+      "notice_files": 0,
+      "selected": "com.google.guava:failureaccess:1.0.2",
+      "sha256": "8a8f81cf9b359e3f6dfa691a1e776985c061ef2f223c9b2c80753e1b458e8064",
+      "variant": "com.google.guava:failureaccess:1.0.2 configuration runtime",
+      "variants": [
+        "com.google.guava:failureaccess:1.0.2 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "Apache License, Version 2.0"
+      ],
+      "filename": "guava-33.3.1-android.jar",
+      "input_class_names": 1940,
+      "notice_files": 0,
+      "selected": "com.google.guava:guava:33.3.1-android",
+      "sha256": "2c3e41d1b380f2044d257947a3aa82dabf3ae4b978622745254aa18b6cf89ab0",
+      "variant": "com.google.guava:guava:33.3.1-android variant androidRuntimeElements",
+      "variants": [
+        "com.google.guava:guava:33.3.1-android variant androidRuntimeElements"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar",
+      "input_class_names": 0,
+      "notice_files": 0,
+      "selected": "com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava",
+      "sha256": "b372a037d4230aa57fbeffdef30fd6123f9c0c2db85d0aced00c91b974f33f99",
+      "variant": "com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava configuration runtime",
+      "variants": [
+        "com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "Apache License, Version 2.0"
+      ],
+      "filename": "j2objc-annotations-3.0.0.jar",
+      "input_class_names": 17,
+      "notice_files": 0,
+      "selected": "com.google.j2objc:j2objc-annotations:3.0.0",
+      "sha256": "88241573467ddca44ffd4d74aa04c2bbfd11bf7c17e0c342c94c9de7a70a7c64",
+      "variant": "com.google.j2objc:j2objc-annotations:3.0.0 configuration runtime",
+      "variants": [
+        "com.google.j2objc:j2objc-annotations:3.0.0 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "BSD-3-Clause"
+      ],
+      "filename": "protobuf-java-4.33.6.jar",
+      "input_class_names": 755,
+      "notice_files": 0,
+      "selected": "com.google.protobuf:protobuf-java:4.33.6",
+      "sha256": "c24b2464ecfe9ac1d44e3a8fe281fca09e6ad2ca73dbd689dd7d6d719df987b5",
+      "variant": "com.google.protobuf:protobuf-java:4.33.6 configuration runtime",
+      "variants": [
+        "com.google.protobuf:protobuf-java:4.33.6 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "core-3.5.4.jar",
+      "input_class_names": 289,
+      "notice_files": 0,
+      "selected": "com.google.zxing:core:3.5.4",
+      "sha256": "71de5d89341b5fcf5dd89da7f44e84d825d0e084cdf3ec77c9abe26b0f0ceb13",
+      "variant": "com.google.zxing:core:3.5.4 configuration runtime",
+      "variants": [
+        "com.google.zxing:core:3.5.4 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "timber-5.0.1.aar",
+      "input_class_names": 5,
+      "notice_files": 0,
+      "selected": "com.jakewharton.timber:timber:5.0.1",
+      "sha256": "c6edddfcc8eff42a1604c8577fcfa4b4ffd9f252122c52ea36cfe7967f512f71",
+      "variant": "com.jakewharton.timber:timber:5.0.1 variant releaseRuntimePublication",
+      "variants": [
+        "com.jakewharton.timber:timber:5.0.1 variant releaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "nv-websocket-client-2.14.jar",
+      "input_class_names": 68,
+      "notice_files": 0,
+      "selected": "com.neovisionaries:nv-websocket-client:2.14",
+      "sha256": "eed0fb6f5ef5db17d087039f1e829cfe827363b2863265258a96f0ed323313b7",
+      "variant": "com.neovisionaries:nv-websocket-client:2.14 configuration runtime",
+      "variants": [
+        "com.neovisionaries:nv-websocket-client:2.14 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "okhttp-4.12.0.jar",
+      "input_class_names": 317,
+      "notice_files": 1,
+      "selected": "com.squareup.okhttp3:okhttp:4.12.0",
+      "sha256": "b1050081b14bb7a3a7e55a4d3ef01b5dcfabc453b4573a4fc019767191d5f4e0",
+      "variant": "com.squareup.okhttp3:okhttp:4.12.0 variant runtimeElements",
+      "variants": [
+        "com.squareup.okhttp3:okhttp:4.12.0 variant runtimeElements"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "okio-jvm-3.6.0.jar",
+      "input_class_names": 107,
+      "notice_files": 0,
+      "selected": "com.squareup.okio:okio-jvm:3.6.0",
+      "sha256": "67543f0736fc422ae927ed0e504b98bc5e269fda0d3500579337cb713da28412",
+      "variant": "com.squareup.okio:okio-jvm:3.6.0 variant jvmRuntimeElements-published",
+      "variants": [
+        "com.squareup.okio:okio-jvm:3.6.0 variant jvmRuntimeElements-published"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The MIT License"
+      ],
+      "filename": "stripe-android-2.0.2.aar",
+      "input_class_names": 40,
+      "notice_files": 0,
+      "selected": "com.stripe:stripe-android:2.0.2",
+      "sha256": "1affcb48131775fa5b31b8df02e49e4bb6ca1dd6d5c379ee5700d28cd8cd4bba",
+      "variant": "com.stripe:stripe-android:2.0.2 configuration runtime",
+      "variants": [
+        "com.stripe:stripe-android:2.0.2 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "core-4.6.2.aar",
+      "input_class_names": 131,
+      "notice_files": 0,
+      "selected": "io.noties.markwon:core:4.6.2",
+      "sha256": "29e4c1de9aefa3d3c7f8a7948ba24c3696adc34b29e3d7d106eb35e8fa2c85fd",
+      "variant": "io.noties.markwon:core:4.6.2 configuration runtime",
+      "variants": [
+        "io.noties.markwon:core:4.6.2 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "ext-latex-4.6.2.aar",
+      "input_class_names": 27,
+      "notice_files": 0,
+      "selected": "io.noties.markwon:ext-latex:4.6.2",
+      "sha256": "eecb2f04bc8f1f2877b262abb0d62c863cdeed65be974a39d5a52cc133f218f1",
+      "variant": "io.noties.markwon:ext-latex:4.6.2 configuration runtime",
+      "variants": [
+        "io.noties.markwon:ext-latex:4.6.2 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "ext-strikethrough-4.6.2.aar",
+      "input_class_names": 3,
+      "notice_files": 0,
+      "selected": "io.noties.markwon:ext-strikethrough:4.6.2",
+      "sha256": "222b87862dae20706ca8c5c853c831440d9062088ed27d4eccb0ed80f8df1d38",
+      "variant": "io.noties.markwon:ext-strikethrough:4.6.2 configuration runtime",
+      "variants": [
+        "io.noties.markwon:ext-strikethrough:4.6.2 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "ext-tables-4.6.2.aar",
+      "input_class_names": 29,
+      "notice_files": 0,
+      "selected": "io.noties.markwon:ext-tables:4.6.2",
+      "sha256": "8ae267e82d66026b815cfc00a53f8262e775b585377825dca651912edbcf5759",
+      "variant": "io.noties.markwon:ext-tables:4.6.2 configuration runtime",
+      "variants": [
+        "io.noties.markwon:ext-tables:4.6.2 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "html-4.6.2.aar",
+      "input_class_names": 138,
+      "notice_files": 0,
+      "selected": "io.noties.markwon:html:4.6.2",
+      "sha256": "3a4b9a90ab0fac05087bf65cab6d2c7db8651a51b2f6fb91ad19c0f606a6a02f",
+      "variant": "io.noties.markwon:html:4.6.2 configuration runtime",
+      "variants": [
+        "io.noties.markwon:html:4.6.2 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "inline-parser-4.6.2.aar",
+      "input_class_names": 21,
+      "notice_files": 0,
+      "selected": "io.noties.markwon:inline-parser:4.6.2",
+      "sha256": "b3271c63cce11282fffe6435afd74746b3cb78191ddac1ef874058ec9e2ac88d",
+      "variant": "io.noties.markwon:inline-parser:4.6.2 configuration runtime",
+      "variants": [
+        "io.noties.markwon:inline-parser:4.6.2 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The MIT License"
+      ],
+      "filename": "checker-qual-3.43.0.jar",
+      "input_class_names": 369,
+      "notice_files": 1,
+      "selected": "org.checkerframework:checker-qual:3.43.0",
+      "sha256": "3fbc2e98f05854c3df16df9abaa955b91b15b3ecac33623208ed6424640ef0f6",
+      "variant": "org.checkerframework:checker-qual:3.43.0 variant runtimeElements",
+      "variants": [
+        "org.checkerframework:checker-qual:3.43.0 variant runtimeElements"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache License, Version 2.0"
+      ],
+      "filename": "kotlin-stdlib-jdk7-1.9.10.jar",
+      "input_class_names": 0,
+      "notice_files": 0,
+      "selected": "org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.9.10",
+      "sha256": "ac6361bf9ad1ed382c2103d9712c47cdec166232b4903ed596e8876b0681c9b7",
+      "variant": "org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.9.10 configuration runtime",
+      "variants": [
+        "org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.9.10 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache License, Version 2.0"
+      ],
+      "filename": "kotlin-stdlib-jdk8-1.9.10.jar",
+      "input_class_names": 0,
+      "notice_files": 0,
+      "selected": "org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.9.10",
+      "sha256": "a4c74d94d64ce1abe53760fe0389dd941f6fc558d0dab35e47c085a11ec80f28",
+      "variant": "org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.9.10 configuration runtime",
+      "variants": [
+        "org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.9.10 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache License, Version 2.0"
+      ],
+      "filename": "kotlin-stdlib-2.2.10.jar",
+      "input_class_names": 969,
+      "notice_files": 0,
+      "selected": "org.jetbrains.kotlin:kotlin-stdlib:2.2.10",
+      "sha256": "9c67cc79efd6b9215b49d2a4308f5f3433537376c7c88e89bdd6729bd096e61a",
+      "variant": "org.jetbrains.kotlin:kotlin-stdlib:2.2.10 variant jvmRuntimeElements",
+      "variants": [
+        "org.jetbrains.kotlin:kotlin-stdlib:2.2.10 variant jvmRuntimeElements"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "Apache-2.0"
+      ],
+      "filename": "kotlinx-coroutines-android-1.10.2.jar",
+      "input_class_names": 6,
+      "notice_files": 0,
+      "selected": "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2",
+      "sha256": "e713f1f874244115a07571065cffa0f24f5e78300e9720fea16de3af1d75fd41",
+      "variant": "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2 variant runtimeElements",
+      "variants": [
+        "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2 variant runtimeElements"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "Apache-2.0"
+      ],
+      "filename": "kotlinx-coroutines-core-jvm-1.10.2.jar",
+      "input_class_names": 833,
+      "notice_files": 0,
+      "selected": "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.10.2",
+      "sha256": "5ca175b38df331fd64155b35cd8cae1251fa9ee369709b36d42e0a288ccce3fd",
+      "variant": "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.10.2 variant jvmRuntimeElements-published",
+      "variants": [
+        "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.10.2 variant jvmRuntimeElements-published"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "annotations-23.0.0.jar",
+      "input_class_names": 57,
+      "notice_files": 0,
+      "selected": "org.jetbrains:annotations:23.0.0",
+      "sha256": "7b0f19724082cbfcbc66e5abea2b9bc92cf08a1ea11e191933ed43801eb3cd05",
+      "variant": "org.jetbrains:annotations:23.0.0 configuration runtime",
+      "variants": [
+        "org.jetbrains:annotations:23.0.0 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache License, Version 2.0"
+      ],
+      "filename": "jspecify-1.0.0.jar",
+      "input_class_names": 4,
+      "notice_files": 0,
+      "selected": "org.jspecify:jspecify:1.0.0",
+      "sha256": "1fad6e6be7557781e4d33729d49ae1cdc8fdda6fe477bb0cc68ce351eafdfbab",
+      "variant": "org.jspecify:jspecify:1.0.0 variant runtimeElements",
+      "variants": [
+        "org.jspecify:jspecify:1.0.0 variant runtimeElements"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "android-sdk-geojson-6.0.1.jar",
+      "input_class_names": 43,
+      "notice_files": 0,
+      "selected": "org.maplibre.gl:android-sdk-geojson:6.0.1",
+      "sha256": "0c4e4258ce258da9740c17c76f3ae90f89fcfa5822a797f5d466b35410571363",
+      "variant": "org.maplibre.gl:android-sdk-geojson:6.0.1 variant runtimeElements",
+      "variants": [
+        "org.maplibre.gl:android-sdk-geojson:6.0.1 variant runtimeElements"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "BSD"
+      ],
+      "filename": "android-sdk-opengl-13.8.0.aar",
+      "input_class_names": 549,
+      "notice_files": 0,
+      "selected": "org.maplibre.gl:android-sdk-opengl:13.8.0",
+      "sha256": "847e0bc7149254965064440f617c5a9c317dbd899870c8a77fb628ef3190d041",
+      "variant": "org.maplibre.gl:android-sdk-opengl:13.8.0 variant openglReleaseVariantOpenglReleaseRuntimePublication",
+      "variants": [
+        "org.maplibre.gl:android-sdk-opengl:13.8.0 variant openglReleaseVariantOpenglReleaseRuntimePublication"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache Software License, Version 2.0"
+      ],
+      "filename": "android-sdk-turf-6.0.1.jar",
+      "input_class_names": 14,
+      "notice_files": 0,
+      "selected": "org.maplibre.gl:android-sdk-turf:6.0.1",
+      "sha256": "c0fd543d17fbd3b7c2e946515caf2d53b602f0eac1438ad4dca731d9a508af79",
+      "variant": "org.maplibre.gl:android-sdk-turf:6.0.1 variant runtimeElements",
+      "variants": [
+        "org.maplibre.gl:android-sdk-turf:6.0.1 variant runtimeElements"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "BSD"
+      ],
+      "filename": "maplibre-android-gestures-0.0.4.aar",
+      "input_class_names": 33,
+      "notice_files": 0,
+      "selected": "org.maplibre.gl:maplibre-android-gestures:0.0.4",
+      "sha256": "44ff4fc2dd8bfbcf54a06f219e7ab40a2062eb6b4a10dcbf1f4e02b4a30c61af",
+      "variant": "org.maplibre.gl:maplibre-android-gestures:0.0.4 variant releaseRuntimeElements-published",
+      "variants": [
+        "org.maplibre.gl:maplibre-android-gestures:0.0.4 variant releaseRuntimeElements-published"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The BSD 3-Clause License"
+      ],
+      "filename": "nanohttpd-2.3.1.jar",
+      "input_class_names": 28,
+      "notice_files": 1,
+      "selected": "org.nanohttpd:nanohttpd:2.3.1",
+      "sha256": "de864c47818157141a24c9acb36df0c47d7bf15b7ff48c90610f3eb4e5df0e58",
+      "variant": "org.nanohttpd:nanohttpd:2.3.1 configuration runtime",
+      "variants": [
+        "org.nanohttpd:nanohttpd:2.3.1 configuration runtime"
+      ]
+    },
+    {
+      "declared_licenses": [
+        "The Apache License, Version 2.0"
+      ],
+      "filename": "connector-3.3.6.aar",
+      "input_class_names": 69,
+      "notice_files": 0,
+      "selected": "org.unifiedpush.android:connector:3.3.6",
+      "sha256": "37bbdeb4516714b88d6109856dc9a17c70968457d861e8d28573addd25ab29ee",
+      "variant": "org.unifiedpush.android:connector:3.3.6 variant releaseVariantReleaseRuntimePublication",
+      "variants": [
+        "org.unifiedpush.android:connector:3.3.6 variant releaseVariantReleaseRuntimePublication"
+      ]
+    }
+  ],
+  "local_projects": [
+    "project :TMessagesProj",
+    "project :TMessagesProj_Modules:fluxmp4",
+    "project :TMessagesProj_Modules:jlatexmath",
+    "project :TMessagesProj_Modules:webrtc",
+    "project :media:lib-common",
+    "project :media:lib-container",
+    "project :media:lib-database",
+    "project :media:lib-datasource",
+    "project :media:lib-decoder",
+    "project :media:lib-decoder-ffmpeg",
+    "project :media:lib-exoplayer",
+    "project :media:lib-exoplayer-dash",
+    "project :media:lib-exoplayer-hls",
+    "project :media:lib-extractor",
+    "project :media:lib-session"
+  ],
+  "modules_without_direct_file": [
+    "androidx.annotation:annotation:1.9.1",
+    "androidx.collection:collection:1.4.2",
+    "androidx.lifecycle:lifecycle-common:2.8.0",
+    "androidx.lifecycle:lifecycle-runtime:2.8.0",
+    "com.squareup.okio:okio:3.6.0",
+    "org.jetbrains.kotlin:kotlin-stdlib-common:2.2.10",
+    "org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.10.2",
+    "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2"
+  ],
+  "problems": [],
+  "review": {
+    "androidx.activity:activity:1.8.1": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.annotation:annotation-experimental:1.4.1": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.arch.core:core-common:2.2.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.arch.core:core-runtime:2.2.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.biometric:biometric:1.1.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.car.app:app-projected:1.4.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.car.app:app:1.4.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.collection:collection-jvm:1.4.2": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.concurrent:concurrent-futures:1.2.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.cursoradapter:cursoradapter:1.0.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.customview:customview:1.0.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.documentfile:documentfile:1.0.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.drawerlayout:drawerlayout:1.0.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.dynamicanimation:dynamicanimation:1.0.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.emoji2:emoji2-views-helper:1.3.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.emoji2:emoji2:1.3.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.exifinterface:exifinterface:1.3.6": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.fragment:fragment:1.8.9": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.interpolator:interpolator:1.0.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.legacy:legacy-support-core-utils:1.0.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.lifecycle:lifecycle-common-java8:2.8.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.lifecycle:lifecycle-common-jvm:2.8.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.lifecycle:lifecycle-livedata-core-ktx:2.8.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.lifecycle:lifecycle-livedata-core:2.8.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.lifecycle:lifecycle-livedata:2.8.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.lifecycle:lifecycle-process:2.8.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.lifecycle:lifecycle-runtime-android:2.8.0": [
+      "classifier_not_in_tree",
+      "no_notice_found_in_candidate",
+      "nonstandard_filename"
+    ],
+    "androidx.lifecycle:lifecycle-service:2.8.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.lifecycle:lifecycle-viewmodel-android:2.8.0": [
+      "classifier_not_in_tree",
+      "no_notice_found_in_candidate",
+      "nonstandard_filename"
+    ],
+    "androidx.lifecycle:lifecycle-viewmodel-savedstate:2.8.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.lifecycle:lifecycle-viewmodel:2.8.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.loader:loader:1.0.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.localbroadcastmanager:localbroadcastmanager:1.0.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.multidex:multidex:2.0.1": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.palette:palette:1.0.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.print:print:1.0.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.resourceinspection:resourceinspection-annotation:1.0.1": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.savedstate:savedstate:1.2.1": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.sharetarget:sharetarget:1.2.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.startup:startup-runtime:1.1.1": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.swiperefreshlayout:swiperefreshlayout:1.0.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.tracing:tracing:1.2.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.vectordrawable:vectordrawable-animated:1.1.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.vectordrawable:vectordrawable:1.1.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.versionedparcelable:versionedparcelable:1.1.1": [
+      "no_notice_found_in_candidate"
+    ],
+    "androidx.viewpager:viewpager:1.0.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "com.atlassian.commonmark:commonmark-ext-gfm-strikethrough:0.13.0": [
+      "parent_declaration_only"
+    ],
+    "com.atlassian.commonmark:commonmark-ext-gfm-tables:0.13.0": [
+      "parent_declaration_only"
+    ],
+    "com.atlassian.commonmark:commonmark:0.13.0": [
+      "parent_declaration_only"
+    ],
+    "com.google.code.findbugs:jsr305:3.0.2": [
+      "no_notice_found_in_candidate"
+    ],
+    "com.google.code.gson:gson:2.13.2": [
+      "no_notice_found_in_candidate"
+    ],
+    "com.google.crypto.tink:tink:1.24.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "com.google.errorprone:error_prone_annotations:2.41.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "com.google.guava:failureaccess:1.0.2": [
+      "no_notice_found_in_candidate",
+      "parent_declaration_only"
+    ],
+    "com.google.guava:guava:33.3.1-android": [
+      "no_notice_found_in_candidate",
+      "parent_declaration_only"
+    ],
+    "com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava": [
+      "no_notice_found_in_candidate",
+      "parent_declaration_only"
+    ],
+    "com.google.j2objc:j2objc-annotations:3.0.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "com.google.protobuf:protobuf-java:4.33.6": [
+      "no_notice_found_in_candidate",
+      "parent_declaration_only"
+    ],
+    "com.google.zxing:core:3.5.4": [
+      "no_notice_found_in_candidate",
+      "parent_declaration_only"
+    ],
+    "com.jakewharton.timber:timber:5.0.1": [
+      "no_notice_found_in_candidate"
+    ],
+    "com.neovisionaries:nv-websocket-client:2.14": [
+      "no_notice_found_in_candidate"
+    ],
+    "com.squareup.okio:okio-jvm:3.6.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "com.stripe:stripe-android:2.0.2": [
+      "no_notice_found_in_candidate"
+    ],
+    "io.noties.markwon:core:4.6.2": [
+      "no_notice_found_in_candidate"
+    ],
+    "io.noties.markwon:ext-latex:4.6.2": [
+      "no_notice_found_in_candidate"
+    ],
+    "io.noties.markwon:ext-strikethrough:4.6.2": [
+      "no_notice_found_in_candidate"
+    ],
+    "io.noties.markwon:ext-tables:4.6.2": [
+      "no_notice_found_in_candidate"
+    ],
+    "io.noties.markwon:html:4.6.2": [
+      "no_notice_found_in_candidate"
+    ],
+    "io.noties.markwon:inline-parser:4.6.2": [
+      "no_notice_found_in_candidate"
+    ],
+    "org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.9.10": [
+      "no_notice_found_in_candidate"
+    ],
+    "org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.9.10": [
+      "no_notice_found_in_candidate"
+    ],
+    "org.jetbrains.kotlin:kotlin-stdlib:2.2.10": [
+      "no_notice_found_in_candidate"
+    ],
+    "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2": [
+      "no_notice_found_in_candidate"
+    ],
+    "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.10.2": [
+      "no_notice_found_in_candidate"
+    ],
+    "org.jetbrains:annotations:23.0.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "org.jspecify:jspecify:1.0.0": [
+      "no_notice_found_in_candidate"
+    ],
+    "org.maplibre.gl:android-sdk-geojson:6.0.1": [
+      "no_notice_found_in_candidate"
+    ],
+    "org.maplibre.gl:android-sdk-opengl:13.8.0": [
+      "native_code_review",
+      "no_notice_found_in_candidate"
+    ],
+    "org.maplibre.gl:android-sdk-turf:6.0.1": [
+      "no_notice_found_in_candidate"
+    ],
+    "org.maplibre.gl:maplibre-android-gestures:0.0.4": [
+      "no_notice_found_in_candidate"
+    ],
+    "org.nanohttpd:nanohttpd:2.3.1": [
+      "parent_declaration_only"
+    ],
+    "org.unifiedpush.android:connector:3.3.6": [
+      "no_notice_found_in_candidate"
+    ]
+  },
+  "scope": "Runtime input selection and name overlap only. A matching name does not prove code identity. D8, desugaring, Jetifier and shrinking can change names or remove definitions. Local projects and native build inputs need separate auditing. POMs are declarations.",
+  "tree_sha256": "11c5c32fd5697527a9c6baca47cd0cb1aa0fdbe5c973ce0cd7dc6c3a8cc56582"
+}

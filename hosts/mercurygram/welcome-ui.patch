@@ -1,0 +1,202 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/IntroActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/IntroActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/IntroActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/IntroActivity.java
+@@ -33,6 +33,7 @@
+ import android.graphics.drawable.GradientDrawable;
+ import android.opengl.GLES20;
+ import android.opengl.GLUtils;
++import android.os.Build;
+ import android.os.Looper;
+ import android.os.Parcelable;
+ import android.util.TypedValue;
+@@ -51,6 +52,7 @@
+ import androidx.viewpager.widget.PagerAdapter;
+ import androidx.viewpager.widget.ViewPager;
+
++import org.telegram.localization.LocalizationUtils;
+ import org.telegram.messenger.AndroidUtilities;
+ import org.telegram.messenger.ApplicationLoader;
+ import org.telegram.messenger.BuildVars;
+@@ -67,6 +69,7 @@
+ import org.telegram.tgnet.ConnectionsManager;
+ import org.telegram.tgnet.TLRPC;
+ import org.telegram.tgnet.Vector;
++import org.telegram.utils.localization.Localization;
+ import org.telegram.ui.ActionBar.AlertDialog;
+ import org.telegram.ui.ActionBar.BaseFragment;
+ import org.telegram.ui.ActionBar.Theme;
+@@ -81,6 +84,7 @@
+ import org.telegram.ui.Components.voip.CellFlickerDrawable;
+
+ import java.util.ArrayList;
++import java.util.Locale;
+
+ import javax.microedition.khronos.egl.EGL10;
+ import javax.microedition.khronos.egl.EGLConfig;
+@@ -125,26 +129,66 @@
+     private NotificationCenter.NotificationCenterDelegate switchLanguageDelegate;
+
+     private boolean isOnLogout;
++    private Locale welcomeLocale;
++    private Localization welcomePack;
++
++    // 宿主离线首启可能回落到英文。所有中文地区的欢迎页统一用简中，不改全局语言。
++    private static Locale welcomeLocaleFor(Locale system) {
++        if ("en".equals(system.getLanguage())) {
++            return Locale.ENGLISH;
++        }
++        return "zh".equals(system.getLanguage()) ? Locale.SIMPLIFIED_CHINESE : null;
++    }
++
++    private String welcomeString(int id) {
++        String value = welcomePack == null ? null : welcomePack.getByResId(ApplicationLoader.applicationContext, id);
++        return value != null ? value : LocaleController.getString(id);
++    }
++
++    private String welcomeIntro() {
++        return Locale.SIMPLIFIED_CHINESE.equals(welcomeLocale)
++                ? "非官方 Telegram 客户端\n使用 Telegram API"
++                : "Unofficial client for Telegram\nUses the Telegram API";
++    }
++
++    private String continueLabel(String code, String original) {
++        if (welcomeLocale == null) {
++            return original;
++        }
++        String language = Locale.forLanguageTag(code).getDisplayLanguage(welcomeLocale);
++        return Locale.SIMPLIFIED_CHINESE.equals(welcomeLocale)
++                ? "使用" + language + "继续" : "Continue in " + language;
++    }
+
+     @Override
+     public boolean onFragmentCreate() {
+         MessagesController.getGlobalMainSettings().edit().putLong("intro_crashed_time", System.currentTimeMillis()).apply();
+
++        welcomeLocale = welcomeLocaleFor(LocaleController.getInstance().getSystemDefaultLocale());
++        // 安装包只带二进制语言包。英文首启沿用已加载的英文，避免重复解析整包。
++        if (welcomeLocale != null && !(Locale.ENGLISH.equals(welcomeLocale)
++                && "en".equals(LocaleController.getInstance().getCurrentLocale().getLanguage()))) {
++            String asset = LocalizationUtils.getLocalizationAsset(welcomeLocale);
++            if (asset != null) {
++                welcomePack = new Localization.Builder()
++                        .addResLocalization(ApplicationLoader.applicationContext, asset).build();
++            }
++        }
+         titles = new CharSequence[]{
+                 "illgram",
+-                LocaleController.getString(R.string.Page2Title),
+-                LocaleController.getString(R.string.Page3Title),
+-                LocaleController.getString(R.string.Page5Title),
+-                LocaleController.getString(R.string.Page4Title),
+-                LocaleController.getString(R.string.Page6Title)
++                welcomeString(R.string.Page2Title),
++                welcomeString(R.string.Page3Title),
++                welcomeString(R.string.Page5Title),
++                welcomeString(R.string.Page4Title),
++                welcomeString(R.string.Page6Title)
+         };
+         messages = new String[]{
+-                "非官方 Telegram 客户端\n使用 Telegram API",
+-                LocaleController.getString(R.string.Page2Message),
+-                LocaleController.getString(R.string.Page3Message),
+-                LocaleController.getString(R.string.Page5Message),
+-                LocaleController.getString(R.string.Page4Message),
+-                LocaleController.getString(R.string.Page6Message)
++                welcomeIntro(),
++                welcomeString(R.string.Page2Message),
++                welcomeString(R.string.Page3Message),
++                welcomeString(R.string.Page5Message),
++                welcomeString(R.string.Page4Message),
++                welcomeString(R.string.Page6Message)
+         };
+         return true;
+     }
+@@ -201,7 +245,7 @@
+
+         darkThemeDrawable.setCustomEndFrame(Theme.getCurrentTheme().isDark() ? darkThemeDrawable.getFramesCount() - 1 : 0);
+         darkThemeDrawable.setCurrentFrame(Theme.getCurrentTheme().isDark() ? darkThemeDrawable.getFramesCount() - 1 : 0, false);
+-        themeIconView.setContentDescription(LocaleController.getString(Theme.getCurrentTheme().isDark() ? R.string.AccDescrSwitchToDayTheme : R.string.AccDescrSwitchToNightTheme));
++        themeIconView.setContentDescription(welcomeString(Theme.getCurrentTheme().isDark() ? R.string.AccDescrSwitchToDayTheme : R.string.AccDescrSwitchToNightTheme));
+
+         themeIconView.setAnimation(darkThemeDrawable);
+         themeFrameLayout.setOnClickListener(v -> {
+@@ -232,7 +276,7 @@
+             pos[0] += themeIconView.getMeasuredWidth() / 2;
+             pos[1] += themeIconView.getMeasuredHeight() / 2;
+             NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.needSetDayNightTheme, themeInfo, false, pos, -1, toDark, themeIconView);
+-            themeIconView.setContentDescription(LocaleController.getString(toDark ? R.string.AccDescrSwitchToDayTheme : R.string.AccDescrSwitchToNightTheme));
++            themeIconView.setContentDescription(welcomeString(toDark ? R.string.AccDescrSwitchToDayTheme : R.string.AccDescrSwitchToNightTheme));
+         });
+
+         frameLayout2 = new FrameLayout(context);
+@@ -363,7 +407,7 @@
+             }
+         };
+         ScaleStateListAnimator.apply(startMessagingButton, .02f, 1.2f);
+-        startMessagingButton.setText(LocaleController.getString(R.string.StartMessaging));
++        startMessagingButton.setText(welcomeString(R.string.StartMessaging));
+         startMessagingButton.setGravity(Gravity.CENTER);
+         startMessagingButton.setTypeface(AndroidUtilities.bold());
+         startMessagingButton.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+@@ -435,6 +479,7 @@
+     @Override
+     public void onResume() {
+         super.onResume();
++        syncWelcomeNavigation();
+         if (justCreated) {
+             if (LocaleController.isRTL) {
+                 viewPager.setCurrentItem(6);
+@@ -523,7 +568,7 @@
+                 if (string instanceof TLRPC.TL_langPackString) {
+                     AndroidUtilities.runOnUIThread(() -> {
+                         if (!destroyed) {
+-                            switchLanguageTextView.setText(string.value);
++                            switchLanguageTextView.setText(continueLabel(req.lang_code, string.value));
+                             SharedPreferences preferences = MessagesController.getGlobalMainSettings();
+                             preferences.edit().putString("language_showed2", finalSystemLang.toLowerCase()).apply();
+                         }
+@@ -969,7 +1014,15 @@
+                 Theme.key_featuredStickers_buttonText, Theme.key_windowBackgroundWhiteBlackText);
+     }
+
++    private void syncWelcomeNavigation() {
++        // 宿主在切换动画中冻结全局底栏刷新。由当前页同步底色和图标，旧系统保留原样。
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isLastFragment() && getParentActivity() != null) {
++            setNavigationBarColor(getNavigationBarColor());
++        }
++    }
++
+     private void updateColors(boolean fromTheme) {
++        syncWelcomeNavigation();
+         startMessagingButtonBackground.setColors(new int[]{getThemedColor(Theme.key_featuredStickers_addButton), getThemedColor(Theme.key_featuredStickers_addButton2)});
+         fragmentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+         switchLanguageTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4));
+@@ -1017,6 +1070,7 @@
+             if (fragmentView == null) {
+                 return;
+             }
++            syncWelcomeNavigation();
+             final int buttonColor1 = getThemedColor(Theme.key_featuredStickers_addButton);
+             final int buttonColor2 = getThemedColor(Theme.key_featuredStickers_addButton2);
+             if (startMessagingButtonBackground != null && (buttonColor1 != lastButtonColor1 || buttonColor2 != lastButtonColor2)) {
+diff --git a/TMessagesProj/src/main/res/values-zh/strings.xml b/TMessagesProj/src/main/res/values-zh/strings.xml
+--- a/TMessagesProj/src/main/res/values-zh/strings.xml
++++ b/TMessagesProj/src/main/res/values-zh/strings.xml
+@@ -1,4 +1,17 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+     <string name="TelegramVersion">illgram 安卓版 %1$s</string>
++    <string name="Page2Title">快速</string>
++    <string name="Page2Message">**Telegram** 让消息快速送达。</string>
++    <string name="Page3Title">免费</string>
++    <string name="Page3Message">**Telegram** 为聊天和媒体文件提供\n免费的无限云存储空间。</string>
++    <string name="Page5Title">强大</string>
++    <string name="Page5Message">用 **Telegram** 轻松分享大文件，\n畅聊不受限。</string>
++    <string name="Page4Title">安全</string>
++    <string name="Page4Message">**Telegram** 保护你的消息，\n抵御黑客攻击。</string>
++    <string name="Page6Title">云端同步</string>
++    <string name="Page6Message">用 **Telegram** 在多台设备上\n随时查看消息。</string>
++    <string name="StartMessaging">开始聊天</string>
++    <string name="AccDescrSwitchToDayTheme">切换到浅色模式</string>
++    <string name="AccDescrSwitchToNightTheme">切换到深色模式</string>
+ </resources>

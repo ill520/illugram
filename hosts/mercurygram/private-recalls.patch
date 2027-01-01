@@ -1,0 +1,784 @@
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgChatGhostController.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgChatGhostController.java
+index 843f4ec..ac3b272 100644
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgChatGhostController.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgChatGhostController.java
+@@ -1,170 +1,137 @@
++// Mercurygram inline history UI, modified by illgram on 2026-12-30.
++// SPDX-License-Identifier: GPL-2.0-or-later
+ package it.belloworld.mercurygram.ui;
+ 
+-import android.util.LongSparseArray;
+ import android.util.SparseArray;
+-
++import java.util.ArrayList;
++import java.util.Calendar;
++import java.util.HashSet;
++import java.util.List;
++import java.util.Set;
++import org.fluxgram.ui.RecallVault.Row;
+ import org.telegram.messenger.AndroidUtilities;
+ import org.telegram.messenger.DialogObject;
+ import org.telegram.messenger.LocaleController;
+ import org.telegram.messenger.MessageObject;
+-import org.telegram.messenger.Utilities;
++import org.telegram.messenger.UserConfig;
+ import org.telegram.tgnet.TLRPC;
++import org.telegram.ui.ActionBar.AlertDialog;
+ import org.telegram.ui.ChatActivity;
++import org.telegram.ui.PrivateRecalls;
+ 
+-import java.util.ArrayList;
+-import java.util.Calendar;
+-import java.util.Collections;
+-import java.util.HashSet;
+-import java.util.List;
+-import java.util.Set;
+-
+-import it.belloworld.mercurygram.MgMessageHistory;
+-
+-/**
+- * Saved-message-history ghost machinery for one ChatActivity: keeps the
+- * per-chat deleted/edited mid caches, re-injects archived (ghost) messages on
+- * chat open and pagination, and diverts live deletes so ghost cells survive
+- * in the thread. Extracted from ChatActivity; the host exposes the few
+- * private structures the inject path must mutate via mg* accessors.
+- */
+-public final class MgChatGhostController {
+-
++/** The host deletes its own messages normally. This controller draws detached local text only. */
++public final class MgChatGhostController implements PrivateRecalls.Listener {
+     private final ChatActivity host;
+-
+-    // Mercurygram: per-chat caches for kept-deleted / edited message IDs.
+-    // Null until primed off the UI thread on first messagesDidLoad; consulted by
+-    // the long-press menu and the ghost-marking pass to avoid per-row SQLite.
+-    private Set<Integer> deletedMids;
+-    private Set<Integer> editedMids;
+-    // Full TLRPC.Message blobs of deleted messages, newest-first, loaded once
+-    // when the chat opens. Source of truth for re-injecting ghost cells on cold
+-    // restart and on pagination.
+-    private List<MgMessageHistory.Entry> ghostEntries;
+-    private boolean priming;
+-    private ArrayList<MessageObject> divertedGhosts;
++    private final SparseArray<Row> pending = new SparseArray<>();
++    private boolean destroyed;
++    private int generation;
+ 
+     public MgChatGhostController(ChatActivity host) {
+         this.host = host;
+     }
+ 
+-    public void prime() {
+-        if (!host.getUserConfig().mg.savedMessagesHistory || priming
+-                || deletedMids != null
+-                || DialogObject.isEncryptedDialog(host.getDialogId())) {
+-            return;
++    private boolean available() {
++        return !destroyed && host.getCurrentAccount() == UserConfig.selectedAccount
++                && host.getChatMode() == ChatActivity.MODE_DEFAULT
++                && DialogObject.isUserDialog(host.getDialogId()) && !host.isThreadChat() && !host.isTopic
++                && host.mgAdapterUsable() && PrivateRecalls.enabled(host.getCurrentAccount());
++    }
++
++    public void destroy() {
++        destroyed = true;
++        generation++;
++        pending.clear();
++        PrivateRecalls.detach(this);
++    }
++
++    @Override public void reset(int slot, long peer, Set<Integer> ids) {
++        if (destroyed || slot != host.getCurrentAccount() || peer != 0 && peer != host.getDialogId()) return;
++        generation++;
++        pending.clear();
++        ArrayList<Integer> old = new ArrayList<>();
++        for (MessageObject mo : host.messages) {
++            if (mo != null && mo.mgDeletedGhost && (ids == null || ids.contains(mo.getId()))) old.add(mo.getId());
+         }
+-        priming = true;
+-        final int acc = host.getCurrentAccount();
+-        final long did = host.getDialogId();
+-        Utilities.globalQueue.postRunnable(() -> {
+-            List<MgMessageHistory.Entry> entries =
+-                    MgMessageHistory.getInstance().getDeletedEntries(acc, did);
+-            // Derive the dmids set from `entries` — both come from `deleted_messages`; a
+-            // separate `getMidsForDialog(false)` would scan the same table under the same
+-            // writeLock for no extra info.
+-            HashSet<Integer> dmids = new HashSet<>(entries.size());
+-            for (int i = 0, n = entries.size(); i < n; i++) {
+-                MgMessageHistory.Entry en = entries.get(i);
+-                if (en != null) {
+-                    dmids.add(en.mid);
+-                }
+-            }
+-            Set<Integer> emids = MgMessageHistory.getInstance()
+-                    .getMidsForDialog(acc, did, true);
+-            AndroidUtilities.runOnUIThread(() -> {
+-                deletedMids = dmids;
+-                editedMids = emids;
+-                ghostEntries = entries;
+-                priming = false;
+-                if (!host.mgHasAdapter()) {
+-                    return;
+-                }
+-                boolean any = false;
+-                if (!dmids.isEmpty() && !host.messages.isEmpty()) {
+-                    for (int i = 0; i < host.messages.size(); i++) {
+-                        MessageObject mo = host.messages.get(i);
+-                        if (mo != null && !mo.mgDeletedGhost && dmids.contains(mo.getId())) {
+-                            mo.mgDeletedGhost = true;
+-                            any = true;
+-                        }
+-                    }
+-                }
+-                // mgInjectGhosts already calls notifyDataSetChanged when it inserts anything;
+-                // only fire here if the in-memory flag-flip above is the only mutation.
+-                int injected = inject();
+-                if (any && injected == 0) {
+-                    host.mgNotifyAdapter();
+-                }
+-            });
++        if (!old.isEmpty()) host.mgProcessDeletedMessages(old);
++        if (peer != 0 && ids != null) AndroidUtilities.runOnUIThread(this::prime);
++    }
++
++    /** Called after the native pagination notifications, never during an adapter update. */
++    public void prime() {
++        if (!available() || host.isPaused()) return;
++        PrivateRecalls.observe(this);
++        int lo = Integer.MAX_VALUE, hi = 0;
++        Set<Integer> present = new HashSet<>();
++        for (MessageObject m : host.messages) {
++            if (m == null || m.type < 0 || m.getId() <= 0) continue;
++            present.add(m.getId());
++            if (m.mgDeletedGhost) continue;
++            lo = Math.min(lo, m.getId());
++            hi = Math.max(hi, m.getId());
++        }
++        int first = hi == 0 || host.mgGhostWindowMin() == Integer.MIN_VALUE ? 1 : lo;
++        int last = hi == 0 || host.mgGhostWindowMax() == Integer.MAX_VALUE ? Integer.MAX_VALUE : hi;
++        int ticket = ++generation;
++        long peer = host.getDialogId();
++        PrivateRecalls.load(host.getCurrentAccount(), peer, first, last, present, rows -> {
++            if (generation != ticket || peer != host.getDialogId() || !available() || host.isPaused()) return false;
++            for (Row row : rows) pending.put(row.id, row);
++            inject();
++            return true;
+         });
+     }
+ 
+-    public void applyFlags(ArrayList<MessageObject> messArr) {
+-        if (!host.getUserConfig().mg.savedMessagesHistory || deletedMids == null
+-                || deletedMids.isEmpty() || messArr == null || messArr.isEmpty()) {
+-            return;
+-        }
+-        for (int i = 0; i < messArr.size(); i++) {
+-            MessageObject mo = messArr.get(i);
+-            if (mo != null && deletedMids.contains(mo.getId())) {
+-                mo.mgDeletedGhost = true;
+-            }
+-        }
++    public boolean accept(ArrayList<Integer> ids, List<MessageObject> resolved, long channelId, boolean scheduled) {
++        if (channelId != 0 || scheduled || !available() || !(ids instanceof PrivateRecalls.RemoteIds))
++            return false;
++        boolean accepted = false;
++        for (MessageObject msg : resolved) {
++            Row row = PrivateRecalls.live(host.getCurrentAccount(), host.getDialogId(), ids, msg);
++            if (row == null) continue;
++            pending.put(row.id, row);
++            accepted = true;
++        }
++        if (accepted) PrivateRecalls.observe(this);
++        return accepted;
+     }
+ 
+-    // Mercurygram: cap a single inject batch. 200 layout-generating MessageObject
+-    // allocations on the UI thread is the worst case before user-visible jank.
+-    private static final int MG_GHOST_INJECT_CAP_PER_CALL = 200;
++    private static TLRPC.Message asLocalMessage(Row row) {
++        TLRPC.TL_message m = new TLRPC.TL_message();
++        m.id = row.id;
++        m.date = row.date;
++        m.dialog_id = row.peer;
++        m.peer_id = new TLRPC.TL_peerUser();
++        m.peer_id.user_id = row.peer;
++        m.from_id = m.peer_id;
++        m.message = row.text;
++        m.noforwards = true;
++        m.unread = false;
++        m.media_unread = false;
++        return m;
++    }
+ 
+-    /**
+-     * Rebuild ghost cells from the archive DB on chat open / pagination, reading
+-     * the cached entry list primed by {@link #prime()}. Idempotent
+-     * (dedups against {@code host.mgMessagesDict0()}), bounded to {@link #MG_GHOST_INJECT_CAP_PER_CALL}
+-     * per call, only acts inside the current date window so it does not race
+-     * pagination state ({@code minDate/maxDate/endReached/forwardEndReached} are
+-     * deliberately not mutated — ghosts are a UI overlay, not real history).
+-     *
+-     * @return number of ghosts inserted this call (0 means nothing to do).
+-     */
+-    public int inject() {
+-        final List<MgMessageHistory.Entry> entries = ghostEntries;
+-        if (!host.getUserConfig().mg.savedMessagesHistory || host.getChatMode() != ChatActivity.MODE_DEFAULT
+-                || DialogObject.isEncryptedDialog(host.getDialogId())
+-                || host.isThreadChat() || host.isTopic
+-                || !host.mgAdapterUsable()
+-                || entries == null || entries.isEmpty()) {
+-            return 0;
+-        }
++    public void inject() {
++        if (!available() || pending.size() == 0) return;
++        int injected = 0;
+         final int curMinDate = host.mgGhostWindowMin();
+         final int curMaxDate = host.mgGhostWindowMax();
+-
+-        LongSparseArray<MessageObject.GroupedMessages> touchedGroups = null;
+-        int injected = 0;
+-
+-        for (int e = 0; e < entries.size() && injected < MG_GHOST_INJECT_CAP_PER_CALL; e++) {
+-            MgMessageHistory.Entry entry = entries.get(e);
+-            TLRPC.Message m = entry == null ? null : entry.message;
+-            if (m == null || MgMessageHistory.isExcluded(host.getDialogId(), m)) {
+-                continue;
+-            }
+-            if (host.mgMessagesDict0().indexOfKey(m.id) >= 0) {
+-                continue;
+-            }
+-            if (m.date < curMinDate || m.date > curMaxDate) {
+-                continue;
+-            }
+-
+-            MessageObject mo = new MessageObject(
+-                    host.getCurrentAccount(), m,
+-                    host.getMessagesController().getUsers(),
+-                    host.getMessagesController().getChats(),
+-                    true, true);
++        for (int e = pending.size() - 1; e >= 0; --e) {
++            Row row = pending.valueAt(e);
++            if (row.peer != host.getDialogId() || host.mgMessagesDict0().get(row.id) != null) continue;
++            if (row.date < curMinDate || row.date > curMaxDate) continue;
++            TLRPC.Message m = asLocalMessage(row);
++            MessageObject mo = new MessageObject(host.getCurrentAccount(), m, true, false);
+             mo.mgDeletedGhost = true;
++            mo.illgramRecallTime = row.received;
+             mo.stableId = ChatActivity.lastStableId++;
+ 
+             int placeToPaste = host.messages.size();
+             for (int b = 0, sz = host.messages.size(); b < sz; b++) {
+                 MessageObject lm = host.messages.get(b);
++                if (lm != null && lm.isDateObject && mo.dateKey.equals(lm.dateKey)) {
++                    placeToPaste = b;
++                    break;
++                }
+                 if (lm == null || lm.type < 0 || lm.messageOwner == null || lm.messageOwner.date <= 0) {
+                     continue;
+                 }
+@@ -204,161 +171,28 @@ public final class MgChatGhostController {
+             }
+             dayArray.add(mo);
+ 
+-            if (mo.hasValidGroupId()) {
+-                MessageObject.GroupedMessages g = host.mgGroupedMessagesMap().get(mo.getGroupIdForUse());
+-                if (g == null) {
+-                    g = new MessageObject.GroupedMessages();
+-                    g.reversed = host.reversed;
+-                    g.groupId = mo.getGroupId();
+-                    host.mgGroupedMessagesMap().put(g.groupId, g);
+-                }
+-                g.messages.add(mo);
+-                if (touchedGroups == null) {
+-                    touchedGroups = new LongSparseArray<>();
+-                }
+-                touchedGroups.put(g.groupId, g);
+-            }
+-
+             injected++;
+         }
+-
+-        if (touchedGroups != null) {
+-            for (int i = 0, n = touchedGroups.size(); i < n; i++) {
+-                MessageObject.GroupedMessages g = touchedGroups.valueAt(i);
+-                // calculate() hands out tile geometry by list index, so the appended ghost
+-                // has to go back where its id belongs. Always oldest first, the order
+-                // messagesDidLoad builds groups in: calculate() walks the list backwards on
+-                // its own when the group is reversed, so this must not depend on `reversed`.
+-                Collections.sort(g.messages, (a, b) -> Integer.compare(a.getId(), b.getId()));
+-                g.calculate();
+-            }
+-        }
+-        if (injected > 0) {
+-            host.mgNotifyAdapter();
+-        }
+-        return injected;
++        pending.clear();
++        if (injected > 0) host.mgNotifyAdapter();
+     }
+ 
+-    /**
+-     * Live-delete diversion: flags messages that must survive as ghosts,
+-     * records their ids in the primed cache, and returns the delete list
+-     * with those ids filtered out. Call updateDivertedRows() after the
+-     * host has processed the remaining deletes. Only deletes the server
+-     * reported (the ones the archive is persisting) become ghosts; a delete
+-     * the user made is a real delete. {@code channelId} is the notification's
+-     * second argument, the negated key the archive was marked under.
+-     */
+-    public ArrayList<Integer> divertDeletes(ArrayList<Integer> markAsDeletedMessages, ArrayList<MessageObject> resolved, long channelId, boolean movedToScheduled) {
+-        divertedGhosts = null;
+-        ArrayList<MessageObject> mgGhosts = null;
+-        ArrayList<Integer> mgDeleteList = markAsDeletedMessages;
+-        if (host.getUserConfig().mg.savedMessagesHistory && host.getChatMode() == ChatActivity.MODE_DEFAULT && !movedToScheduled) {
+-            Set<Integer> remote = MgMessageHistory.getInstance().takeRemote(-channelId);
+-            for (int i = 0; i < resolved.size(); i++) {
+-                MessageObject mo = resolved.get(i);
+-                if (!mo.scheduled && remote.contains(mo.getId()) && !MgMessageHistory.isExcluded(host.getDialogId(), mo.messageOwner)) {
+-                    mo.mgDeletedGhost = true;
+-                    if (mgGhosts == null) {
+-                        mgGhosts = new ArrayList<>();
+-                    }
+-                    mgGhosts.add(mo);
+-                }
+-            }
+-            if (mgGhosts != null) {
+-                HashSet<Integer> ghostIds = new HashSet<>(mgGhosts.size());
+-                for (int i = 0; i < mgGhosts.size(); i++) {
+-                    ghostIds.add(mgGhosts.get(i).getId());
+-                }
+-                if (deletedMids != null) {
+-                    deletedMids.addAll(ghostIds);
+-                }
+-                mgDeleteList = new ArrayList<>(markAsDeletedMessages.size());
+-                for (int i = 0; i < markAsDeletedMessages.size(); i++) {
+-                    int mid = markAsDeletedMessages.get(i);
+-                    if (!ghostIds.contains(mid)) {
+-                        mgDeleteList.add(mid);
+-                    }
+-                }
+-            }
+-        }
+-        divertedGhosts = mgGhosts;
+-        return mgDeleteList;
+-    }
+-
+-    /**
+-     * Delete pressed on ghosts: drop them from the archive and the chat without
+-     * the upstream confirmation (a ghost is a local copy of an already deleted
+-     * message, there is nothing to delete on the server). Real messages in the
+-     * same selection are left for the upstream alert.
+-     *
+-     * @return true when nothing but ghosts was selected, so the caller is done.
+-     */
+-    public boolean deleteGhosts(MessageObject single, MessageObject.GroupedMessages group, SparseArray<MessageObject>[] selected) {
+-        ArrayList<MessageObject> candidates = new ArrayList<>();
+-        if (single != null) {
+-            if (group != null) {
+-                candidates.addAll(group.messages);
+-            } else {
+-                candidates.add(single);
+-            }
+-        } else {
+-            for (int i = 0; i < selected[0].size(); i++) {
+-                candidates.add(selected[0].valueAt(i));
+-            }
+-        }
+-        ArrayList<Integer> ghostIds = new ArrayList<>();
+-        for (int i = 0; i < candidates.size(); i++) {
+-            MessageObject mo = candidates.get(i);
+-            if (mo != null && mo.mgDeletedGhost) {
+-                ghostIds.add(mo.getId());
+-            }
+-        }
+-        if (ghostIds.isEmpty()) {
+-            return false;
+-        }
+-        if (deletedMids != null) {
+-            deletedMids.removeAll(ghostIds);
+-        }
+-        if (ghostEntries != null) {
+-            ghostEntries.removeIf(en -> ghostIds.contains(en.mid));
+-        }
+-        MgMessageHistory.getInstance().forgetDeleted(host.getCurrentAccount(), host.getDialogId(), ghostIds);
+-        host.mgProcessDeletedMessages(ghostIds);
+-        return ghostIds.size() == candidates.size() && (single != null || selected[1].size() == 0);
+-    }
+-
+-    public void updateDivertedRows() {
+-        if (divertedGhosts == null) {
+-            return;
+-        }
+-        for (int i = 0; i < divertedGhosts.size(); i++) {
+-            host.mgUpdateRow(divertedGhosts.get(i));
+-        }
+-        divertedGhosts = null;
+-    }
+-
+-    /** replaceMessagesObjects hook: record freshly edited mids that the
+-     * archive keeps a pre-edit version of. */
+-    public void onReplaceMessages(long did, ArrayList<MessageObject> messageObjects) {
+-        if (did == host.getDialogId() && host.getUserConfig().mg.savedMessagesHistory
+-                && editedMids != null && !DialogObject.isEncryptedDialog(host.getDialogId())) {
+-            for (int i = 0; i < messageObjects.size(); i++) {
+-                MessageObject mo = messageObjects.get(i);
+-                if (mo != null && mo.messageOwner != null && mo.messageOwner.edit_date != 0
+-                        && !MgMessageHistory.isExcluded(host.getDialogId(), mo.messageOwner)) {
+-                    editedMids.add(mo.getId());
+-                }
+-            }
+-        }
+-    }
+-
+-    /** Long-press menu gate for the "Edit history" item. */
+-    public boolean isEditHistoryCandidate(MessageObject selectedObject) {
+-        return host.getUserConfig().mg.savedMessagesHistory
+-                && selectedObject != null
+-                && selectedObject.messageOwner != null
+-                && selectedObject.messageOwner.edit_date != 0
+-                && editedMids != null
+-                && editedMids.contains(selectedObject.getId());
++    public void confirmRemove(MessageObject item) {
++        if (!available() || item == null || !item.mgDeletedGhost || host.isPaused()
++                || host.getParentActivity() == null || host.getVisibleDialog() != null) return;
++        int slot = host.getCurrentAccount();
++        long peer = host.getDialogId();
++        int id = item.getId();
++        AlertDialog prompt = new AlertDialog(host.getParentActivity(), AlertDialog.ALERT_TYPE_MESSAGE);
++        prompt.setTitle("清除这条本机副本？");
++        prompt.setMessage("只移除这条已撤回的文字。此操作无法恢复。");
++        prompt.setNegativeButton("取消", null);
++        prompt.setPositiveButton("清除副本", (d, which) -> {
++            if (!available() || host.isPaused() || host.getVisibleDialog() != d || !d.isShowing()
++                    || host.getCurrentAccount() != slot || host.getDialogId() != peer
++                    || host.mgMessagesDict0().get(id) != item) return;
++            PrivateRecalls.remove(slot, peer, java.util.Collections.singleton(id));
++        });
++        host.showDialog(prompt);
+     }
+ }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java b/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java
+index 238ac73..4b0e3c6 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java
+@@ -48,7 +48,11 @@ import org.telegram.ui.LauncherIconController;
+ import java.io.File;
+ import java.util.Locale;
+ 
+-public class ApplicationLoader extends Application {
++public class ApplicationLoader extends Application implements org.telegram.ui.IllgramMenuActivity.PrivateCopies {
++    // Modified by illgram on 2026-12-30. Only this Android build supplies the optional menu entry.
++    @Override public void openPrivateCopies(org.telegram.ui.IllgramMenuActivity page) {
++        org.telegram.ui.RecallSettings.show(page);
++    }
+ 
+     public static ApplicationLoader applicationLoaderInstance;
+ 
+@@ -297,6 +301,7 @@ public class ApplicationLoader extends Application {
+         // Modified by Fluxgram on 2026-12-29. Only the main process owns local approval drafts.
+         if (isApprovalMainProcess(applicationContext)) {
+             org.fluxgram.ui.ApprovalStorage.startup(applicationContext);
++            org.telegram.ui.RecallSettings.resumeCleanup();
+         }
+     }
+ 
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
+index f63cdc4..f39d04d 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessageObject.java
+@@ -255,6 +255,7 @@ public class MessageObject {
+     public ArrayList<Integer> pollMediaMapping;
+     public boolean shouldRemoveVideoEditedInfo;
+     public boolean mgDeletedGhost; // Mercurygram: server-deleted message kept inline as a ghost
++    public long illgramRecallTime; // illgram 2026-12-30: time this client received the removal notice
+     public boolean viewsReloaded;
+     public boolean pollVisibleOnScreen;
+     public long pollLastCheckTime;
+@@ -10545,6 +10546,7 @@ public class MessageObject {
+     }
+ 
+     public boolean canSetReaction() {
++        if (mgDeletedGhost) return false;
+         if (isEphemeral()) {
+             return false;
+         }
+@@ -12018,6 +12020,7 @@ public class MessageObject {
+     }
+ 
+     public boolean canForwardMessage() {
++        if (mgDeletedGhost) return false;
+         if (isQuickReply()) return false;
+         if (type == TYPE_GIFT_STARS || type == TYPE_GIFT_THEME_UPDATE || type == TYPE_SUGGEST_BIRTHDAY || type == TYPE_GIFT_OFFER || type == TYPE_SHARING_OFFER || type == TYPE_COMMUNITY_CHANGED) return false;
+         return !(messageOwner instanceof TLRPC.TL_message_secret) && !needDrawBluredPreview() && !isLiveLocation() && type != MessageObject.TYPE_PHONE_CALL && !isSponsored() && !messageOwner.noforwards;
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
+index 2c55668..a273e36 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
+@@ -8191,6 +8191,9 @@ public class MessagesController extends BaseController implements NotificationCe
+     }
+ 
+     public void deleteDialog(final long did, int onlyHistory, boolean revoke) {
++        if ((onlyHistory == 0 || onlyHistory == 1) && DialogObject.isUserDialog(did)) {
++            org.telegram.ui.PrivateRecalls.remove(currentAccount, did, null);
++        }
+         deleteDialog(did, 1, onlyHistory, 0, revoke, null, 0);
+     }
+ 
+@@ -17138,7 +17141,8 @@ public class MessagesController extends BaseController implements NotificationCe
+                 }
+                 ArrayList<Integer> arrayList = deletedMessages.get(0);
+                 if (arrayList == null) {
+-                    arrayList = new ArrayList<>();
++                    // illgram 2026-12-30: tag ordinary server notices, never local or scheduled deletes.
++                    arrayList = new org.telegram.ui.PrivateRecalls.RemoteIds();
+                     deletedMessages.put(0, arrayList);
+                 }
+                 arrayList.addAll(update.messages);
+@@ -19391,6 +19395,8 @@ public class MessagesController extends BaseController implements NotificationCe
+         SparseIntArray markAsReadEncryptedFinal = markAsReadEncrypted;
+         LongSparseArray<ArrayList<Integer>> deletedMessagesFinal = deletedMessages;
+         if (deletedMessages != null) {
++            org.telegram.ui.PrivateRecalls.beforeDeletion(currentAccount, deletedMessages.get(0),
++                    updatesOnMainThreadFinal, finalMessageActionNoForwardsToggles);
+             for (int a = 0, size = deletedMessages.size(); a < size; a++) {
+                 it.belloworld.mercurygram.MgMessageHistory.getInstance().archiveDeleted(currentAccount, deletedMessages.keyAt(a), deletedMessages.valueAt(a));
+             }
+@@ -21550,6 +21556,7 @@ public class MessagesController extends BaseController implements NotificationCe
+                 processNewDifferenceParams(-1, res.pts, -1, res.pts_count);
+                 getMessagesStorage().getStorageQueue().postRunnable(() -> {
+                     ArrayList<Integer> dbMessages = getMessagesStorage().getCachedMessagesInRange(dialogId, minDate, maxDate);
++                    org.telegram.ui.PrivateRecalls.removeRange(currentAccount, dialogId, minDate, maxDate);
+                     getMessagesStorage().markMessagesAsDeleted(dialogId, dbMessages, false, true, 0, 0);
+                     getMessagesStorage().updateDialogsWithDeletedMessages(dialogId, 0, dbMessages, null);
+                     AndroidUtilities.runOnUIThread(() -> {
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java b/TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java
+index bb29521..cbe3d62 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java
+@@ -465,6 +465,8 @@ public class UserConfig extends BaseController {
+     }
+ 
+     public void clearConfig() {
++        // Modified by illgram on 2026-12-30. Revoke the old login before the slot can be reused.
++        org.telegram.ui.RecallSettings.logout(currentAccount);
+         getPreferences().edit().clear().apply();
+         HiddenAccountHelper.removeHiddenAccount(currentAccount);
+ 
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
+index a99c7d9..cffd825 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
+@@ -15735,7 +15735,10 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+             }
+         }
+         timeString = timeString(currentMessageObject, messageObject, edited, currentMessagesGroup != null ? currentMessagesGroup.getMaxEditDate() : messageObject.messageOwner.edit_date);
+-        if (currentMessageObject.mgDeletedGhost) {
++        if (currentMessageObject.mgDeletedGhost && currentMessageObject.illgramRecallTime > 0) {
++            // Modified by illgram on 2026-12-30. Measure the suffix with the native edited-time label.
++            timeString += " （已撤回 " + android.text.format.DateFormat.format("HH:mm", currentMessageObject.illgramRecallTime) + "）";
++        } else if (currentMessageObject.mgDeletedGhost) {
+             timeString = getString(R.string.MercurygramSavedMessagesDeleted) + " · " + timeString;
+         }
+         if (currentMessageObject.messageOwner.video_processing_pending) {
+@@ -17549,7 +17552,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+     // Wrapping draw() (not onDraw) covers bubble + media + child views (reactions, replies).
+     @Override
+     public void draw(Canvas canvas) {
+-        if (currentMessageObject == null || !currentMessageObject.mgDeletedGhost) {
++        if (currentMessageObject == null || !currentMessageObject.mgDeletedGhost || currentMessageObject.illgramRecallTime > 0) {
+             super.draw(canvas);
+             return;
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+index 50a8d98..b1dd945 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+@@ -3414,6 +3414,7 @@ public class ChatActivity extends BaseFragment implements
+ 
+     @Override
+     public void onFragmentDestroy() {
++        mgGhost.destroy();
+         AndroidUtilities.cancelRunOnUIThread(addToChatsOfferEnd); // [NEWS-ADD-CHATS]
+         if (channelMembershipMenu != null) channelMembershipMenu.dismissImmediately();
+         TranscribeButton.stopLocal(dialog_id); // [DICTATION] on-device transcriptions of this chat's voice messages
+@@ -17153,7 +17154,7 @@ public class ChatActivity extends BaseFragment implements
+                     }
+                 }
+             }
+-            if (chatMode != MODE_SCHEDULED && messageObject != null) {
++            if (chatMode != MODE_SCHEDULED && messageObject != null && !messageObject.mgDeletedGhost) {
+                 int id = messageObject.getId();
+                 if (
+                     !isThreadChat() && visibleToBeRead && (!messageObject.isOut() && messageObject.isUnread() || messageObject.messageOwner.from_scheduled && id > currentReadMaxId) ||
+@@ -17506,6 +17507,7 @@ public class ChatActivity extends BaseFragment implements
+                 int counterDecrement = 0;
+                 for (int a = 0; a < messages.size(); a++) {
+                     MessageObject messageObject = messages.get(a);
++                    if (messageObject.mgDeletedGhost) continue;
+                     int id = messageObject.getId();
+                     if (maxPositiveUnreadId != Integer.MIN_VALUE) {
+                         if (id > 0 && id <= maxPositiveUnreadId && (messageObject.messageOwner.from_scheduled && id > currentReadMaxId || messageObject.isUnread() && !messageObject.isOut())) {
+@@ -20377,6 +20379,7 @@ public class ChatActivity extends BaseFragment implements
+     }
+ 
+     private void addToSelectedMessages(MessageObject messageObject, boolean outside, boolean last) {
++        if (messageObject != null && messageObject.mgDeletedGhost) return;
+         int prevCantForwardCount = cantForwardMessagesCount;
+         if (messageObject != null) {
+             if (threadMessageObjects != null && threadMessageObjects.contains(messageObject) && !isThreadChat()) {
+@@ -21918,9 +21921,6 @@ public class ChatActivity extends BaseFragment implements
+         ArrayList<MessageObject> messArr = (ArrayList<MessageObject>) args[2];
+         layOutWidgetsForSideMenu(messArr);
+ 
+-        mgGhost.prime();
+-        mgGhost.applyFlags(messArr);
+-
+         boolean universalNotify = false;
+         HashMap<Integer, MessageObject> oldMessages = null;
+         // a saved chat switched to from the sidebar replaces the messages too (openSavedDialogFromSidebar)
+@@ -22785,7 +22785,7 @@ public class ChatActivity extends BaseFragment implements
+         // and the rest of this method still has to dispatch notifyItemRangeInserted with a
+         // newRowsCount counted before the ghosts existed; mixing the two leaves the list
+         // laying out cells at positions it no longer holds.
+-        AndroidUtilities.runOnUIThread(mgGhost::inject);
++        AndroidUtilities.runOnUIThread(mgGhost::prime);
+         if (createUnreadLoading) {
+             createUnreadMessageAfterId = 0;
+         }
+@@ -23733,9 +23733,11 @@ public class ChatActivity extends BaseFragment implements
+                 scheduleNowDialog.dismiss();
+                 scheduleNowDialog = null;
+             }
+-            final ArrayList<Integer> mgDeleteList = mgGhost.divertDeletes(markAsDeletedMessages, messages, channelId, movedToScheduled);
+-            processDeletedMessages(mgDeleteList, channelId, sent, !movedToScheduled);
+-            mgGhost.updateDivertedRows();
++            // illgram 2026-12-30: keep normal removal, selection and read-state cleanup intact.
++            // Only a detached local text row may reappear at the old position.
++            boolean localText = mgGhost.accept(markAsDeletedMessages, messages, channelId, movedToScheduled);
++            processDeletedMessages(markAsDeletedMessages, channelId, sent, !movedToScheduled && !localText);
++            if (localText) mgGhost.inject();
+             if (movedToScheduled && chatMode != ChatActivity.MODE_SCHEDULED) {
+                 getMessagesController().forceNoReload(dialog_id, ChatActivity.MODE_SCHEDULED);
+                 openScheduledMessages(scheduledMessageId, true);
+@@ -24770,7 +24772,6 @@ public class ChatActivity extends BaseFragment implements
+         } else if (id == NotificationCenter.replaceMessagesObjects) {
+             long did = (long) args[0];
+             final ArrayList<MessageObject> messageObjects = (ArrayList<MessageObject>) args[1];
+-            mgGhost.onReplaceMessages(did, messageObjects);
+             if (replyingMessageObject != null) {
+                 for (int i = 0; i < messageObjects.size(); ++i) {
+                     MessageObject messageObject = messageObjects.get(i);
+@@ -25367,6 +25368,11 @@ public class ChatActivity extends BaseFragment implements
+             Long uid = (Long) args[0];
+             if (currentUser != null && currentUser.id == uid) {
+                 userInfo = (TLRPC.UserFull) args[1];
++                if (userInfo == null || userInfo.ttl_period != 0 || getMessagesController().isUserNoForwards(userInfo)) {
++                    mgGhost.reset(currentAccount, 0, null);
++                } else {
++                    AndroidUtilities.runOnUIThread(mgGhost::prime);
++                }
+                 updateGreetingLock();
+                 updateGreetInfo();
+                 updateBottomOverlay();
+@@ -27897,6 +27903,8 @@ public class ChatActivity extends BaseFragment implements
+         // first visible message across the rebuild; running last, this also supersedes any
+         // scroll position a caller computed before the insert. saveScrollPosition() cannot
+         // do it - it re-anchors by adapter position, which is what the insert invalidates.
++        boolean stayAtBottom = chatListView != null && chatLayoutManager != null && forwardEndReached[0]
++                && !chatLayoutManager.hasPendingScrollPosition() && !chatListView.canScrollVertically(1);
+         MessageObject anchor = null;
+         int top = 0;
+         if (chatListView != null && chatLayoutManager != null) {
+@@ -27914,10 +27922,9 @@ public class ChatActivity extends BaseFragment implements
+             }
+         }
+         chatAdapter.notifyDataSetChanged(false);
+-        if (anchor != null) {
+-            // Pins unconditionally: a ghost newer than the bottom message leaves a list
+-            // that was at the bottom slightly scrolled up. Add an at-bottom guard if
+-            // that turns out to be noticeable.
++        if (stayAtBottom) {
++            chatLayoutManager.scrollToPositionWithOffset(0, 0);
++        } else if (anchor != null) {
+             int index = messages.indexOf(anchor);
+             if (index >= 0) {
+                 chatLayoutManager.scrollToPositionWithOffset(chatAdapter.messagesStartRow + index, top);
+@@ -31516,6 +31523,7 @@ public class ChatActivity extends BaseFragment implements
+     @Override
+     public void onResume() {
+         super.onResume();
++        AndroidUtilities.runOnUIThread(mgGhost::prime);
+         checkShowBlur(false);
+         // Mercurygram: the setting may have changed while this chat sat in the back stack
+         if (currentEncryptedChat != null && chatListView != null) {
+@@ -32396,7 +32404,8 @@ public class ChatActivity extends BaseFragment implements
+         if (finalSelectedObject == null && (selectedMessagesIds[0].size() + selectedMessagesIds[1].size()) == 0) {
+             return;
+         }
+-        if (mgGhost.deleteGhosts(finalSelectedObject, finalSelectedGroup, selectedMessagesIds)) {
++        if (finalSelectedObject != null && finalSelectedObject.mgDeletedGhost) {
++            mgGhost.confirmRemove(finalSelectedObject);
+             hideActionMode();
+             if (hideDimAfter) dimBehindView(false);
+             return;
+@@ -32551,6 +32560,10 @@ public class ChatActivity extends BaseFragment implements
+         if (message == null) {
+             return false;
+         }
++        if (message.mgDeletedGhost) {
++            if (longpress) mgGhost.confirmRemove(message);
++            return true;
++        }
+         if (!single && TlUtils.isInstance(message.messageOwner.action,
+                 TLRPC.TL_messageActionChangeCommunity.class,
+                 TLRPC.TL_messageActionGiftPremium.class,
+@@ -34685,7 +34698,7 @@ public class ChatActivity extends BaseFragment implements
+     }
+ 
+     public void selectReaction(View cell, MessageObject primaryMessage, ReactionsContainerLayout reactionsLayout, View fromView, float x, float y, ReactionsLayoutInBubble.VisibleReaction visibleReaction, boolean fromDoubleTap, boolean bigEmoji, boolean addToRecent, boolean withoutAnimation) {
+-        if (isInScheduleMode() || primaryMessage == null) {
++        if (isInScheduleMode() || primaryMessage == null || primaryMessage.mgDeletedGhost) {
+             return;
+         }
+         if (getMessagesController().isFrozen()) {
+@@ -47895,11 +47908,6 @@ public class ChatActivity extends BaseFragment implements
+                     options.add(OPTION_DELETE);
+                     icons.add(deleteIconRes);
+                 }
+-                if (mgGhost.isEditHistoryCandidate(selectedObject)) {
+-                    items.add(LocaleController.getString(R.string.MercurygramEditHistory));
+-                    options.add(OPTION_EDIT_HISTORY);
+-                    icons.add(R.drawable.msg_edit);
+-                }
+             } else {
+                 if ((allowChatActions || isEphemeralFromBot) && (primaryMessage == null || !primaryMessage.isWelcomeMessage()) && !isInsideContainer && chatMode != MODE_WELCOME_MESSAGES) {
+                     items.add(LocaleController.getString(R.string.Reply));
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java
+@@ -1713,4 +1713,6 @@
+         if (afterSignup) {
+             MessagesController.getInstance(currentAccount).putDialogsEndReachedAfterRegistration();
++            RecallSettings.newLogin(currentAccount);
+         }
++        RecallSettings.foreground(currentAccount);
+         MediaDataController.getInstance(currentAccount).loadStickersByEmojiOrName(AndroidUtilities.STICKERS_PLACEHOLDER_PACK_NAME, false, true);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+@@ -1285,2 +1285,3 @@
+         switchingAccount = false;
++        RecallSettings.foreground(account);
+     }
+@@ -1552,5 +1553,6 @@
+             } catch (Exception e) {
+                 FileLog.e(e);
+             }
++            RecallSettings.foreground(UserConfig.selectedAccount);
+         };
+         passcodeDialog.passcodeView.setDelegate(delegate);
+@@ -7319,3 +7321,4 @@
+         onPasscodeResume();
+         if (passcodeDialog == null || passcodeDialog.passcodeView.getVisibility() != View.VISIBLE) {
++            RecallSettings.foreground(UserConfig.selectedAccount);
+             actionBarLayout.onResume();

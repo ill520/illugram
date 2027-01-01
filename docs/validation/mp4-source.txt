@@ -1,0 +1,2 @@
+PASS 339 Java sources, 115 modified, 820 lazy-read guards, 2 resources and 3 notices
+source archive SHA-256 ea8acc906cc5db7442faee7a2013ade3c928bfd8b4d8bf6b05ec1a9f51152f40

@@ -1,0 +1,16 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+@@ -41310,5 +41310,11 @@
+             } else if (messageObject.isVoice() || messageObject.isRoundVideo()) {
+                 boolean result = MediaController.getInstance().playMessage(messageObject, muted);
+-                MediaController.getInstance().setVoiceMessagesPlaylist(result ? createVoiceMessagesPlaylist(messageObject, false) : null, false);
++                // illgram 2026-12-30. Adapted from Nekogram/Nekogram, ChatActivity.java
++                // 059479b0b19ef918c000246a928ffd04ee9a2188 (GPL-2.0-or-later).
++                // Explicitly clear the previous queue, including when more voice messages arrive.
++                boolean singleVoice = result && messageObject.isVoice() && !messageObject.isRoundVideo()
++                        && org.telegram.ui.IllgramFeatures.on("singlevoice");
++                MediaController.getInstance().setVoiceMessagesPlaylist(
++                        result && !singleVoice ? createVoiceMessagesPlaylist(messageObject, false) : null, false);
+                 if (result && !muted && messageMetricsView != null) messageMetricsView.feedPlay(messageObject);
+                 return result;

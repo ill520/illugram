@@ -1,0 +1,161 @@
+tgnet/TLRPC.java:22170 public static abstract class User extends TLObject
+tgnet/TLRPC.java:22171 public long id
+tgnet/TLRPC.java:22184 public boolean deleted
+tgnet/TLRPC.java:22221 public boolean bot_forum_view
+tgnet/TLRPC.java:22209 public ArrayList<RestrictionReason> restriction_reason = new ArrayList<>()
+tgnet/TLRPC.java:40028 public static abstract class Chat extends TLObject
+tgnet/TLRPC.java:40029 public long id
+tgnet/TLRPC.java:40061 public boolean forum
+tgnet/TLRPC.java:40078 public boolean monoforum
+tgnet/TLRPC.java:40063 public ArrayList<RestrictionReason> restriction_reason = new ArrayList<>()
+tgnet/TLRPC.java:45656 public static abstract class UserFull extends TLObject
+tgnet/TLRPC.java:25365 public static abstract class MessageAction extends TLObject
+tgnet/TLRPC.java:59874 public static class Message extends TLObject
+tgnet/TLRPC.java:59882 public MessageAction action
+tgnet/TLRPC.java:59883 public String message
+tgnet/TLRPC.java:59939 public int ttl
+tgnet/TLRPC.java:59913 public int ttl_period
+tgnet/TLRPC.java:59940 public int destroyTime
+tgnet/TLRPC.java:59941 public long destroyTimeMillis
+tgnet/TLRPC.java:59881 public int expire_date
+tgnet/TLRPC.java:59884 public MessageMedia media
+tgnet/TLRPC.java:59916 public boolean noforwards
+tgnet/TLRPC.java:59912 public ArrayList<RestrictionReason> restriction_reason = new ArrayList<>()
+tgnet/TLRPC.java:59891 public ArrayList<MessageEntity> entities = new ArrayList<>()
+tgnet/TLRPC.java:59500 public static abstract class MessageMedia extends TLObject
+tgnet/TLRPC.java:59533 public int ttl_seconds
+tgnet/TLRPC.java:32773 public static abstract class MessageEntity extends TLObject implements TLJsonBuilder.Serializable, TLJsonParser.Deserializable
+tgnet/TLRPC.java:33120 public static class TL_messageEntitySpoiler extends MessageEntity
+tgnet/TLRPC.java:43279 public static class RestrictionReason extends TLObject
+tgnet/TLRPC.java:358 public static abstract class DraftMessage extends TLObject
+tgnet/TLRPC.java:62067 public static abstract class Dialog extends TLObject
+tgnet/TLRPC.java:62089 public long id
+tgnet/TLRPC.java:62075 public int top_message
+tgnet/TLRPC.java:62078 public int unread_count
+tgnet/TLRPC.java:62079 public int unread_mentions_count
+tgnet/TLRPC.java:62088 public int last_message_date
+tgnet/TLRPC.java:62116 public static class TL_dialog extends Dialog
+HiddenAccountHelper.java public static boolean isVisibleActivatedAccount(int account)
+vault/MgVault.java public static boolean isVaultDialog(int account, long dialogId)
+vault/MgVault.java public static long channelId(int account)
+vault/MgVaultCrypto.java public static boolean isVaultMessage(CharSequence text)
+ui/ActionBar/INavigationLayout.java default BaseFragment getLastFragment()
+ui/ActionBar/INavigationLayout.java boolean isTransitionAnimationInProgress();
+ui/Components/EditTextCaption.java extends EditTextBoldCursor
+ui/Components/EditTextBoldCursor.java extends EditTextEffects
+ui/Components/EditTextEffects.java extends EditText
+messenger/UserConfig.java:29 public static int selectedAccount
+messenger/UserConfig.java:31 public final static int MAX_ACCOUNT_COUNT = 8
+messenger/UserConfig.java:92 public static UserConfig getInstance(int num)
+messenger/UserConfig.java:260 public TLRPC.User getCurrentUser()
+messenger/UserConfig.java:248 public long getClientUserId()
+messenger/UserConfig.java:238 public static boolean isValidAccount(int num)
+messenger/UserConfig.java:242 public boolean isClientActivated()
+messenger/UserObject.java:25 public static final long VERIFY = 489000L
+messenger/UserObject.java:27 public static final long OAUTH = 489001L
+messenger/UserObject.java:78 public static String getUserName(TLRPC.User user)
+messenger/UserObject.java:201 public static boolean isService(long user_id)
+messenger/UserObject.java:29 public static boolean isDeleted(TLRPC.User user)
+messenger/UserObject.java:41 public static boolean isReplyUser(TLRPC.User user)
+messenger/ChatObject.java:1978 public static boolean isNotInChat(TLRPC.Chat chat)
+messenger/ChatObject.java:2388 public static boolean canWriteToChat(TLRPC.Chat chat)
+messenger/ChatObject.java:2272 public static boolean canSendPlain(TLRPC.Chat chat)
+messenger/DialogObject.java:135 public static String getDialogTitle(TLObject dialog)
+messenger/DialogObject.java:105 public static boolean isUserDialog(long dialogId)
+messenger/DialogObject.java:101 public static boolean isChatDialog(long dialogId)
+messenger/DialogObject.java:109 public static boolean isEncryptedDialog(long dialogId)
+messenger/MediaDataController.java:10284 public static class DraftVoice
+messenger/MediaDataController.java:148 public static MediaDataController getInstance(int num)
+messenger/MediaDataController.java:8036 public TLRPC.DraftMessage getDraft(long dialogId, long threadId)
+messenger/MediaDataController.java:10279 public DraftVoice getDraftVoice(long dialog_id, long topic_id)
+messenger/support/LongSparseIntArray.java:172 public int indexOfKey(long key)
+messenger/MessagesController.java:187 public LongSparseArray<ArrayList<MessageObject>> dialogMessage = new LongSparseArray<>()
+messenger/MessagesController.java:267 public LongSparseIntArray blockePeers = new LongSparseIntArray()
+messenger/MessagesController.java:1581 public static MessagesController getInstance(int num)
+messenger/MessagesController.java:4693 public TLRPC.User getUser(Long id)
+messenger/MessagesController.java:4731 public TLRPC.Chat getChat(Long id)
+messenger/MessagesController.java:5288 public TLRPC.UserFull getUserFull(long uid)
+messenger/MessagesController.java:7848 public ArrayList<TLRPC.Dialog> getAllDialogs()
+messenger/MessagesController.java:20482 public TLRPC.Dialog getDialog(long did)
+messenger/MessagesController.java:20520 public boolean isClearingDialog(long did)
+messenger/MessagesController.java:4677 public boolean isPeerNoForwards(long dialogId)
+messenger/MessagesController.java:19907 public boolean isDialogMuted(long dialogId, long topicId)
+messenger/MessagesController.java:21169 public boolean checkCanOpenChat(Bundle bundle, BaseFragment fragment)
+messenger/MessageObject.java:204 public CharSequence messageText
+messenger/MessageObject.java:193 public TLRPC.Message messageOwner
+messenger/MessageObject.java:216 public MessageObject replyMessageObject
+messenger/MessageObject.java:270 public boolean isRestrictedMessage
+messenger/MessageObject.java:236 public boolean deleted
+messenger/MessageObject.java:257 public boolean mgDeletedGhost
+messenger/MessageObject.java:208 public String mgVaultText
+messenger/MessageObject.java:10274 public int getId()
+messenger/MessageObject.java:10406 public boolean isSecret()
+messenger/MessageObject.java:10243 public boolean isUnread()
+messenger/MessageObject.java:9943 public boolean isOutOwner()
+messenger/MessageObject.java:705 public boolean isHiddenSensitive()
+messenger/MessageObject.java:660 public boolean hasMediaSpoilers()
+messenger/MessageObject.java:10410 public boolean isSecretMedia()
+messenger/MessageObject.java:13973 public boolean isEphemeralAndNotWelcome()
+tgnet/ConnectionsManager.java:111 public final static int ConnectionStateWaitingForNetwork = 2
+tgnet/ConnectionsManager.java:110 public final static int ConnectionStateConnecting = 1
+tgnet/ConnectionsManager.java:113 public final static int ConnectionStateConnectingToProxy = 4
+tgnet/ConnectionsManager.java:114 public final static int ConnectionStateUpdating = 5
+tgnet/ConnectionsManager.java:112 public final static int ConnectionStateConnected = 3
+tgnet/ConnectionsManager.java:196 public static ConnectionsManager getInstance(int num)
+tgnet/ConnectionsManager.java:768 public boolean isTestBackend()
+tgnet/ConnectionsManager.java:645 public int getConnectionState()
+messenger/NotificationCenter.java:419 public interface NotificationCenterDelegate
+NotificationCenter.NotificationCenterDelegate void didReceivedNotification(int id, int account, Object... args);
+messenger/NotificationCenter.java:41 public static final int dialogsNeedReload = totalEvents++
+messenger/NotificationCenter.java:40 public static final int updateInterfaces = totalEvents++
+messenger/NotificationCenter.java:39 public static final int didReceiveNewMessages = totalEvents++
+messenger/NotificationCenter.java:45 public static final int messagesDeleted = totalEvents++
+messenger/NotificationCenter.java:46 public static final int historyCleared = totalEvents++
+messenger/NotificationCenter.java:90 public static final int replaceMessagesObjects = totalEvents++
+messenger/NotificationCenter.java:83 public static final int notificationsSettingsUpdated = totalEvents++
+messenger/NotificationCenter.java:108 public static final int userInfoDidLoad = totalEvents++
+messenger/NotificationCenter.java:71 public static final int chatInfoDidLoad = totalEvents++
+messenger/NotificationCenter.java:178 public static final int didUpdateConnectionState = totalEvents++
+messenger/NotificationCenter.java:218 public static final int appDidLogout = totalEvents++
+messenger/NotificationCenter.java:440 public static NotificationCenter getInstance(int num)
+messenger/NotificationCenter.java:728 public void updateObserver(boolean add, NotificationCenterDelegate observer, int id)
+ui/ActionBar/ActionBar.java:589 public void setBackButtonImage(int resource)
+ui/ActionBar/ActionBar.java:719 public void setTitle(CharSequence value)
+ui/ActionBar/ActionBar.java:856 public void setActionBarMenuOnItemClick(ActionBarMenuOnItemClick listener)
+ui/ActionBar/ActionBar.java:87 public static class ActionBarMenuOnItemClick
+ui/ActionBar/ActionBar.java:88 public void onItemClick(int id)
+ui/ActionBar/BaseFragment.java:93 public View fragmentView
+ui/ActionBar/BaseFragment.java:95 protected ActionBar actionBar
+ui/ActionBar/BaseFragment.java:224 public BaseFragment()
+ui/ActionBar/BaseFragment.java:344 public int getCurrentAccount()
+ui/ActionBar/BaseFragment.java:799 public INavigationLayout getParentLayout()
+ui/ActionBar/BaseFragment.java:955 public void whenFullyVisible(Runnable callback)
+ui/ActionBar/BaseFragment.java:644 public void onFragmentDestroy()
+ui/ActionBar/BaseFragment.java:336 protected View createView(Context context)
+ui/ActionBar/BaseFragment.java:684 public void onResume()
+ui/ActionBar/BaseFragment.java:696 public void onPause()
+ui/ActionBar/BaseFragment.java:757 public boolean onBackPressed(boolean invoked)
+ui/ActionBar/BaseFragment.java:881 public boolean canBeginSlide()
+ui/ActionBar/BaseFragment.java:841 public Activity getParentActivity()
+ui/ActionBar/BaseFragment.java:825 public boolean presentFragment(BaseFragment fragment)
+ui/ActionBar/BaseFragment.java:591 public void finishFragment()
+ui/ActionBar/BaseFragment.java:859 public void startActivityForResult(final Intent intent, final int requestCode)
+ui/ActionBar/BaseFragment.java:779 public void onActivityResultFragment(int requestCode, int resultCode, Intent data)
+ui/ActionBar/Theme.java:6271 public static boolean isCurrentThemeDark()
+ui/ChatActivity.java public long getDialogId()
+ui/ChatActivity.java:2606 public ChatActivity(Bundle args)
+ui/ChatActivity.java:14594 public ChatActivityEnterView getChatActivityEnterView()
+ui/Components/ChatActivityEnterView.java:15182 public void setFieldText(CharSequence text)
+ui/Components/ChatActivityEnterView.java:15363 public CharSequence getFieldText()
+ui/Components/ChatActivityEnterView.java:15338 public EditTextCaption getEditField()
+ui/Components/ChatActivityEnterView.java:15501 public boolean isRichDraftActive()
+ui/Components/ChatActivityEnterView.java:17945 public boolean isEditingMessage()
+ui/Components/ChatActivityEnterView.java:8950 public boolean isRecordingAudioVideo()
+ui/Components/ChatActivityEnterView.java:17957 public boolean hasAudioToSend()
+ui/Components/ChatActivityEnterView.java:15282 public void setFieldFocused()
+ui/Components/ChatActivityEnterView.java:17961 public void openKeyboard()
+ui/LaunchActivity.java:395 public static LaunchActivity instance
+ui/LaunchActivity.java:1235 public void switchToAccount(int account, boolean removeAll)
+ui/LaunchActivity.java:6834 public INavigationLayout getActionBarLayout()
+ui/LaunchActivity.java:6846 public INavigationLayout getRightActionBarLayout()
+PASS: 160 selected Telegram declarations, two settings hooks, 23 overlay sources. This is a signature check only.

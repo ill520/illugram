@@ -1,0 +1,1929 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/tgnet/AccountRoute.java b/TMessagesProj/src/main/java/org/telegram/tgnet/AccountRoute.java
+index b12316c1676dcf7b96f93d392967eebe48d7082e..852768185ae323ebe4810eae07a3adec0271f01a 100644
+--- a/TMessagesProj/src/main/java/org/telegram/tgnet/AccountRoute.java
++++ b/TMessagesProj/src/main/java/org/telegram/tgnet/AccountRoute.java
+@@ -570,6 +570,10 @@ public final class AccountRoute {
+     }
+ 
+     // 只与同槽最后一次 JNI 入队互斥，持久化和请求回调均在这把锁之外。
++    static synchronized void pauseRemovedPool(int slot, String key) {
++        if (AirportRoutes.isPool(key) && key.equals(choice(slot))) beginPoolChange(slot);
++    }
++
+     private static void beginPoolChange(int slot) {
+         invalidate(slot);
+         synchronized (dispatchLock(slot)) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/tgnet/AirportEngine.java b/TMessagesProj/src/main/java/org/telegram/tgnet/AirportEngine.java
+index 4e7f262fac6d77531e10f9ab26fb0e42ea136b54..3df4c304c2717b7df28e982168afb2de7c45fde9 100644
+--- a/TMessagesProj/src/main/java/org/telegram/tgnet/AirportEngine.java
++++ b/TMessagesProj/src/main/java/org/telegram/tgnet/AirportEngine.java
+@@ -238,6 +238,25 @@ public final class AirportEngine {
+         }, 1500, TimeUnit.MILLISECONDS);
+     }
+ 
++    // 探测和启动中的租约也属于池。移除后，先前排队或仍在解析地址的任务不能启动进程。
++    private static final ArrayList<Lease> processes = new ArrayList<>();
++    private static volatile long generation;
++    static long generation() { return generation; }
++
++    static boolean stopAll(long deadline) throws IOException {
++        Lease[] pending;
++        synchronized (processes) {
++            generation++;
++            pending = processes.toArray(new Lease[0]);
++        }
++        for (Lease lease : pending) lease.close();
++        for (Lease lease : pending) {
++            if (!lease.awaitStopped(deadline)) return false;
++            synchronized (processes) { processes.remove(lease); }
++        }
++        return true;
++    }
++
+     public static final class Lease implements Closeable {
+         public final String host = ADDRESS, user, password;
+         public final int port;
+@@ -250,10 +269,24 @@ public final class AirportEngine {
+             this.port = port;
+             this.user = user;
+             this.password = password;
++            synchronized (processes) { processes.add(this); }
+         }
+ 
+         public synchronized boolean isAlive() { return !closed && !exited && running(process); }
+ 
++        // 移除时必须等子进程实际消失，close 只是异步请求终止。
++        boolean awaitStopped(long deadline) throws IOException {
++            while (running(process)) {
++                if (System.nanoTime() >= deadline) return false;
++                try { Thread.sleep(15); }
++                catch (InterruptedException interrupted) {
++                    Thread.currentThread().interrupt();
++                    throw error();
++                }
++            }
++            return true;
++        }
++
+         public void onExit(Runnable callback) {
+             synchronized (this) {
+                 if (closed) return;
+@@ -274,6 +307,7 @@ public final class AirportEngine {
+                 notify = closed ? null : listener;
+                 listener = null;
+             }
++            if (!running(process)) synchronized (processes) { processes.remove(this); }
+             if (notify != null) notify.run();
+         }
+ 
+@@ -286,10 +320,15 @@ public final class AirportEngine {
+     }
+ 
+     public static Lease open(Context context, Node node) throws IOException {
+-        return bounded(OPEN_MS, budget -> start(context, node, budget));
++        return open(context, node, generation());
++    }
++
++    static Lease open(Context context, Node node, long epoch) throws IOException {
++        return bounded(OPEN_MS, budget -> start(context, node, budget, epoch));
+     }
+ 
+-    private static Lease start(Context context, Node node, Budget budget) throws IOException {
++    private static Lease start(Context context, Node node, Budget budget, long epoch) throws IOException {
++        if (epoch != generation) throw error();
+         Process child = null;
+         try {
+             String dir = context.getApplicationInfo().nativeLibraryDir;
+@@ -310,8 +349,13 @@ public final class AirportEngine {
+             Lease lease;
+             try {
+                 budget.check();
+-                child = command.start();
+-                lease = budget.keep(new Lease(child, port, user, pass));
++                synchronized (processes) {
++                    if (epoch != generation) throw error();
++                    child = command.start();
++                    lease = new Lease(child, port, user, pass);
++                }
++                new Thread(lease::watch, "ill-pool-exit").start();
++                budget.keep(lease);
+                 try (OutputStream input = child.getOutputStream()) { input.write(json); }
+             } finally { Arrays.fill(json, (byte)0); }
+             // 子进程绑定成功后才回报就绪，防止端口被抢占时泄露认证串。
+@@ -326,7 +370,6 @@ public final class AirportEngine {
+             budget.check();
+             try (Socket socket = budget.keep(connect(port))) { authenticate(socket, user, pass); }
+             if (!lease.isAlive()) throw error();
+-            new Thread(lease::watch, "ill-pool-exit").start();
+             child = null;
+             return lease;
+         } catch (InterruptedException interrupted) {
+@@ -377,10 +420,14 @@ public final class AirportEngine {
+     }
+ 
+     public static int probe(Context context, Node node) {
++        return probe(context, node, generation());
++    }
++
++    static int probe(Context context, Node node, long epoch) {
+         try {
+             // 探活共用同一时限，启动时不再向池中嵌套提交。
+             return bounded(PROBE_MS, budget -> {
+-                try (Lease lease = start(context, node, budget);
++                try (Lease lease = start(context, node, budget, epoch);
+                      Socket socket = budget.keep(connect(lease.port))) {
+                     long start = System.nanoTime();
+                     tunnel(socket, lease.user, lease.password);
+diff --git a/TMessagesProj/src/main/java/org/telegram/tgnet/AirportRoutes.java b/TMessagesProj/src/main/java/org/telegram/tgnet/AirportRoutes.java
+index ae0bf1a2bb1977204dac6510f7c8759dfffc362a..4255d2d1a8799cc9cc9b3b4f50db1ff7528ab4a0 100644
+--- a/TMessagesProj/src/main/java/org/telegram/tgnet/AirportRoutes.java
++++ b/TMessagesProj/src/main/java/org/telegram/tgnet/AirportRoutes.java
+@@ -36,6 +36,11 @@ public final class AirportRoutes {
+ 
+     private static final class Obsolete extends IOException {}
+ 
++    private static final class ImportProblem extends IOException {
++        final String code;
++        ImportProblem(String code) { this.code = code; }
++    }
++
+     // 仅网络协调线程等待短事务。存储线程不等待探测、订阅或租约。
+     private static <T> T disk(Callable<T> action) throws IOException {
+         try { return worker.submit(action).get(); }
+@@ -50,13 +55,25 @@ public final class AirportRoutes {
+     }
+ 
+     private static State copy() throws IOException {
++        return copy(null);
++    }
++
++    private static State copy(Snapshot expected) throws IOException {
+         return disk(() -> {
+             State from = load(), s = new State();
++            if (expected != null && expected.identity != from.identity) throw new Obsolete();
+             s.pool = from.pool;
+             s.url = from.url;
+             s.ms.putAll(from.ms);
+             s.checked.putAll(from.checked);
+             s.bindings.putAll(from.bindings);
++            synchronized (AccountRoute.class) {
++                s.observed.putAll(live);
++                for (Map.Entry<String, Binding> e : s.bindings.entrySet()) {
++                    if (started.contains(e.getKey()) || s.observed.containsKey(e.getKey()))
++                        s.owners.put(e.getKey(), new ProbeTicket(e.getValue().slot));
++                }
++            }
+             return s;
+         });
+     }
+@@ -70,25 +87,72 @@ public final class AirportRoutes {
+             new SynchronousQueue<>());
+     private static final ScheduledExecutorService watchdog = Executors.newSingleThreadScheduledExecutor();
+     private static final AtomicLong generations = new AtomicLong();
++    // 一轮恢复只对当前账号生效。正式连接验证异步返回时仍沿用同一截止时间。
++    private static final class Attempts {
++        final Set<String> failed = new HashSet<>();
++        final long until;
++        Attempts(Attempts previous) {
++            if (previous != null) failed.addAll(previous.failed);
++            until = previous == null ? AirportEngine.deadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(24))
++                    : previous.until;
++        }
++    }
+     private static final class Session {
+         final AirportEngine.Lease lease;
+         final String nodeId;
++        final Attempts attempts;
+         volatile boolean probeFailed, verifying, connectionFailed;
+         volatile long version = generations.incrementAndGet();
+-        Session(AirportEngine.Lease lease, String nodeId) {
++        Session(AirportEngine.Lease lease, String nodeId, Attempts attempts) {
+             this.lease = lease;
+             this.nodeId = nodeId;
++            this.attempts = attempts;
+         }
+     }
+     private static final ConcurrentMap<String, Session> live = new ConcurrentHashMap<>();
+     private static final Set<String> restoring = ConcurrentHashMap.newKeySet();
+     private static final Set<String> started = ConcurrentHashMap.newKeySet();
++    // 一个页面一次操作，离开时只取消自己的测速，不打断存储事务和其他页面。
++    public static final class ProbeTicket {
++        private final int slot;
++        private final long user;
++        private volatile boolean cancelled;
++        private volatile Snapshot imported;
++        public ProbeTicket(int slot) {
++            this.slot = slot;
++            user = UserConfig.getInstance(slot).getClientUserId();
++        }
++        public void cancel() { cancelled = true; }
++        public Snapshot imported() { return imported; }
++        public boolean valid() { return !cancelled && user == UserConfig.getInstance(slot).getClientUserId(); }
++    }
++    private static final ThreadLocal<ProbeTicket> pageProbe = new ThreadLocal<>();
++    private static final Set<String> offline = ConcurrentHashMap.newKeySet();
++    private static final Set<String> switching = ConcurrentHashMap.newKeySet();
++    private static final class Failures {
++        final long user;
++        final Set<String> previous = new HashSet<>();
++        int count;
++        long cooldown;
++        Failures(long user) { this.user = user; }
++    }
++    // 只在 AccountRoute.class 下读写。绑定键独立，即使共用同一节点也不共享失败次数。
++    private static final Map<String, Failures> failures = new HashMap<>();
++    // 由 AccountRoute.class 保护。进程真正稳定后才清零，防止连续闪退形成无限重启。
++    private static final class Restart {
++        int count;
++        boolean queued, stopped;
++    }
++    private static final Map<String, Restart> restarts = new HashMap<>();
+     private static final AtomicBoolean updatesStarted = new AtomicBoolean();
+     private static final String PREFIX = "airport.";
+     private static final long PERIOD = TimeUnit.HOURS.toMillis(12);
+     private static final long EXPIRY = TimeUnit.HOURS.toMillis(24);
+     private static ScheduledFuture<?> alarm;
+-    private static State state;
++    private static volatile State state;
++    private static volatile boolean removing;
++    private static final List<AirportEngine.Lease> closing = new ArrayList<>();
++    public static boolean loaded() { return state != null && !removing; }
+     private static volatile Snapshot view = new Snapshot(new State());
+     private static Context context() { return ApplicationLoader.applicationContext; }
+     public static boolean isPool(String key) { return key != null && key.startsWith(PREFIX); }
+@@ -127,6 +191,17 @@ public final class AirportRoutes {
+     }
+     public static Snapshot snapshot() { return view; }
+ 
++    public static String routeState(int slot, String key) {
++        if (!isPool(key)) return "";
++        if (!loaded()) return "reading";
++        if (!owns(slot, key) || view.missing(key)) return "missing";
++        if (switching.contains(key)) return "switching";
++        if (offline.contains(key)) return "offline";
++        if (lookup(key) != null) return "connected";
++        if (restoring.contains(slot + "/" + key)) return "connecting";
++        return "unavailable";
++    }
++
+     // 只记该槽是否尚未完成机场登录的正式线路交接。独立于登录文件，不保存代理标识和任何凭据。
+     static boolean guarded(int slot) {
+         try { return markers().getBoolean("promotion." + slot, false); }
+@@ -161,6 +236,7 @@ public final class AirportRoutes {
+     }
+ 
+     public static final class Snapshot {
++        private final Object identity;
+         public final List<Row> rows;
+         public final Summary summary;
+         public final long remaining, expires;
+@@ -169,7 +245,15 @@ public final class AirportRoutes {
+         private final Map<String,Integer> owners = new HashMap<>();
+         private final Map<String,String> boundIds = new HashMap<>();
+         private final Set<Integer> missingSlots = new HashSet<>();
++        private final Set<String> automatic = new HashSet<>();
++        public boolean automatic(String key) { return automatic.contains(key); }
++        public int reachable() {
++            int count = 0;
++            for (Row row : rows) if (row.latency >= 0) count++;
++            return count;
++        }
+         private Snapshot(State source) {
++            identity = source.identity;
+             List<Row> list = new ArrayList<>();
+             Map<String,Node> byId = new HashMap<>();
+             for (Node n : source.nodes()) {
+@@ -186,6 +270,7 @@ public final class AirportRoutes {
+             labels = new HashMap<>();
+             for (Map.Entry<String, Binding> entry : source.bindings.entrySet()) {
+                 Binding binding = entry.getValue();
++                if (binding.mode == Mode.AUTO) automatic.add(entry.getKey());
+                 owners.put(entry.getKey(), binding.slot);
+                 Node node = byId.get(binding.id);
+                 if (node != null && node.matchesBinding(binding.region)) {
+@@ -197,6 +282,14 @@ public final class AirportRoutes {
+             }
+         }
+         public String label(String key) { return labels.get(key); }
++        public String accounts() {
++            StringBuilder numbers = new StringBuilder();
++            for (Integer slot : new TreeSet<>(owners.values())) {
++                if (numbers.length() > 0) numbers.append(", ");
++                numbers.append('#').append((long) slot + 1);
++            }
++            return numbers.toString();
++        }
+         public boolean missing(String key) { return owners.containsKey(key) && !boundIds.containsKey(key); }
+     }
+ 
+@@ -217,6 +310,8 @@ public final class AirportRoutes {
+     }
+ 
+     private static final class State {
++        final Object identity = new Object();
++        final long generation = AirportEngine.generation();
+         String source = "", url = "", usage = "";
+         ImportResult pool;
+         long updated;
+@@ -224,6 +319,15 @@ public final class AirportRoutes {
+         Map<String, Long> ms = new HashMap<>();
+         Map<String, Long> checked = new HashMap<>();
+         Map<String, Binding> bindings = new LinkedHashMap<>();
++        // 仅测速快照持有发起时的入口和身份，不写入订阅文件。
++        final Map<String, Session> observed = new HashMap<>();
++        final Map<String, ProbeTicket> owners = new HashMap<>();
++        boolean sameProbe(State now, String key, Binding binding) {
++            ProbeTicket owner = owners.get(key);
++            return owner != null && owner.valid() && now.bindings.get(key) == binding
++                    && observed.get(key) == live.get(key)
++                    && Objects.equals(checked.get(binding.id), now.checked.get(binding.id));
++        }
+         List<Node> nodes() { return pool == null ? Collections.emptyList() : pool.nodes; }
+         Node node(String id) {
+             for (Node n : nodes()) if (n.id.equals(id)) return n;
+@@ -252,11 +356,16 @@ public final class AirportRoutes {
+     }
+ 
+     private static State load() throws IOException {
++        if (removing || markers().getBoolean("removing", false)) {
++            finishRemoval();
++            return state;
++        }
+         if (state != null) return state;
+         State s = new State();
+         byte[] plain = AirportVault.read(context());
+         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(plain))) {
+-            if (plain.length != 0) {
++            // 已移除时只有四字节空记录，仍由密钥库认证，原地址、配置、绑定均已覆盖。
++            if (plain.length != 0 && !(plain.length == 4 && Arrays.equals(plain, new byte[]{0, 0, 0, 2}))) {
+                 if (in.readInt() != 1) throw new IOException();
+                 s.source = read(in);
+                 s.url = read(in);
+@@ -322,7 +431,7 @@ public final class AirportRoutes {
+             state = s;
+             view = next;
+         }
+-        if (markers().getBoolean("updates", false) != s.scheduled) {
++        if (!Boolean.valueOf(s.scheduled).equals(markers().getAll().get("updates"))) {
+             markers().edit().putBoolean("updates", s.scheduled).apply();
+         }
+         if (alarm != null) alarm.cancel(false);
+@@ -334,7 +443,8 @@ public final class AirportRoutes {
+     }
+ 
+     static void resumeUpdates() {
+-        if (markers().getBoolean("updates", false) && updatesStarted.compareAndSet(false, true)) {
++        if ((Boolean.TRUE.equals(markers().getAll().get("updates")) || Boolean.TRUE.equals(markers().getAll().get("removing")))
++                && updatesStarted.compareAndSet(false, true)) {
+             worker.execute(() -> {
+                 try { load(); }
+                 catch (IOException | RuntimeException failure) { updatesStarted.set(false); report("storage"); }
+@@ -343,16 +453,23 @@ public final class AirportRoutes {
+     }
+ 
+     private static void tick() {
++        if (!scheduled() || state == null || removing) return;
++        Snapshot expected = view;
++        String url = state.url;
+         long observed = imports.get();
+         Runnable retryLater = () -> {
+-            if (!scheduled()) return;
++            if (!scheduled() || expected.identity != view.identity) return;
+             if (observed != imports.get() && alarm != null && !alarm.isDone()) return;
+             alarm = worker.schedule(AirportRoutes::tick, PERIOD, TimeUnit.MILLISECONDS);
+             report("update");
+         };
+         try {
+             network.execute(AirportEngine.timed(() -> {
+-                try { if (observed == imports.get() && scheduled()) fetch(copy().url, observed); }
++                try { if (observed == imports.get() && scheduled()) fetch(url, observed, expected); }
++                catch (ImportProblem issue) {
++                    if ("updatedUntested".equals(issue.code)) report(issue.code);
++                    else worker.execute(retryLater);
++                }
+                 catch (IOException | RuntimeException failed) { worker.execute(retryLater); }
+             }));
+         } catch (RejectedExecutionException full) { retryLater.run(); }
+@@ -376,9 +493,21 @@ public final class AirportRoutes {
+     }
+ 
+     private static void fetch(String url, long token) throws IOException {
++        fetch(url, token, null);
++    }
++
++    private static void fetch(String url, long token, Snapshot expected) throws IOException {
++        if (url == null || !url.regionMatches(true, 0, "https://", 0, 8)) throw new ImportProblem("invalidLink");
+         if (url.isEmpty() || token != imports.get()) throw new Obsolete();
+-        AirportSubscription.Result result = AirportSubscription.fetch(url);
+-        try { replace(decode(result.body), url, result.userInfo == null ? "" : result.userInfo, token); }
++        AirportSubscription.Result result;
++        try { result = AirportSubscription.fetch(url); }
++        catch (IOException failed) { throw new ImportProblem("unreachable"); }
++        try {
++            String usage = result.userInfo == null ? "" : result.userInfo;
++            long expiry = AirportPool.usage(usage).expireSeconds;
++            if (expiry > 0 && expiry <= System.currentTimeMillis() / 1000) throw new ImportProblem("expired");
++            replace(decode(result.body), url, usage, token, expected);
++        }
+         finally { Arrays.fill(result.body, (byte) 0); }
+     }
+ 
+@@ -421,22 +550,83 @@ public final class AirportRoutes {
+     }
+ 
+     private static void replace(String source, String url, String usage) throws IOException {
+-        replace(source, url, usage, imports.incrementAndGet());
++        replace(source, url, usage, imports.incrementAndGet(), null);
+     }
+ 
+-    private static void replace(String source, String url, String usage, long token) throws IOException {
++    private static void replace(String source, String url, String usage, long token, Snapshot expected) throws IOException {
++        int start = 0;
++        while (start < source.length() && (source.charAt(start) == '\uFEFF' || Character.isWhitespace(source.charAt(start)))) start++;
++        if (start < source.length() && source.charAt(start) == '<') throw new ImportProblem("webpage");
+         State s = new State();
+         s.source = source;
+         s.url = url;
+         s.usage = usage;
+         s.pool = AirportPool.parse(source, url);
+         if (s.nodes().isEmpty() || s.pool.rejected.containsKey("limit")) throw new Rejected(s.pool.summary);
++        ProbeTicket ticket = pageProbe.get();
+         disk(() -> {
+-            if (token != imports.get()) throw new Obsolete();
++            verifyChange(expected, token);
++            if (ticket != null && !ticket.valid()) throw new Obsolete();
+             commitImport(s);
++            if (ticket != null) ticket.imported = view;
+             return null;
+         });
+-        retest();
++        try { retest(); }
++        catch (Obsolete superseded) {
++            if (view.identity != s.identity) throw superseded;
++            throw new ImportProblem("updatedUntested");
++        }
++        catch (IOException | RuntimeException failed) { throw new ImportProblem("updatedUntested"); }
++    }
++
++    private static State verifyChange(Snapshot expected, long token) throws IOException {
++        State current = load();
++        if (token != imports.get() || expected != null &&
++                (current.identity != expected.identity || !view.owners.equals(expected.owners))) throw new Obsolete();
++        return current;
++    }
++
++    // 先记下已确认的移除意图；进程中断后必须先清理，不能恢复旧节点。
++    private static void remove(Snapshot expected, long token) throws IOException {
++        State previous = verifyChange(expected, token);
++        ProbeTicket ticket = pageProbe.get();
++        if (expected == null || previous.pool == null || ticket != null && !ticket.valid()) throw new Obsolete();
++        finishRemoval();
++    }
++
++    private static void finishRemoval() throws IOException {
++        removing = true;
++        boolean recorded = false;
++        try {
++            recorded = markers().edit().putBoolean("removing", true).putBoolean("updates", false).commit();
++        } finally {
++            if (alarm != null) alarm.cancel(false);
++            alarm = null;
++            synchronized (AccountRoute.class) {
++                for (Map.Entry<String,Integer> entry : view.owners.entrySet()) {
++                    AccountRoute.pauseRemovedPool(entry.getValue(), entry.getKey());
++                    started.remove(entry.getKey());
++                }
++                for (String key : new ArrayList<>(live.keySet())) {
++                    Session session = detach(key);
++                    if (session != null) closing.add(session.lease);
++                }
++                restarts.clear();
++            }
++            for (AirportEngine.Lease lease : closing) lease.close();
++        }
++        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
++        if (!AirportEngine.stopAll(deadline) || !recorded) throw new IOException();
++        for (AirportEngine.Lease lease : closing) if (!lease.awaitStopped(deadline)) throw new IOException();
++        closing.clear();
++        byte[] empty = {0, 0, 0, 2};
++        AirportVault.write(context(), empty);
++        byte[] stored = AirportVault.read(context());
++        try { if (!Arrays.equals(empty, stored)) throw new IOException(); }
++        finally { Arrays.fill(stored, (byte) 0); }
++        if (!markers().edit().remove("removing").commit()) throw new IOException();
++        publish(new State());
++        removing = false;
+     }
+ 
+     private static void commitImport(State s) throws IOException {
+@@ -472,14 +662,15 @@ public final class AirportRoutes {
+     }
+ 
+     private static void retest() throws IOException {
++        if (!online()) { report("offline"); return; }
+         State s = copy();
+         scan(s, null, true);
+         for (Map.Entry<String, Binding> e : s.bindings.entrySet()) {
+             Binding b = e.getValue();
+             if (!e.getKey().equals(AccountRoute.choice(b.slot)) || !started.contains(e.getKey())) continue;
+-            if (matches(s, b) && (lookup(e.getKey()) == null || s.ms.getOrDefault(b.id, 0L) < 0)) {
++            if (matches(s, b)) {
+                 String key = e.getKey();
+-                Session prior = live.get(key);
++                Session prior = s.observed.get(key);
+                 try { applySelection(s, b, key, prior); }
+                 catch (Obsolete stale) { continue; }
+                 catch (IOException | RuntimeException failure) { fail(s, b, key, prior); }
+@@ -501,17 +692,39 @@ public final class AirportRoutes {
+         State now = current(snapshot);
+         if (now.checked.getOrDefault(id, Long.MIN_VALUE) > startedAt) throw new Obsolete();
+         int latency = snapshot.ms.get(id).intValue();
+-        recordProbe(now, id, latency);
++        now.ms.put(id, (long) latency);
++        now.checked.put(id, snapshot.checked.get(id));
+         // 失效确认后立即撤销该节点的通话授权，不能等同区候选全部测完。
+-        for (Session session : live.values()) {
+-            if (!id.equals(session.nodeId)) continue;
+-            if (latency < 0) session.version = generations.incrementAndGet();
+-            session.probeFailed = latency < 0;
++        synchronized (AccountRoute.class) {
++            for (Map.Entry<String, Binding> e : snapshot.bindings.entrySet()) {
++                if (!id.equals(e.getValue().id) || !snapshot.sameProbe(now, e.getKey(), e.getValue())) continue;
++                Session session = snapshot.observed.get(e.getKey());
++                if (session == null || !id.equals(session.nodeId)) continue;
++                if (latency < 0) session.version = generations.incrementAndGet();
++                session.probeFailed = latency < 0;
++            }
+         }
+     }
+ 
++    private static boolean online() {
++        android.net.ConnectivityManager manager = (android.net.ConnectivityManager) context().getSystemService(Context.CONNECTIVITY_SERVICE);
++        android.net.NetworkInfo network = manager == null ? null : manager.getActiveNetworkInfo();
++        return network != null && network.isConnected();
++    }
++
++    private static void checkProbe(ProbeTicket ticket) throws IOException {
++        if (ticket != null && !ticket.valid()) throw new Obsolete();
++        android.os.PowerManager power = (android.os.PowerManager) context().getSystemService(Context.POWER_SERVICE);
++        if (power != null && !power.isInteractive()) throw new Obsolete();
++        android.app.KeyguardManager lock = (android.app.KeyguardManager) context().getSystemService(Context.KEYGUARD_SERVICE);
++        if (lock != null && lock.isKeyguardLocked()) throw new Obsolete();
++        if (!online()) throw new ImportProblem("offline");
++    }
++
+     // 先测已有绑定。总预算覆盖整轮，不给每个节点单独叠加超时。
+     private static void scan(State s, Binding target, boolean force) throws IOException {
++        ProbeTicket ticket = pageProbe.get();
++        checkProbe(ticket);
+         Set<String> first = new HashSet<>();
+         for (Map.Entry<String, Binding> e : s.bindings.entrySet()) {
+             if (started.contains(e.getKey())) first.add(e.getValue().id);
+@@ -538,18 +751,27 @@ public final class AirportRoutes {
+         long deadline = AirportEngine.deadline(now + TimeUnit.SECONDS.toNanos(8));
+         try {
+             while (System.nanoTime() < deadline && (next.hasNext() || !pending.isEmpty())) {
++                checkProbe(ticket);
+                 while (pending.size() < 3 && next.hasNext()) {
+                     Node n = next.next();
+-                    pending.put(completed.submit(() -> AirportEngine.probe(context(), n)), n);
++                    pending.put(completed.submit(() -> {
++                        checkProbe(ticket);
++                        return AirportEngine.probe(context(), n, s.generation);
++                    }), n);
+                 }
+-                Future<Integer> result = completed.poll(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+-                if (result == null) break;
++                Future<Integer> result = completed.poll(Math.min(deadline - System.nanoTime(),
++                        TimeUnit.MILLISECONDS.toNanos(100)), TimeUnit.NANOSECONDS);
++                if (result == null) continue;
+                 Node n = pending.remove(result);
+                 int latency;
+                 try { latency = result.get(); }
+-                catch (ExecutionException failed) { latency = -1; }
++                catch (ExecutionException failed) {
++                    if (failed.getCause() instanceof IOException) throw (IOException) failed.getCause();
++                    latency = -1;
++                }
++                checkProbe(ticket);
+                 recordProbe(s, n.id, latency);
+-                disk(() -> { mergeProbe(s, n.id, now); return null; });
++                disk(() -> { checkProbe(ticket); mergeProbe(s, n.id, now); return null; });
+             }
+         } catch (RejectedExecutionException full) {
+             throw new IOException();
+@@ -559,16 +781,12 @@ public final class AirportRoutes {
+         } finally {
+             for (Future<Integer> job : pending.keySet()) job.cancel(true);
+         }
+-        disk(() -> { view = new Snapshot(current(s)); return null; });
++        disk(() -> { checkProbe(ticket); view = new Snapshot(current(s)); return null; });
+     }
+ 
+     private static String nodeId(int index) { return view.rows.get(index).id; }
+ 
+-    private static Selection choose(State s, Binding b) {
+-        return choose(s, b, false);
+-    }
+-
+-    private static Selection choose(State s, Binding b, boolean excludeCurrent) {
++    private static Selection choose(State s, Binding b, Set<String> failed) {
+         Set<String> occupied = new HashSet<>();
+         for (Map.Entry<String,Binding> e : s.bindings.entrySet()) {
+             Binding other = e.getValue();
+@@ -583,23 +801,20 @@ public final class AirportRoutes {
+             candidates = new ArrayList<>(candidates);
+             candidates.removeIf(node -> !node.id.equals(b.id) && occupied.contains(node.id));
+         }
+-        Map<String,Long> latency = s.ms;
+-        if (excludeCurrent) {
+-            latency = new HashMap<>(latency);
+-            latency.put(b.id, -1L);
+-        }
+-        return AirportPool.select(candidates, latency, occupied, b.mode, b.request, b.id, b.region);
++        return AirportPool.select(candidates, s.ms, occupied, b.mode, b.request, b.id, b.region, failed);
+     }
+ 
+     private static String prepare(int slot, String mode, String request) throws IOException {
+-        State s = copy();
++        return prepare(slot, mode, request, null);
++    }
++
++    private static String prepare(int slot, String mode, String request, Snapshot expected) throws IOException {
++        State s = copy(expected);
+         if (s.nodes().isEmpty()) throw new IOException();
+         Binding b = new Binding(slot, Mode.valueOf(mode), request, "", "");
+         scan(s, b, false);
+-        Selection selected = choose(s, b);
+-        if (selected.node == null) throw new IOException();
+         String key = PREFIX + UUID.randomUUID();
+-        install(s, key, b, selected.node, null);
++        installNext(s, key, b, null, new Attempts(null));
+         return key;
+     }
+ 
+@@ -608,23 +823,51 @@ public final class AirportRoutes {
+                 && started.contains(key) && live.get(key) == prior;
+     }
+ 
+-    private static void install(State snapshot, String key, Binding source, Node n, Session observed) throws IOException {
+-        install(snapshot, key, source, n, observed, false);
++    private static boolean installNext(State s, String key, Binding b, Session observed, Attempts attempts) throws IOException {
++        while (System.nanoTime() < attempts.until) {
++            checkProbe(pageProbe.get());
++            if (!b.id.isEmpty() && !unchanged(b, key, observed)) throw new Obsolete();
++            Selection selected = choose(s, b, attempts.failed);
++            if (selected.node == null) break;
++            if (selected.changed && !canSwitch(key, b)) break;
++            Node n = selected.node;
++            AirportEngine.Lease lease;
++            try { lease = AirportEngine.open(context(), n, s.generation); }
++            catch (IOException failed) {
++                // 只跳过打不开的入口。存储、账号变动等错误不能误判成节点失效。
++                if (!attempts.failed.add(n.id)) break;
++                continue;
++            }
++            install(s, key, b, n, observed, attempts, lease);
++            return selected.changed;
++        }
++        throw new IOException();
+     }
+ 
+     private static void install(State snapshot, String key, Binding source, Node n, Session observed,
+-                                boolean excludeCurrent) throws IOException {
+-        AirportEngine.Lease lease = AirportEngine.open(context(), n);
++                                Attempts attempts, AirportEngine.Lease lease) throws IOException {
++        ProbeTicket ticket = pageProbe.get();
+         try {
+             disk(() -> {
+                 State now = current(snapshot);
++                if (ticket != null && !ticket.valid()) throw new Obsolete();
+                 if (!source.id.isEmpty() && (now.bindings.get(key) != source || !unchanged(source, key, observed)))
+                     throw new Obsolete();
+                 if (!n.id.equals(source.id)) {
+-                    Selection actual = choose(now, source, excludeCurrent);
++                    if (!source.id.isEmpty() && !canSwitch(key, source)) throw new Obsolete();
++                    Selection actual = choose(now, source, attempts.failed);
+                     if (actual.node == null || !actual.node.id.equals(n.id)) throw new Obsolete();
+                 }
+-                attach(now, key, source.with(n), n, lease);
++                attach(now, key, source.with(n), n, lease, attempts);
++                if (!source.id.isEmpty() && !source.id.equals(n.id)) {
++                    synchronized (AccountRoute.class) {
++                        Failures f = failures.get(key);
++                        if (f != null) {
++                            f.count = 0;
++                            f.cooldown = android.os.SystemClock.elapsedRealtime() + 60000L;
++                        }
++                    }
++                }
+                 return null;
+             });
+         } catch (IOException | RuntimeException failed) {
+@@ -633,7 +876,7 @@ public final class AirportRoutes {
+         }
+     }
+ 
+-    private static void attach(State s, String key, Binding b, Node n, AirportEngine.Lease lease) throws IOException {
++    private static void attach(State s, String key, Binding b, Node n, AirportEngine.Lease lease, Attempts attempts) throws IOException {
+         Binding previous = s.bindings.put(key, b);
+         try {
+             if (!lease.isAlive() || !"127.0.0.1".equals(lease.host) || lease.port <= 1 || lease.port > 65535
+@@ -644,7 +887,7 @@ public final class AirportRoutes {
+             else s.bindings.put(key, previous);
+             throw e;
+         }
+-        Session session = new Session(lease, n.id);
++        Session session = new Session(lease, n.id, attempts);
+         Session prior;
+         synchronized (AccountRoute.class) {
+             AccountRoute.invalidatePool(b.slot, key);
+@@ -660,12 +903,13 @@ public final class AirportRoutes {
+                 live.remove(key, session);
+                 if (!key.equals(AccountRoute.choice(b.slot))) return;
+                 AccountRoute.apply(b.slot);
+-                retry(b.slot, key);
++                recoverIfNeeded(b.slot, key, null, true);
+             }
+         });
+     }
+ 
+     static ProxySettings lookup(String key) {
++        if (removing) return null;
+         Session session = live.get(key);
+         if (session == null || session.connectionFailed || !session.nodeId.equals(view.boundIds.get(key)) || !session.lease.isAlive()) return null;
+         AirportEngine.Lease lease = session.lease;
+@@ -675,6 +919,7 @@ public final class AirportRoutes {
+ 
+     private static Session detach(String key) {
+         synchronized (AccountRoute.class) {
++            restarts.remove(key);
+             Integer owner = view.owners.get(key);
+             if (owner != null && live.containsKey(key)) AccountRoute.invalidatePool(owner, key);
+             return live.remove(key);
+@@ -689,6 +934,7 @@ public final class AirportRoutes {
+     // 登录记录尚未确认清除时仅停用本槽入口，密封绑定继续保留。
+     static void suspend(int slot, String key) {
+         if (!isPool(key) || !owns(slot, key)) return;
++        offline.remove(key);
+         started.remove(key);
+         Session session = detach(key);
+         if (session != null) session.lease.close();
+@@ -696,6 +942,8 @@ public final class AirportRoutes {
+ 
+     public static void release(int slot, String key) {
+         if (!isPool(key) || view.owners.containsKey(key) && !owns(slot, key)) return;
++        offline.remove(key);
++        synchronized (AccountRoute.class) { failures.remove(key); }
+         boolean known = owns(slot, key);
+         if (known) started.remove(key);
+         Session detached = known ? detach(key) : null;
+@@ -740,24 +988,127 @@ public final class AirportRoutes {
+         if (started.add(key) && lookup(key) == null) retry(slot, key);
+     }
+ 
++    private static boolean needsRecovery(int slot, String key, Session rejected) {
++        if (removing) return false;
++        if (SharedConfig.mg_useTor || !key.equals(AccountRoute.choice(slot)) || AccountRoute.poolHeld(slot)) return false;
++        if (view.owners.containsKey(key) && (!owns(slot, key) || !started.contains(key) || view.missing(key))) return false;
++        Session current = live.get(key);
++        return current == null || !current.lease.isAlive() || current == rejected && !current.verifying;
++    }
++
++    // 退出可能发生在旧恢复任务释放标记之前。先留下请求，任务收尾再查一次。
++    private static void recoverIfNeeded(int slot, String key, Session rejected, boolean request) {
++        synchronized (AccountRoute.class) {
++            if (offline.contains(key)) return;
++            if (!needsRecovery(slot, key, rejected)) return;
++            Restart r = request ? restarts.computeIfAbsent(key, ignored -> new Restart()) : restarts.get(key);
++            if (r == null || r.queued || r.stopped || restoring.contains(slot + "/" + key)) return;
++            if (r.count >= 3) {
++                if (live.get(key) != null) {
++                    close(key);
++                    restarts.put(key, r);
++                    AccountRoute.apply(slot);
++                }
++                r.stopped = true;
++                report("retry");
++                return;
++            }
++            r.queued = true;
++            worker.schedule(() -> {
++                synchronized (AccountRoute.class) {
++                    if (restarts.get(key) != r) return;
++                    r.queued = false;
++                    if (needsRecovery(slot, key, rejected)) retry(slot, key);
++                }
++            }, 250L << r.count++, TimeUnit.MILLISECONDS);
++        }
++    }
++
+     static void retry(int slot, String key) {
+-        if (isPool(key)) {
++        if (removing || !isPool(key)) return;
++        String attempt = slot + "/" + key;
++        Session prior;
++        synchronized (AccountRoute.class) {
++            Restart r = restarts.get(key);
++            if (r != null && (r.stopped || r.queued)) return;
+             Session active = live.get(key);
+             if (active != null && active.verifying) return;
++            if (view.owners.containsKey(key) && !owns(slot, key) || !restoring.add(attempt)) return;
++            prior = active;
+         }
+-        String attempt = slot + "/" + key;
+-        if (!isPool(key) || view.owners.containsKey(key) && !owns(slot, key) || !restoring.add(attempt)) return;
+-        Session prior = live.get(key);
+         try {
+             recovery.execute(AirportEngine.timed(() -> {
+                 try { if (prior == live.get(key)) reconnect(slot, key); }
+                 catch (Obsolete stale) { /* 新线路拥有恢复权。 */ }
+                 catch (IOException | RuntimeException failure) { report("wait"); }
+-                finally { restoring.remove(attempt); }
++                finally {
++                    restoring.remove(attempt);
++                    recoverIfNeeded(slot, key, null, false);
++                }
+             }));
+         } catch (RejectedExecutionException busy) {
+             restoring.remove(attempt);
+-            report("wait");
++            recoverIfNeeded(slot, key, prior, true);
++        }
++    }
++
++    private static void waitForNetwork(int slot, String key) {
++        if (!offline.add(key)) return;
++        worker.schedule(() -> {
++            if (!offline.remove(key) || !key.equals(AccountRoute.choice(slot)) || SharedConfig.mg_useTor
++                    || !started.contains(key) || !owns(slot, key) || AccountRoute.poolHeld(slot)) return;
++            if (online()) retry(slot, key);
++            else waitForNetwork(slot, key);
++        }, 1000, TimeUnit.MILLISECONDS);
++    }
++
++    private static void healthy(String key, Session expected) {
++        synchronized (AccountRoute.class) {
++            if (live.get(key) != expected) return;
++            Failures f = failures.get(key);
++            if (f == null) return;
++            f.count = 0;
++            f.previous.clear();
++        }
++    }
++
++    private static boolean canSwitch(String key, Binding b) {
++        synchronized (AccountRoute.class) {
++            Failures f = failures.get(key);
++            return f != null && f.count >= 2 && f.user != 0 && f.user == UserConfig.getInstance(b.slot).getClientUserId()
++                    && (b.mode == Mode.AUTO || b.mode == Mode.REGION) && !b.region.isEmpty()
++                    && !AccountRoute.activationPending(b.slot) && !AccountRoute.poolHeld(b.slot)
++                    && android.os.SystemClock.elapsedRealtime() >= f.cooldown;
++        }
++    }
++
++    private static boolean countFailure(String key, Binding b, Session prior, Attempts attempts, boolean connection)
++            throws IOException {
++        synchronized (AccountRoute.class) {
++            if (!unchanged(b, key, prior)) throw new Obsolete();
++            long user = UserConfig.getInstance(b.slot).getClientUserId();
++            if (user == 0 || b.mode == Mode.NODE || b.region.isEmpty() || AccountRoute.activationPending(b.slot)) return false;
++            Failures state = failures.computeIfAbsent(key, ignored -> new Failures(user));
++            if (state.user != user) return false;
++            state.count = Math.min(2, state.count + 1);
++            if (state.count == 1) {
++                // 先停住，再给原线路一次恢复机会。期间用户若已改选或主动重测就不再接管。
++                worker.schedule(() -> {
++                    synchronized (AccountRoute.class) {
++                        if (failures.get(key) == state && state.count == 1 && unchanged(b, key, null)
++                                && user == UserConfig.getInstance(b.slot).getClientUserId()) retry(b.slot, key);
++                    }
++                }, 1500, TimeUnit.MILLISECONDS);
++                return false;
++            }
++            if (!canSwitch(key, b)) return false;
++            if (connection) {
++                state.previous.add(b.id);
++                attempts.failed.addAll(state.previous);
++            } else attempts.failed.add(b.id);
++            if (prior != null) prior.connectionFailed = true;
++            AccountRoute.block(b.slot);
++            return true;
+         }
+     }
+ 
+@@ -765,7 +1116,13 @@ public final class AirportRoutes {
+         if (!key.equals(AccountRoute.choice(slot)) || SharedConfig.mg_useTor) return;
+         State s = copy();
+         Binding b = s.bindings.get(key);
+-        if (b == null || b.slot != slot) { report("missing"); return; }
++        if (b == null || b.slot != slot) {
++            synchronized (AccountRoute.class) {
++                if (!owns(slot, key)) AccountRoute.pauseRemovedPool(slot, key);
++            }
++            report("missing");
++            return;
++        }
+         Session prior = live.get(key);
+         synchronized (AccountRoute.class) {
+             if (!key.equals(AccountRoute.choice(slot)) || SharedConfig.mg_useTor) return;
+@@ -776,14 +1133,18 @@ public final class AirportRoutes {
+             report("missing");
+             return;
+         }
++        if (!online()) { waitForNetwork(slot, key); return; }
++        offline.remove(key);
+         // 临时握手成功也不能证明该账号的正式连接可用。先重建原入口。
+-        try {
+-            install(s, key, b, s.node(b.id), prior);
+-        } catch (Obsolete stale) { throw stale; }
+-        catch (IOException | RuntimeException failed) {
+-            alternate(s, b, key, prior);
++        Node node = s.node(b.id);
++        AirportEngine.Lease lease;
++        try { lease = AirportEngine.open(context(), node, s.generation); }
++        catch (IOException failed) {
++            if (!online()) { waitForNetwork(slot, key); return; }
++            alternate(s, b, key, prior, null);
+             return;
+         }
++        install(s, key, b, node, prior, null, lease);
+         resumeAndVerify(slot, key, false);
+     }
+ 
+@@ -797,6 +1158,14 @@ public final class AirportRoutes {
+             AndroidUtilities.runOnUIThread(() -> {
+                 if (current != live.get(key) || SharedConfig.mg_useTor || !key.equals(AccountRoute.choice(slot))) return;
+                 int status = ConnectionsManager.getInstance(slot).getConnectionState();
++                if (stable(status)) {
++                    if (status != ConnectionsManager.ConnectionStateWaitingForNetwork) healthy(key, current);
++                    synchronized (AccountRoute.class) {
++                        if (current == live.get(key)) restarts.remove(key);
++                        current.verifying = false;
++                    }
++                    return;
++                }
+                 try {
+                     recovery.execute(AirportEngine.timed(() -> {
+                         try { checkConnection(slot, key, current, fallback, status); }
+@@ -806,28 +1175,33 @@ public final class AirportRoutes {
+                     }));
+                 } catch (RejectedExecutionException busy) {
+                     current.verifying = false;
+-                    report("wait");
++                    recoverIfNeeded(slot, key, current, true);
+                 }
+             }, 8000);
+         }
+     }
+ 
++    private static boolean stable(int status) {
++        return status == ConnectionsManager.ConnectionStateConnected || status == ConnectionsManager.ConnectionStateUpdating
++                || status == ConnectionsManager.ConnectionStateWaitingForNetwork;
++    }
++
+     private static void checkConnection(int slot, String key, Session expected, boolean fallback, int status)
+             throws IOException {
+         if (expected == null || expected != live.get(key) || !key.equals(AccountRoute.choice(slot))
+                 || SharedConfig.mg_useTor || !owns(slot, key) || AccountRoute.poolHeld(slot)) return;
+-        if (status == ConnectionsManager.ConnectionStateConnected || status == ConnectionsManager.ConnectionStateUpdating
+-                || status == ConnectionsManager.ConnectionStateWaitingForNetwork) return;
++        if (stable(status)) {
++            if (status != ConnectionsManager.ConnectionStateWaitingForNetwork) healthy(key, expected);
++            return;
++        }
++        if (!online()) { waitForNetwork(slot, key); return; }
+         State s = copy();
+         Binding b = s.bindings.get(key);
+         if (b == null || b.slot != slot || !unchanged(b, key, expected)) return;
+-        if (fallback) {
+-            fail(s, b, key, expected);
+-            report("connection");
+-        } else alternate(s, b, key, expected);
++        alternate(s, b, key, expected, fallback ? expected.attempts : null);
+     }
+ 
+-    private static void alternate(State s, Binding b, String key, Session prior) throws IOException {
++    private static void alternate(State s, Binding b, String key, Session prior, Attempts previous) throws IOException {
+         try {
+             // 本账号的正式连接失败只影响其租约，不能写成共享节点的测速失败。
+             disk(() -> {
+@@ -840,17 +1214,23 @@ public final class AirportRoutes {
+                 }
+                 return null;
+             });
+-            if (!b.region.isEmpty()) scan(s, b, true);
+-            Selection selected = choose(s, b, true);
+-            if (selected.node == null || b.id.equals(selected.node.id) || !b.region.equals(selected.node.region))
+-                throw new IOException();
+-            install(s, key, b, selected.node, prior, true);
++            Attempts attempts = new Attempts(previous);
++            if (!countFailure(key, b, prior, attempts, true)) {
++                fail(s, b, key, prior);
++                return;
++            }
++            switching.add(key);
++            if (System.nanoTime() >= attempts.until) throw new IOException();
++            scan(s, b, true);
++            installNext(s, key, b, prior, attempts);
+             resumeAndVerify(b.slot, key, true);
+             report("switched");
+         } catch (Obsolete stale) { throw stale; }
+         catch (IOException | RuntimeException failed) {
+             fail(s, b, key, prior);
+             report("connection");
++        } finally {
++            switching.remove(key);
+         }
+     }
+ 
+@@ -868,20 +1248,37 @@ public final class AirportRoutes {
+ 
+     private static void applySelection(State s, Binding b, String key, Session prior) throws IOException {
+         int slot = b.slot;
+-        Selection selected = choose(s, b);
+-        if (!unchanged(b, key, prior)) return;
+-        if (selected.node == null) {
+-            fail(s, b, key, prior);
++        Attempts attempts = new Attempts(null);
++        ProbeTicket ticket = pageProbe.get();
++        boolean failed = s.ms.getOrDefault(b.id, 0L) < 0;
++        boolean proceed = disk(() -> {
++            State now = current(s);
++            synchronized (AccountRoute.class) {
++                if (ticket != null && !ticket.valid() || !s.sameProbe(now, key, b) || !unchanged(b, key, prior))
++                    throw new Obsolete();
++                if (!failed) {
++                    // 本轮没测到的节点不算恢复，但暂停中的账号仍可重新接入。
++                    if (s.ms.containsKey(b.id)) healthy(key, prior);
++                    return lookup(key) == null;
++                }
++                if (!online()) { waitForNetwork(slot, key); throw new Obsolete(); }
++                return countFailure(key, b, prior, attempts, false);
++            }
++        });
++        if (!proceed) {
++            if (failed) fail(s, b, key, prior);
+             return;
+         }
+-        if (lookup(key) == null || !selected.node.id.equals(b.id)) {
+-            install(s, key, b, selected.node, prior);
+-        }
++        if (failed) switching.add(key);
++        boolean changed;
++        try { changed = installNext(s, key, b, prior, attempts); }
++        finally { switching.remove(key); }
+         synchronized (AccountRoute.class) {
+             if (!key.equals(AccountRoute.choice(slot)) || SharedConfig.mg_useTor) return;
++            if (lookup(key) != null) restarts.remove(key);
+             AccountRoute.apply(slot);
+             AccountRoute.airportReady(slot, key);
+-            if (selected.changed) report("switched");
++            if (changed) report("switched");
+         }
+     }
+ 
+@@ -893,15 +1290,23 @@ public final class AirportRoutes {
+ 
+     public interface Result { void done(String code, String key, Summary rejected); }
+     public static void run(String op, int slot, String value, Uri uri, Result callback) {
+-        boolean update = "file".equals(op) || "url".equals(op) || "text".equals(op) || "refresh".equals(op);
+-        dispatch(op, slot, value, uri, callback, update ? imports.incrementAndGet() : 0);
++        change(op, slot, value, uri, null, callback);
++    }
++
++    public static void change(String op, int slot, String value, Uri uri, Snapshot expected, Result callback) {
++        changeOnPage(op, slot, value, uri, expected, null, callback);
+     }
+ 
+-    private static void dispatch(String op, int slot, String value, Uri uri, Result callback, long token) {
++    public static void changeOnPage(String op, int slot, String value, Uri uri, Snapshot expected, ProbeTicket ticket, Result callback) {
++        boolean update = "file".equals(op) || "url".equals(op) || "text".equals(op) || "refresh".equals(op) || "remove".equals(op);
++        dispatch(op, slot, value, uri, callback, update ? imports.incrementAndGet() : 0, expected, ticket);
++    }
++
++    private static void dispatch(String op, int slot, String value, Uri uri, Result callback, long token, Snapshot expected, ProbeTicket ticket) {
+         if ("file".equals(op)) {
+             readFile(uri, 10000L, content -> {
+                 if (content == null) AndroidUtilities.runOnUIThread(() -> callback.done("update", null, null));
+-                else dispatch("text", slot, content, null, callback, token);
++                else dispatch("text", slot, content, null, callback, token, expected, ticket);
+             });
+             return;
+         }
+@@ -910,30 +1315,52 @@ public final class AirportRoutes {
+             String code = "ok";
+             Summary reasons = null;
+             try {
++                if (ticket != null) {
++                    if (ticket.slot != slot || !ticket.valid()) throw new Obsolete();
++                    pageProbe.set(ticket);
++                }
+                 if (AirportEngine.deadline(Long.MAX_VALUE) <= System.nanoTime()) throw new Obsolete();
+                 switch (op) {
+                     case "load": load(); break;
+-                    case "text": replace(value, "", "", token); break;
+-                    case "url": fetch(value, token); break;
+-                    case "refresh": fetch(copy().url, token); break;
+-                    case "scan": retest(); break;
+-                    case "schedule": schedule("on".equals(value)); break;
+-                    case "AUTO": case "NODE": case "REGION": key = prepare(slot, op, value); break;
++                    case "text": replace(value, "", "", token, expected); break;
++                    case "url": fetch(value, token, expected); break;
++                    case "remove": remove(expected, token); code = "removed"; break;
++                    case "refresh": {
++                        State latest = disk(() -> verifyChange(expected, token));
++                        fetch(latest.url, token, expected);
++                        break;
++                    }
++                    case "scan":
++                        if (!online()) throw new ImportProblem("offline");
++                        retest();
++                        if (!online()) throw new ImportProblem("offline");
++                        break;
++                    case "schedule":
++                        if (expected != null && expected.identity != view.identity) throw new Obsolete();
++                        schedule("on".equals(value));
++                        break;
++                    case "AUTO": case "NODE": case "REGION": key = prepare(slot, op, value, expected); break;
+                     default: throw new IOException();
+                 }
++            } catch (ImportProblem problem) {
++                code = problem.code;
++            } catch (Obsolete changed) {
++                code = "changed";
+             } catch (Rejected rejected) {
+                 code = "rejected";
+                 reasons = rejected.summary;
+             } catch (IOException | RuntimeException failed) {
+-                code = op.equals("load") || op.equals("schedule") ? "storage"
++                code = op.equals("remove") ? "removeFailed" : op.equals("load") || op.equals("schedule") ? "storage"
+                         : op.equals("AUTO") || op.equals("NODE") || op.equals("REGION") ? "wait" : "update";
++            } finally {
++                pageProbe.remove();
+             }
+             final String status = code, selected = key;
+             final Summary summary = reasons;
+             AndroidUtilities.runOnUIThread(() -> callback.done(status, selected, summary));
+         };
+         try {
+-            if ("load".equals(op) || "schedule".equals(op)) worker.execute(task);
++            if ("load".equals(op) || "schedule".equals(op) || "remove".equals(op)) worker.execute(task);
+             else network.execute(AirportEngine.timed(task));
+         } catch (RejectedExecutionException busy) {
+             AndroidUtilities.runOnUIThread(() -> callback.done("wait", null, null));
+diff --git a/TMessagesProj/src/main/java/org/telegram/tgnet/AirportSubscription.java b/TMessagesProj/src/main/java/org/telegram/tgnet/AirportSubscription.java
+index 139371d69d4c62231c8aa2b0dce69a32889368a6..134a2eb8a251d13eb0804e4654512347c229ba98 100644
+--- a/TMessagesProj/src/main/java/org/telegram/tgnet/AirportSubscription.java
++++ b/TMessagesProj/src/main/java/org/telegram/tgnet/AirportSubscription.java
+@@ -10,7 +10,7 @@ import javax.net.ssl.SSLParameters;
+ import javax.net.ssl.SSLSocket;
+ import javax.net.ssl.SSLSocketFactory;
+ 
+-/** 严格的单次 HTTPS GET。固定已检查的地址，不使用全局代理、Cookie 或重定向。 */
++/** 每次 HTTPS GET 都固定到重新校验的地址，不携带上次请求的头或 Cookie。 */
+ public final class AirportSubscription {
+     private static final int MAX = 2 * 1024 * 1024;
+     private static final int TIMEOUT = 7000;
+@@ -64,30 +64,60 @@ public final class AirportSubscription {
+     }
+ 
+     public static Result fetch(String source) throws IOException {
+-        try { return AirportEngine.bounded(FETCH_MS, budget -> download(source, budget)); }
++        return fetch(source, new Network());
++    }
++
++    static Result fetch(String source, Network network) throws IOException {
++        try { return AirportEngine.bounded(FETCH_MS, budget -> download(source, budget, network)); }
+         catch (IOException failed) { throw error(); }
+     }
+ 
+-    private static Result download(String source, AirportEngine.Budget budget) throws IOException {
+-        try {
+-            if (source.length() > 8192 || !source.matches("[!-~]+")) throw error();
+-            URI uri = new URI(source);
+-            String host = uri.getHost();
+-            if (!"https".equalsIgnoreCase(uri.getScheme()) || host == null || host.contains("%") ||
+-                    uri.getRawUserInfo() != null || uri.getRawFragment() != null) throw error();
+-            int port = uri.getPort() == -1 ? 443 : uri.getPort();
+-            if (port < 1 || port > 65535) throw error();
+-            InetAddress[] resolved = InetAddress.getAllByName(host);
+-            budget.check();
+-            for (InetAddress ip : resolved) if (!allowed(ip)) throw error();
++    static class Network {
++        InetAddress[] resolve(String host) throws IOException { return InetAddress.getAllByName(host); }
++
++        Result exchange(URI uri, InetAddress address, int port, AirportEngine.Budget budget) throws IOException {
+             try (Socket socket = budget.keep(new Socket(Proxy.NO_PROXY))) {
+-                socket.connect(new InetSocketAddress(resolved[0], port), TIMEOUT);
+-                try (SSLSocket secure = tls(socket, host, port)) {
++                socket.connect(new InetSocketAddress(address, port), TIMEOUT);
++                try (SSLSocket secure = tls(socket, uri.getHost(), port)) {
+                     secure.getOutputStream().write(request(uri));
+                     secure.getOutputStream().flush();
+                     return parse(new BufferedInputStream(secure.getInputStream()));
+                 }
+             }
++        }
++    }
++
++    private static final class Redirect extends IOException {
++        final String location;
++        Redirect(String location) { super("POOL_REDIRECT"); this.location = location; }
++    }
++
++    private static Result download(String source, AirportEngine.Budget budget, Network network) throws IOException {
++        try {
++            if (source.length() > 8192 || !source.matches("[!-~]+")) throw error();
++            URI uri = new URI(source);
++            for (int hop = 0; hop <= 3; hop++) {
++                budget.check();
++                String host = uri.getHost();
++                if (uri.toString().length() > 8192 || !"https".equalsIgnoreCase(uri.getScheme()) ||
++                        host == null || host.contains("%") || uri.getRawUserInfo() != null || uri.getRawFragment() != null)
++                    throw error();
++                int port = uri.getPort() == -1 ? 443 : uri.getPort();
++                if (port < 1 || port > 65535) throw error();
++                InetAddress[] addresses = network.resolve(host);
++                budget.check();
++                if (addresses.length == 0) throw error();
++                for (InetAddress ip : addresses) if (!allowed(ip)) throw error();
++                try { return network.exchange(uri, addresses[0], port, budget); }
++                catch (Redirect redirect) {
++                    String next = redirect.location;
++                    if (hop == 3 || !next.matches("[!-~]+") || next.startsWith("///")) throw error();
++                    // URI.resolve 对只有查询参数的地址会丢掉文件名。
++                    uri = next.startsWith("?") ? new URI("https://" + uri.getRawAuthority() + uri.getRawPath() + next)
++                            : uri.resolve(new URI(next));
++                }
++            }
++            throw error();
+         } catch (Exception ignored) { throw error(); }
+     }
+ 
+@@ -124,7 +154,10 @@ public final class AirportSubscription {
+ 
+     static Result parse(InputStream input) throws IOException {
+         Reader reader = new Reader(input);
+-        if (!reader.line().matches("HTTP/1\\.[01] 200( .*)?")) throw error();
++        String status = reader.line();
++        boolean redirect = status.matches("HTTP/1\\.[01] (301|302|303|307|308)( .*)?");
++        if (!redirect && !status.matches("HTTP/1\\.[01] 200( .*)?")) throw error();
++        String location = null;
+         String info = "";
+         boolean chunked = false;
+         int length = -1;
+@@ -132,6 +165,13 @@ public final class AirportSubscription {
+             int colon = line.indexOf(':');
+             if (colon < 1 || !line.substring(0, colon).matches("[A-Za-z0-9_-]+")) throw error();
+             String value = line.substring(colon + 1).trim();
++            if (redirect) {
++                if (line.substring(0, colon).equalsIgnoreCase("location")) {
++                    if (location != null || value.isEmpty()) throw error();
++                    location = value;
++                }
++                continue;
++            }
+             switch (line.substring(0, colon).toLowerCase(Locale.ROOT)) {
+                 case "content-length":
+                     if (length >= 0 || !value.matches("[0-9]{1,8}")) throw error();
+@@ -150,6 +190,10 @@ public final class AirportSubscription {
+                     break;
+             }
+         }
++        if (redirect) {
++            if (location == null) throw error();
++            throw new Redirect(location);
++        }
+         ByteArrayOutputStream data = new ByteArrayOutputStream();
+         if (chunked) {
+             if (length >= 0) throw error();
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/AccountProxyActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/AccountProxyActivity.java
+index eb47086847f4949b18e7f365a40beb305e23bfb5..a1a2e64cfa9a5f5168641b851c7709ba53109a95 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/AccountProxyActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/AccountProxyActivity.java
+@@ -32,8 +32,30 @@ public final class AccountProxyActivity extends UniversalFragment {
+     private LoginPolicy.Environment environment = LoginPolicy.start();
+     private String pinnedKey;
+     private String draftPool;
+-    private static final int POOL = -27040;
+-    private static final int ASK_CALLS = -27041;
++    private static final int POOL = -27040, AUTO_POOL = -27041, ASK_CALLS = -27042;
++    private boolean choosingPool, waitingForPool;
++    private AirportRoutes.ProbeTicket probe;
++    private AirportRoutes.Snapshot displayedPool;
++
++    private void loadPool() {
++        if (!adding || !environment.enabled || !AirportRoutes.snapshot().rows.isEmpty()) return;
++        AirportRoutes.run("load", slot, "", null, (code, key, errors) -> {
++            if (!isFinished && listView != null) listView.adapter.update(false);
++        });
++    }
++
++    private void poolEntry(ArrayList<UItem> items, String key) {
++        if (adding && !AirportRoutes.snapshot().rows.isEmpty()) {
++            AirportRoutes.Snapshot pool = AirportRoutes.snapshot();
++            displayedPool = pool;
++            items.add(UItem.asRadio(AUTO_POOL, AirportPoolActivity.autoTitle(), AirportPoolActivity.available(pool))
++                    .setChecked(pool.automatic(key) && !waitingForPool).setEnabled(!choosingPool));
++        }
++        items.add(UItem.asButton(POOL, AirportPoolActivity.title(), AirportRoutes.isPool(key) ? poolLabel(slot, key)
++                : text("导入或管理", "Import or manage")).setEnabled(!choosingPool));
++        if (adding && displayedPool != null && !AirportRoutes.snapshot().rows.isEmpty())
++            items.add(UItem.asShadow(AirportPoolActivity.autoHint()));
++    }
+ 
+     private void discardDraft() {
+         if (draftPool != null && !draftPool.equals(AccountRoute.choice(slot))) AirportRoutes.release(slot, draftPool);
+@@ -42,20 +64,21 @@ public final class AccountProxyActivity extends UniversalFragment {
+ 
+     @Override
+     public void onFragmentDestroy() {
++        if (probe != null) probe.cancel();
+         discardDraft();
+         super.onFragmentDestroy();
+     }
+ 
+-    private static String poolLabel(String key) {
++    private static String poolLabel(int slot, String key) {
+         AirportRoutes.Snapshot pool = AirportRoutes.snapshot();
+-        if (pool.missing(key)) return text("原节点无法匹配，等待恢复或重新选择",
+-                "Node not found. Wait for it to return or choose another");
+         String name = pool.label(key);
+-        return name != null && AccountRoute.lookup(key) != null ? name
+-                : text("节点未就绪，等待或重新选择", "Waiting for a node. Retry or choose another");
++        String state = AirportPoolActivity.stateLabel(AirportRoutes.routeState(slot, key));
++        return name == null ? state : state + " · " + name;
+     }
+ 
+     private void poolChosen(String key) {
++        if (adding) waitingForPool = true;
++        if (key == null) return;
+         org.telegram.messenger.voip.VoIPService call = org.telegram.messenger.voip.VoIPService.getSharedInstance();
+         if (call != null && call.getAccount() == slot) {
+             AirportRoutes.release(slot, key);
+@@ -69,6 +92,7 @@ public final class AccountProxyActivity extends UniversalFragment {
+         }
+         discardDraft();
+         if (adding) {
++            waitingForPool = false;
+             draftPool = pinnedKey = key;
+             environment = LoginPolicy.environment(true, LoginPolicy.Choice.PINNED, environment.random);
+         } else if (!AccountRoute.selectChecked(slot, key, !UserConfig.getInstance(slot).isClientActivated())) {
+@@ -113,7 +137,7 @@ public final class AccountProxyActivity extends UniversalFragment {
+     }
+ 
+     private static String text(String zh, String en) {
+-        return IllgramFilters.chinese() ? zh : en;
++        return org.fluxgram.ui.UiText.pick(zh, en);
+     }
+ 
+     static String title() {
+@@ -143,7 +167,7 @@ public final class AccountProxyActivity extends UniversalFragment {
+         String key = AccountRoute.choice(slot);
+         if (AccountRoute.FOLLOW.equals(key)) return follow();
+         if (AccountRoute.DIRECT.equals(key)) return direct();
+-        if (AirportRoutes.isPool(key)) return poolLabel(key);
++        if (AirportRoutes.isPool(key)) return poolLabel(slot, key);
+         ProxySettings p = AccountRoute.lookup(key);
+         return p == null ? text("代理缺失，等待选择", "Proxy missing. Choose another") : address(p);
+     }
+@@ -195,12 +219,16 @@ public final class AccountProxyActivity extends UniversalFragment {
+                 case TOR: route = text("当前所有账号使用 Tor", "All accounts use Tor"); break;
+                 case GLOBAL: route = text("本次登录跟随全局代理", "Login uses the global proxy"); break;
+                 case DIRECT: route = text("本次登录将直连", "Login connects directly"); break;
+-                case PINNED: route = AirportRoutes.isPool(key) ? poolLabel(key) : address(proxy); break;
++                case PINNED: route = AirportRoutes.isPool(key) ? poolLabel(slot, key) : address(proxy); break;
+                 default: route = text("代理不可用，等待恢复或重新选择", "Proxy unavailable. Wait or choose another");
+             }
++            if (choosingPool) route = text("正在挑选可用节点…", "Picking a working node…");
++            else if (waitingForPool) route = text("登录已暂停，请重试或另选线路。不会自动直连。", "Login paused. Retry or choose another route. No direct fallback.");
+             items.add(UItem.asShadow(route));
+-            items.add(UItem.asButton(CONTINUE, editingLogin ? text("保存", "Save") : text("继续登录", "Continue to login")).accent());
++            items.add(UItem.asButton(CONTINUE, editingLogin ? text("保存", "Save") : text("继续登录", "Continue to login"))
++                    .accent().setEnabled(!choosingPool && !waitingForPool));
+             if (!environment.enabled) return;
++            poolEntry(items, key);
+             items.add(UItem.asCheck(RANDOM_PHONE, text("使用随机手机信息", "Use random phone information")).setChecked(environment.random));
+             items.add(UItem.asShadow(text("默认发送固定通用名称，开启后发送随机机型。两种方式都不发送真实型号或系统版本，也不能保证免除 Telegram 验证。",
+                     "By default we send a fixed generic name. Turn this on to send a random model. Neither option sends your real model or OS version. Telegram may still require verification.")));
+@@ -219,8 +247,7 @@ public final class AccountProxyActivity extends UniversalFragment {
+         if (AccountRoute.poolHeld(slot)) {
+             items.add(UItem.asShadow(text("线路未保存，连接已暂停。请检查节点或存储并重新选择。", "Route not saved. Connection paused. Check the node or storage and choose again.")));
+         }
+-        items.add(UItem.asButton(POOL, AirportPoolActivity.title(), AirportRoutes.isPool(key) ? poolLabel(key)
+-                : text("登录自动选节点", "Auto-select on login")));
++        if (!adding) poolEntry(items, key);
+         if (AirportRoutes.isPool(key)) {
+             items.add(UItem.asShadow(UiText.pick("代理池不支持 UDP。通话会绕过节点，默认会先问你。需要直连的网页文件下载已阻止。域名解析（DNS）、网页、外部下载、网络探测与系统推送仍可能直连。",
+                     "The pool does not support UDP. Calls bypass the node and ask for confirmation by default. Direct HTTP file downloads are blocked. DNS, websites, external downloads, network checks and system push may still connect directly.")));
+@@ -241,7 +268,7 @@ public final class AccountProxyActivity extends UniversalFragment {
+                     : UiText.pick("关闭后，本账号的通话可直接联网，对方或 Telegram 可能看到你的网络地址。换线后会再问。",
+                             "If off, calls for this account can connect directly. The other party or Telegram may see your network address. We’ll ask again if the route changes.")));
+         }
+-        items.add(UItem.asHeader(text("代理池", "Proxy pool")));
++        items.add(UItem.asHeader(text("普通代理列表", "Regular proxy list")));
+         int row = 1;
+         for (SharedConfig.ProxyInfo info : SharedConfig.proxyList) {
+             if (info.mgInternal) continue;
+@@ -269,7 +296,7 @@ public final class AccountProxyActivity extends UniversalFragment {
+ 
+     @Override
+     protected void onClick(UItem item, View view, int position, float x, float y) {
+-        if (opening) return;
++        if (opening || choosingPool) return;
+         if (item.id == ASK_CALLS) {
+             if (!adding && item.enabled && item.object instanceof CallRoutePreferences) {
+                 long owner = UserConfig.getInstance(slot).getClientUserId();
+@@ -285,7 +312,10 @@ public final class AccountProxyActivity extends UniversalFragment {
+             if (editingLogin && "reselect.".equals(AccountRoute.choice(slot))) return;
+             environment = LoginPolicy.environment(!environment.enabled, environment.choice, environment.random);
+             if (!environment.enabled) pinnedKey = null;
+-            if (!environment.enabled) discardDraft();
++            if (!environment.enabled) {
++                waitingForPool = false;
++                discardDraft();
++            } else loadPool();
+             if (listView != null) listView.adapter.update(false);
+             return;
+         }
+@@ -318,8 +348,30 @@ public final class AccountProxyActivity extends UniversalFragment {
+             if (listView != null) listView.adapter.update(false);
+             return;
+         }
++        if (adding && item.id == AUTO_POOL) {
++            AirportRoutes.Snapshot expected = displayedPool;
++            choosingPool = waitingForPool = true;
++            if (listView != null) listView.adapter.update(false);
++            AirportRoutes.ProbeTicket ticket = probe = new AirportRoutes.ProbeTicket(slot);
++            AirportRoutes.changeOnPage("AUTO", slot, "", null, expected, ticket, (code, key, errors) -> {
++                choosingPool = false;
++                probe = null;
++                if (isFinished || !ticket.valid()) {
++                    AirportRoutes.release(slot, key);
++                    if (!isFinished && listView != null) listView.adapter.update(false);
++                    return;
++                }
++                if (key != null) poolChosen(key);
++                else AirportPoolActivity.notice(code);
++                if (listView != null) listView.adapter.update(false);
++            });
++            return;
++        }
+         if (item.id == POOL) {
+-            if (!presentFragment(new AirportPoolActivity(slot, this::poolChosen))) AirportPoolActivity.notice("wait");
++            AirportPoolActivity page = adding && !AirportRoutes.isPool(chosen())
++                    ? AirportPoolActivity.forLogin(slot, this::poolChosen)
++                    : new AirportPoolActivity(slot, this::poolChosen);
++            if (!presentFragment(page)) AirportPoolActivity.notice("wait");
+             return;
+         }
+         if (item.id == ADD) {
+@@ -338,6 +390,7 @@ public final class AccountProxyActivity extends UniversalFragment {
+             }
+         } else return;
+         if (adding) {
++            waitingForPool = false;
+             discardDraft();
+             environment = LoginPolicy.environment(true, AccountRoute.mode(key), environment.random);
+             pinnedKey = environment.choice == LoginPolicy.Choice.PINNED ? key : null;
+@@ -359,7 +412,7 @@ public final class AccountProxyActivity extends UniversalFragment {
+ 
+     // 在任何可能创建目标连接的调用之前，先完成本次设备选择的写入和回读。
+     boolean prepareLogin() {
+-        if (!adding || opening) return false;
++        if (!adding || opening || choosingPool || waitingForPool) return false;
+         String key = chosen();
+         boolean saved;
+         if (editingLogin) {
+@@ -420,9 +473,15 @@ public final class AccountProxyActivity extends UniversalFragment {
+         }
+     }
+ 
++    @Override public void onPause() {
++        if (probe != null) probe.cancel();
++        super.onPause();
++    }
++
+     @Override
+     public void onResume() {
+         super.onResume();
++        loadPool();
+         if (listView != null) listView.adapter.update(false);
+         if (!adding) {
+             long owner = UserConfig.getInstance(slot).getClientUserId();
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/AirportPoolActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/AirportPoolActivity.java
+index d241596f790c63da7e9e2e23089e0cd52e1f61af..8f09c9a72bd528003d592b4fd2ce1dd5ad42f1fd 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/AirportPoolActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/AirportPoolActivity.java
+@@ -29,11 +29,26 @@ import org.telegram.ui.Components.UniversalFragment;
+ /** 只展示经过共享规则清洗的名称、地区、协议及延迟。 */
+ public final class AirportPoolActivity extends UniversalFragment {
+     private static final int LINK = -1, TEXT = -2, FILE = -3, UPDATE = -4, PERIODIC = -5,
+-            AUTO = -6, NODE = -7, REGION = -8, SCAN = -9, HELP = -10, PICK = 27041;
++            AUTO = -6, NODE = -7, REGION = -8, SCAN = -9, HELP = -10, REMOVE = -11, RELOAD = -12, PICK = 27041;
+     private final int slot;
+     private final Consumer<String> selected;
++    private boolean login;
++    private AirportRoutes.ProbeTicket probe;
++    private String lastRoute;
++    private final Runnable refreshRoute = new Runnable() {
++        @Override public void run() {
++            if (isPaused || isFinished || listView == null) return;
++            String route = AirportRoutes.routeState(slot, org.telegram.tgnet.AccountRoute.choice(slot));
++            if (!route.equals(lastRoute)) { lastRoute = route; refreshRows(); }
++            listView.postDelayed(this, 750);
++        }
++    };
+     private int mode = NODE;
+     private boolean busy, picking;
++    private boolean reading = !AirportRoutes.loaded(), readFailed;
++    private Snapshot fileTarget;
++    private AirportRoutes.ProbeTicket fileOwner;
++    private Snapshot displayed;
+     private AlertDialog input;
+     private String status;
+     private boolean help;
+@@ -44,8 +59,34 @@ public final class AirportPoolActivity extends UniversalFragment {
+         this.selected = selected;
+     }
+ 
+-    private static String text(String zh, String en) { return IllgramFilters.chinese() ? zh : en; }
+-    static String title() { return text("机场一键变代理池", "Import a subscription as a proxy pool"); }
++    static AirportPoolActivity forLogin(int slot, Consumer<String> selected) {
++        AirportPoolActivity page = new AirportPoolActivity(slot, selected);
++        page.login = true;
++        return page;
++    }
++
++    private static String text(String zh, String en) { return org.fluxgram.ui.UiText.pick(zh, en); }
++    static String available(Snapshot pool) {
++        return text("可用 " + pool.reachable() + " 个", pool.reachable() + " available");
++    }
++
++    static String stateLabel(String state) {
++        switch (state) {
++            case "reading": return text("正在读取机场", "Reading subscription");
++            case "missing": return text("原节点无法匹配，请重新选择线路", "Node not found. Choose another route.");
++            case "connecting": return text("正在连接", "Connecting");
++            case "connected": return text("已连接", "Connected");
++            case "switching": return text("正在换节点", "Switching nodes");
++            case "offline": return text("设备已断网，联网后先重试原节点", "Offline. The original node will be retried first.");
++            case "unavailable": return text("节点连不上，请重试或换线路", "Node unavailable. Retry or choose another route.");
++            default: return "";
++        }
++    }
++    static String title() { return text("机场一键变代理池", "Subscription pool"); }
++    static String autoTitle() { return text("自动挑最快节点", "Auto-pick fastest node"); }
++    static String autoHint() {
++        return text("优先选空闲且延迟低的可用线路", "Prefer available routes with low latency that are not in use.");
++    }
+     @Override protected CharSequence getTitle() { return title(); }
+ 
+     public static void notice(String code) {
+@@ -54,11 +95,26 @@ public final class AirportPoolActivity extends UniversalFragment {
+ 
+     private static String message(String code) {
+         switch (code) {
++            case "offline": return stateLabel(code);
++            case "invalidLink": return text("请粘贴以 https:// 开头的完整订阅链接", "Paste the full subscription link starting with https://");
++            case "unreachable": return text("打不开订阅链接。请检查网络、链接是否完整或已过期。原节点不变",
++                    "Could not open the subscription. Check your connection and whether the link is complete or expired. Existing nodes were kept.");
++            case "expired": return text("订阅已过期，请续订或换个链接。原节点不变", "Subscription expired. Renew it or use a new link. Existing nodes were kept.");
++            case "webpage": return text("拿到的是网页。请从机场复制订阅链接，别用官网或登录页地址。原节点不变",
++                    "This is a web page. Copy the subscription link from your provider, not the website or sign-in page. Existing nodes were kept.");
++            case "changed": return text("代理池或使用它的账号已变化，请核对后重试", "The pool or its accounts changed. Check again and retry.");
++            case "removeFailed": return text("移除未完成，相关账号已暂停。请解锁设备并检查存储后重试",
++                    "Removal incomplete. Affected accounts are paused. Unlock your device, check storage and retry.");
++            case "removed": return text("已移除机场。原来使用它的账号已暂停连接，请重新选择线路或手动关闭代理",
++                    "Subscription removed. Affected accounts are paused. Choose another route or turn off the proxy manually.");
++            case "retry": return text("节点多次启动失败，连接已暂停。请点「重试」，不会自动直连",
++                    "Repeated node failures. Connection paused. Tap Retry. No direct fallback.");
++            case "updatedUntested": return text("已更新，测速没完成。请点「重试」", "Updated, but the speed test was interrupted. Tap Retry.");
+             case "storage": return text("无法读取或保存代理池，请解锁设备并检查存储", "Unlock your device and check storage to access the pool");
+             case "missing": return text("原节点无法匹配，请重新选择。连接已暂停", "Node not found. Connection paused until you choose again");
+             case "switched": return text("原节点失效，已换到同地区可用节点", "Switched to an available node in the same region");
+-            case "connection": return text("账号连接未恢复，同地区没有可用入口，请重试或重新选择。不会自动直连",
+-                    "Account still offline. No working route in this region. Retry or choose another. No direct fallback.");
++            case "connection": return text("同地区暂时连不上，已暂停。请重试或另选节点，不会自动直连。",
++                    "Connection paused. No route worked in this region. Retry or choose another node. No direct fallback.");
+             case "wait": return text("节点未就绪或无法保存，请重试。不会自动直连", "Node unavailable or settings could not be saved. Retry. No direct fallback");
+             case "ongoing": return text("请先结束本账号的通话，再使用代理池", "End this account’s call before using the pool");
+             case "update": return text("导入或更新失败，请检查 HTTPS 链接或文件。已保留原节点", "Check the HTTPS link or file. Existing nodes were kept");
+@@ -71,9 +127,11 @@ public final class AirportPoolActivity extends UniversalFragment {
+         for (Map.Entry<String,Integer> entry : reasons.entrySet()) {
+             String reason;
+             switch (entry.getKey()) {
++                case "timeout": reason = text("读取时间太长，请换小一点的订阅再试", "Reading took too long. Try a smaller subscription."); break;
+                 case "unsupported": continue;
+                 case "options": reason = text("参数不支持或不安全", "Unsupported or unsafe options"); break;
+-                case "limit": reason = text("超过 2 MiB 或 1000 个节点", "Over 2 MiB or 1,000 nodes"); break;
++                case "limit": reason = text("订阅太大、节点太多或结构太复杂，请换精简版订阅",
++                        "Subscription too large, too many nodes or too complex. Try a smaller subscription."); break;
+                 default: reason = text("格式错误或缺少参数", "Invalid or incomplete");
+             }
+             if (result.length() > 0) result.append(" · ");
+@@ -134,28 +192,52 @@ public final class AirportPoolActivity extends UniversalFragment {
+     }
+ 
+     @Override protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
++        if (reading || readFailed) {
++            items.add(UItem.asHeader(reading ? text("正在读取机场", "Reading subscription")
++                    : text("读取机场失败", "Could not read subscription")));
++            if (readFailed && !reading) {
++                items.add(UItem.asShadow(status == null ? message("storage") : status));
++                items.add(UItem.asButton(RELOAD, text("重试", "Retry")));
++            }
++            return;
++        }
+         Snapshot s = AirportRoutes.snapshot();
+-        items.add(UItem.asButton(HELP, text("三步使用说明", "How to use in 3 steps"), help ? text("收起", "Hide") : text("查看", "Show")));
+-        if (help) {
+-            items.add(UItem.asShadow(text("1. 打开「机场一键变代理池」。", "1. Open “Import a subscription as a proxy pool”.")));
+-            items.add(UItem.asShadow(text("2. 粘贴机场给你的订阅链接，或选文件。导入后先看有多少个节点可选。",
+-                    "2. Paste your subscription link or choose a file. Check how many nodes were imported.")));
+-            items.add(UItem.asShadow(text("3. 点「登录自动选节点」，选好后返回，按提示继续登录或保存。",
+-                    "3. Tap “Auto-select on login”, go back and follow the prompts to sign in or save.")));
+-            items.add(UItem.asShadow(text("如果显示等待，请点「重测 Telegram 延迟」或换一个节点。",
+-                    "If it says waiting, tap “Retest Telegram latency” or choose another node.")));
++        displayed = s;
++        items.add(UItem.asHeader(s.rows.isEmpty() ? text("没有机场", "No subscription")
++                : text("已导入机场", "Subscription imported")));
++        items.add(UItem.asButton(LINK, text("粘贴订阅链接", "Paste subscription link")).setEnabled(!busy));
++        if (!s.rows.isEmpty()) {
++            items.add(UItem.asButton(AUTO, autoTitle(), available(s)).accent().setEnabled(!busy));
++            items.add(UItem.asShadow(autoHint()));
++            items.add(UItem.asButton(SCAN, text("重试", "Retry"), text("重新测速", "Retest nodes")).setEnabled(!busy));
++            items.add(UItem.asButton(REMOVE, text("移除机场", "Remove subscription")).setEnabled(!busy));
++        }
++        String route = AirportRoutes.routeState(slot, org.telegram.tgnet.AccountRoute.choice(slot));
++        if (!route.isEmpty()) items.add(UItem.asShadow(stateLabel(route)));
++        if (!s.rows.isEmpty() && s.reachable() == 0 && s.rows.stream().noneMatch(row -> row.latency == -2)) {
++            items.add(UItem.asShadow(text("全部节点连不上，请重试或换线路", "No nodes are reachable. Retry or choose another route.")));
+         }
+-        items.add(UItem.asButton(LINK, text("粘贴订阅链接", "Paste subscription link")));
+-        items.add(UItem.asButton(TEXT, text("粘贴节点或配置", "Paste nodes or configuration")));
+-        items.add(UItem.asButton(FILE, text("从文件导入", "Import from file")));
+-        items.add(UItem.asShadow(text("支持 HTTPS 订阅、Clash YAML、Base64 和分享链接。导入会替换当前池，无法匹配的账号将等待。只粘贴你信任的来源。",
+-                "HTTPS subscriptions, Clash YAML, Base64 and share links. Import replaces the pool. Unmatched accounts will wait. Only use trusted sources.")));
+         if (busy || status != null) items.add(UItem.asShadow(busy ? text("处理中，请稍候", "Working…") : status));
++        items.add(UItem.asShadow(networkNotice()));
+         if (lastRejected != null) {
+             summary(items, lastRejected, null);
+             if (s.summary != null) items.add(UItem.asShadow(text("当前仍使用原代理池", "Previous pool still in use")));
+         }
+         summary(items, s.summary, s);
++        items.add(UItem.asButton(HELP, text("三步使用说明", "How to use in 3 steps"), help ? text("收起", "Hide") : text("查看", "Show")));
++        if (help) {
++            items.add(UItem.asShadow(text("1. 粘贴机场给你的订阅链接，点「导入」。也可以选文件。", "1. Paste your subscription link and tap Import, or choose a file.")));
++            items.add(UItem.asShadow(login ? text("2. 等测速完成，自动选好后会回到登录页。", "2. Once the test finishes, the fastest available node is selected for login.")
++                    : text("2. 查看可用数量，导入不会替你换线路。", "2. Check how many nodes are available. Import does not change your route.")));
++            items.add(UItem.asShadow(login ? text("3. 核对可用数量，点「继续登录」或「保存」。", "3. Check the available count and tap Continue to login or Save.")
++                    : text("3. 点「自动挑最快节点」，也可以固定一个节点。", "3. Tap Auto-pick fastest node or pin one node.")));
++            items.add(UItem.asShadow(text("如果显示等待，请点「重试」重新测速或换一个节点。", "If it says waiting, tap Retry to retest or pick another node.")));
++        }
++        items.add(UItem.asButton(TEXT, text("粘贴节点或配置", "Paste nodes or configuration")));
++        items.add(UItem.asButton(FILE, text("从文件导入", "Import from file")));
++        if (help) items.add(UItem.asShadow(text("支持 HTTPS 订阅、Clash YAML、sing-box JSON、Base64 和分享链接。只导入你信任的来源。导入会替换当前池，找不到原节点的账号将暂停连接。",
++                "Supports HTTPS subscriptions, Clash YAML, sing-box JSON, Base64 and share links. Use trusted sources only. Import replaces the pool and pauses accounts whose nodes are missing.")));
++        if (s.rows.isEmpty()) return;
+         items.add(UItem.asButton(UPDATE, text("立即更新订阅", "Update subscription now")).setEnabled(s.remote));
+         items.add(UItem.asCheck(PERIODIC, text("每 12 小时自动更新", "Update every 12 hours")).setChecked(s.scheduled).setEnabled(s.remote));
+         items.add(UItem.asShadow(text("仅有订阅链接时可更新。应用运行时定时更新，重开后补做过期更新。", "Requires a subscription link. Updates while the app runs and catches up after reopening.")));
+@@ -163,12 +245,10 @@ public final class AirportPoolActivity extends UniversalFragment {
+         if (s.expires > 0 && s.expires <= Long.MAX_VALUE / 1000) {
+             items.add(UItem.asShadow(text("到期时间 ", "Expires ") + DateFormat.getDateTimeInstance().format(new Date(s.expires * 1000))));
+         }
+-        items.add(UItem.asButton(SCAN, text("重测 Telegram 延迟", "Retest Telegram latency")).setEnabled(!s.rows.isEmpty()));
+-        items.add(UItem.asButton(AUTO, text("登录自动选节点", "Auto-select on login")).accent().setEnabled(!s.rows.isEmpty()));
+-        items.add(UItem.asRadio(NODE, text("指定节点", "Choose a node")).setChecked(mode == NODE));
++        items.add(UItem.asRadio(NODE, text("固定一个节点", "Pin a node")).setChecked(mode == NODE));
+         items.add(UItem.asRadio(REGION, text("指定地区自动选", "Auto-select by region")).setChecked(mode == REGION));
+-        items.add(UItem.asShadow(text("只在 Telegram 可用节点中选择。优先空闲、低延迟，固定后仅在失效时切换同地区。没有可用节点就等待。代理池不支持 UDP。通话会绕过节点，默认取消。只有点「继续」才会发起。",
+-                "Uses reachable nodes, preferring unused ones with low latency. Failover stays in the same region or waits. The pool does not support UDP. Calls bypass the node. Cancel is the default. Only Continue starts the call.")));
++        items.add(UItem.asShadow(text("登录后连续失败两次才换同地区节点，一分钟内不再换。固定节点和登录中都不自动换。通话会绕过节点，确认后才会发起。",
++                "After login, two failures allow a switch within the same region, at most once a minute. No switching during login or with a pinned node. Calls bypass the node and require confirmation.")));
+         Set<String> regions = new TreeSet<>();
+         for (Row row : s.rows) if (!row.region.isEmpty()) regions.add(row.region);
+         int id = 1;
+@@ -182,7 +262,7 @@ public final class AirportPoolActivity extends UniversalFragment {
+         } else {
+             for (Row row : s.rows) {
+                 String latency = row.latency == -2 ? text("未测", "Untested") : row.latency < 0 ? text("不可用", "Unavailable") : row.latency + " ms";
+-                UItem item = UItem.asButton(id++, row.name, (row.region.isEmpty() ? "—" : row.region) + " · " + row.type + " · " + latency);
++                UItem item = UItem.asButton(id++, row.name, (row.region.isEmpty() ? "" : row.region + " · ") + latency);
+                 item.object = row;
+                 items.add(item);
+             }
+@@ -192,21 +272,48 @@ public final class AirportPoolActivity extends UniversalFragment {
+     private void refreshRows() { if (listView != null) listView.adapter.update(false); }
+ 
+     private void execute(String op, String value, Uri uri) {
++        execute(op, value, uri, null);
++    }
++
++    private void execute(String op, String value, Uri uri, Snapshot expected) {
++        execute(op, value, uri, expected, new AirportRoutes.ProbeTicket(slot));
++    }
++
++    private void execute(String op, String value, Uri uri, Snapshot expected, AirportRoutes.ProbeTicket ticket) {
+         if (busy || isFinished) return;
++        if (!ticket.valid()) { notice("changed"); return; }
++        if ("load".equals(op)) reading = true;
++        boolean selectAfterImport = login && ("url".equals(op) || "file".equals(op) || "text".equals(op));
++        boolean selecting = "AUTO".equals(op) || "NODE".equals(op) || "REGION".equals(op);
++        // 开始选点就暂停上一页的提交，避免测速失败或提前返回后沿用默认直连。
++        if (selecting || selectAfterImport) selected.accept(null);
++        if (selecting || selectAfterImport || "scan".equals(op) || "refresh".equals(op)
++                || "url".equals(op) || "file".equals(op) || "text".equals(op)) probe = ticket;
+         busy = true;
+         refreshRows();
+-        AirportRoutes.run(op, slot, value, uri, (code, key, errors) -> {
++        AirportRoutes.changeOnPage(op, slot, value, uri, expected, ticket, (code, key, errors) -> {
+             busy = false;
+-            if (isFinished) { AirportRoutes.release(slot, key); return; }
++            if (probe == ticket) probe = null;
++            if (isFinished || !ticket.valid()) { AirportRoutes.release(slot, key); refreshRows(); return; }
++            if ("load".equals(op)) {
++                reading = false;
++                readFailed = !"ok".equals(code);
++                status = readFailed ? message("storage") : null;
++                refreshRows();
++                return;
++            }
++            if (selectAfterImport && "ok".equals(code)) {
++                execute("AUTO", "", null, ticket.imported());
++                return;
++            }
+             if (key != null) {
+                 selected.accept(key);
+                 finishFragment();
+                 return;
+             }
+-            if (!"load".equals(op) || !"ok".equals(code)) {
+-                lastRejected = errors;
+-                status = "rejected".equals(code) ? text("本次未导入，原池不变", "Nothing imported. Pool unchanged") : message(code);
+-            }
++            lastRejected = errors;
++            readFailed = "removeFailed".equals(code);
++            status = "rejected".equals(code) ? text("没有可用节点，原机场不变", "No usable nodes. Existing subscription kept.") : message(code);
+             refreshRows();
+         });
+     }
+@@ -225,7 +332,13 @@ public final class AirportPoolActivity extends UniversalFragment {
+     }
+ 
+     private static AlertDialog prompt(Activity activity, boolean url, Consumer<String> accept) {
+-        EditText input = new EditText(activity);
++        EditText input = new EditText(activity) {
++            @Override public boolean onTextContextMenuItem(int id) {
++                if (id == android.R.id.copy || id == android.R.id.cut || id == android.R.id.shareText) return false;
++                return super.onTextContextMenuItem(id);
++            }
++            @Override public String toString() { return "SubscriptionInput"; }
++        };
+         input.setId(android.R.id.input);
+         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
+                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | (url ? 0 : InputType.TYPE_TEXT_FLAG_MULTI_LINE));
+@@ -251,56 +364,117 @@ public final class AirportPoolActivity extends UniversalFragment {
+                     accept.accept(url ? value.trim() : value);
+                 }).create();
+         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
++        dialog.setOnCancelListener(ignored -> input.getText().clear());
+         return dialog;
+     }
+ 
++    private static AlertDialog confirmChange(Activity activity, boolean remove, Snapshot expected, Runnable accept) {
++        String accounts = expected.accounts();
++        String scope = accounts.isEmpty() ? text("目前没有绑定的账号。", "No linked accounts.")
++                : text("关联账号（含待登录） ", "Linked accounts, including pending logins ") + accounts;
++        String impact = remove ? text("将清除订阅链接、节点和测速结果。正在使用这些节点的账号会暂停连接。请重新选择线路或手动关闭代理。",
++                "This clears the link, nodes and speed tests. Accounts using these nodes will pause. Choose another route or turn off the proxy manually.")
++                : text("将替换现有机场。找不到原节点的账号会暂停连接。", "This replaces the current subscription. Accounts whose nodes cannot be matched will pause.");
++        return new AlertDialog.Builder(activity)
++                .setTitle(remove ? text("移除机场", "Remove subscription") : text("替换机场", "Replace subscription"))
++                .setMessage(scope + "\n\n" + impact + text("不会自动直连。登录凭证和聊天不受影响。",
++                        " No direct fallback. Your sign-in details and chats are unaffected."))
++                .setNegativeButton(text("取消", "Cancel"), null)
++                .setPositiveButton(remove ? text("确认移除", "Confirm removal") : text("确认替换", "Confirm replacement"),
++                        (dialog, which) -> accept.run()).create();
++    }
++
++    private void requestChange(int action) {
++        Activity activity = getParentActivity();
++        if (activity == null) return;
++        Snapshot expected = AirportRoutes.snapshot();
++        if (expected.rows.isEmpty()) {
++            if (action != REMOVE) beginImport(action, expected);
++            return;
++        }
++        boolean[] accepted = {false};
++        input = confirmChange(activity, action == REMOVE, expected, () -> accepted[0] = true);
++        if (showDialog(input, dismissed -> {
++            input = null;
++            if (!accepted[0] || isFinished || getParentActivity() == null) return;
++            if (action == REMOVE) execute("remove", "", null, expected);
++            else beginImport(action, expected);
++        }) == null) { input = null; notice("changed"); }
++    }
++
+     @Override protected void onClick(UItem item, View v, int position, float x, float y) {
+-        if (picking || input != null || isFinished) return;
++        if (picking || input != null || isFinished || reading) return;
++        if (readFailed) { if (item.id == RELOAD) execute("load", "", null); return; }
+         if (item.id == HELP) { help = !help; refreshRows(); return; }
+         if (busy) return;
+         switch (item.id) {
+-            case LINK: case TEXT:
+-                if (getParentActivity() == null) return;
+-                input = prompt(getParentActivity(), item.id == LINK, val -> execute(item.id == LINK ? "url" : "text", val, null));
+-                if (showDialog(input, dismissed -> {
+-                    EditText edit = ((AlertDialog) dismissed).findViewById(android.R.id.input);
+-                    if (edit != null) edit.getText().clear();
+-                    input = null;
+-                }) == null) { input = null; notice("update"); }
+-                return;
+-            case FILE:
+-                picking = true;
+-                try {
+-                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+-                    intent.putExtra(Intent.EXTRA_LOCAL_ONLY, true);
+-                    startActivityForResult(intent, PICK);
+-                } catch (RuntimeException missing) { picking = false; notice("update"); }
+-                return;
++            case LINK: case TEXT: case FILE: case REMOVE: requestChange(item.id); return;
+             case UPDATE: case PERIODIC:
+                 boolean periodic = item.id == PERIODIC;
+-                if (periodic && AirportRoutes.snapshot().scheduled) { execute("schedule", "off", null); return; }
++                Snapshot target = AirportRoutes.snapshot();
++                if (periodic && target.scheduled) { execute("schedule", "off", null, target); return; }
+                 Activity activity = getParentActivity();
+                 if (activity != null) showDialog(confirmUpdate(activity, periodic,
+-                        () -> execute(periodic ? "schedule" : "refresh", "on", null)));
++                        () -> execute(periodic ? "schedule" : "refresh", "on", null, target)));
+                 return;
+             case SCAN: execute("scan", "", null); return;
+             case NODE: case REGION: mode = item.id; refreshRows(); return;
+-            case AUTO: execute("AUTO", "", null); return;
++            case AUTO: execute("AUTO", "", null, displayed); return;
+             default:
+-                if (item.object instanceof Row) execute("NODE", ((Row) item.object).id, null);
+-                else if (item.object instanceof String) execute("REGION", (String) item.object, null);
++                if (item.object instanceof Row) execute("NODE", ((Row) item.object).id, null, displayed);
++                else if (item.object instanceof String) execute("REGION", (String) item.object, null, displayed);
+         }
+     }
+ 
++    private void beginImport(int action, Snapshot expected) {
++        if (action == FILE) {
++            picking = true;
++            fileTarget = expected;
++            // 文件选择器会让页面暂停，返回时仍须使用打开它的账号身份。
++            fileOwner = new AirportRoutes.ProbeTicket(slot);
++            try {
++                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
++                intent.putExtra(Intent.EXTRA_LOCAL_ONLY, true);
++                startActivityForResult(intent, PICK);
++            } catch (RuntimeException missing) { fileTarget = null; fileOwner = null; picking = false; notice("update"); }
++            return;
++        }
++        input = prompt(getParentActivity(), action == LINK, val -> execute(action == LINK ? "url" : "text", val, null, expected));
++        if (showDialog(input, dismissed -> {
++            EditText edit = ((AlertDialog) dismissed).findViewById(android.R.id.input);
++            if (edit != null) edit.getText().clear();
++            input = null;
++        }) == null) { input = null; notice("update"); }
++    }
++
+     @Override public void onActivityResultFragment(int code, int result, Intent data) {
+         if (code != PICK) { super.onActivityResultFragment(code, result, data); return; }
+         if (!picking) return;
+         picking = false;
+-        if (result == Activity.RESULT_OK && data != null) execute("file", "", data.getData());
++        Snapshot expected = fileTarget;
++        AirportRoutes.ProbeTicket owner = fileOwner;
++        fileTarget = null;
++        fileOwner = null;
++        if (result == Activity.RESULT_OK && data != null && expected != null && owner != null)
++            execute("file", "", data.getData(), expected, owner);
+     }
+     @Override public void onResume() {
+         super.onResume();
++        if (listView != null) { listView.removeCallbacks(refreshRoute); listView.post(refreshRoute); }
+         if (!busy && !picking) execute("load", "", null);
+     }
++    @Override public void onPause() {
++        if (probe != null) probe.cancel();
++        if (listView != null) listView.removeCallbacks(refreshRoute);
++        super.onPause();
++    }
++    @Override public void onFragmentDestroy() {
++        picking = false;
++        fileTarget = null;
++        fileOwner = null;
++        if (probe != null) probe.cancel();
++        if (listView != null) listView.removeCallbacks(refreshRoute);
++        super.onFragmentDestroy();
++    }
+     @Override protected boolean onLongClick(UItem item, View view, int position, float x, float y) { return false; }
+ }

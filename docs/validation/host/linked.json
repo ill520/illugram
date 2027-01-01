@@ -1,0 +1,154 @@
+{
+  "inputs": {
+    "pin": "de8f1c5249ce884b834ccd611c411c0e8afc3dbf",
+    "tinylid": "64739ceb84a49d2b57bf2b017ac5a70cb6659a4f",
+    "cargo_lock_sha256": "89b6e1ba35ba78df3e574265318844061bc8c412fb45b1a58fbfdb917e810582",
+    "locked_packages": 237,
+    "staged": true,
+    "excluded_submodules": 3
+  },
+  "scope": "apk",
+  "rust_record": "arm64-v8a rustc=1.99.1 tlottie=59164037c284 tinyasr=70dc7786290e tinylid=64739ceb84a4 wallet-engine=5c65e47cb8d6 mtproto-engine=0ba93d87ea30",
+  "static": {
+    "file": "libtgrust_core.a",
+    "sha256": "75c04a4f4843fda8dfe5740bb704388946eb420c317af81a48093451b107b2b3",
+    "symbols": 10994,
+    "controls": {
+      "tlottie_": 11,
+      "tinyasr_": 19,
+      "tinylid_": 7,
+      "mt_": 44,
+      "uniffi_": 209
+    },
+    "excluded": []
+  },
+  "ninja": {
+    "sha256": "5688486cf8528b4d952e2c3a902ca2cb6291a2d1196c7e3859a7ca87d45b5646",
+    "commands": 1748,
+    "linked": "libtgrust_core.a",
+    "excluded": []
+  },
+  "main": {
+    "file": "libtmessages.49.so",
+    "sha256": "d5507955e0531e2ddc9d65d155e94328588d2b244b7b45e5956a600c996e9767",
+    "symbols": 304885,
+    "controls": {
+      "JNI_OnLoad": 1,
+      "Java_org_telegram_messenger_": 128,
+      "Java_org_telegram_SQLite_": 26,
+      "tlottie_": 6
+    },
+    "excluded": []
+  },
+  "apk": {
+    "sha256": "a42c2b64b04be77b347be0420f89b12cbe5c00a1572edf0801726a945623ce26",
+    "library_sha256": "06ac01a27f2f9a941d29dc7764b7cdfbcacaf906a8ddeb58495f02d6427112bf",
+    "allocated_sections": {
+      ".note.android.ident": {
+        "size": 152,
+        "address": 568,
+        "sha256": "f76c30d135d83bbf9636db7b1cd690a8130d6232d2f5a092a41b22bd4e50e8a6"
+      },
+      ".dynsym": {
+        "size": 19632,
+        "address": 720,
+        "sha256": "c8c6f41678e38ed93fb08493628faa442f72010aad8b7cc828b20a97373454c0"
+      },
+      ".gnu.version": {
+        "size": 1636,
+        "address": 20352,
+        "sha256": "7897e2a1dd536f654e5ceef677c2998368d18dc5257525a69cf7860256ad381d"
+      },
+      ".gnu.version_r": {
+        "size": 112,
+        "address": 21988,
+        "sha256": "a6240eaba466d062805219b5d399037bbe79c5a649fb6280daf4255c95a0d43b"
+      },
+      ".gnu.hash": {
+        "size": 3192,
+        "address": 22104,
+        "sha256": "4289dcf22f605e1b8e2d1c3bde78ca6f1990b2291b0527978815704521703f36"
+      },
+      ".dynstr": {
+        "size": 33474,
+        "address": 25296,
+        "sha256": "d67f5e066758e1f89395badf4cd6a2ffd15c9a7f4c51dc33dd367d8b532de0a2"
+      },
+      ".rela.dyn": {
+        "size": 1377096,
+        "address": 58776,
+        "sha256": "ed0d71b79c696d7a55aed0d1b2b16ab02f415f85c36603901711b6435ba200d4"
+      },
+      ".rela.plt": {
+        "size": 8640,
+        "address": 1435872,
+        "sha256": "3340905d6e00447bb6b46f7e3a4cdb270554d249ac7c1f3211e4317eb3b76c28"
+      },
+      ".gcc_except_table": {
+        "size": 639964,
+        "address": 1444512,
+        "sha256": "647076e0c3e5a35da00c075e72cd1c475087d53f91b5d67bb8f4ce70edd96a2e"
+      },
+      ".rodata": {
+        "size": 2157448,
+        "address": 2084864,
+        "sha256": "7722aabe57c5e1bc9d2e8ead03252b54d1087b44271f807e3f836d0934508773"
+      },
+      ".eh_frame_hdr": {
+        "size": 1974412,
+        "address": 4242312,
+        "sha256": "233ae05b7658020828b2f5095b44bfd08d514a9a5f36e3853e398b2b91710260"
+      },
+      ".eh_frame": {
+        "size": 9203464,
+        "address": 6216728,
+        "sha256": "aea3316278c633d1f9f8f02a2cc8625e8db594cbdee677f14b05fd310464180e"
+      },
+      ".text": {
+        "size": 32440312,
+        "address": 15420224,
+        "sha256": "7b9231eaed090326c3c5149151f5ba8f2945217ff79b21bafe9ea8178b798d52"
+      },
+      ".plt": {
+        "size": 5792,
+        "address": 47860544,
+        "sha256": "a85fa03bf93b87fc72978d71981d07cea06767399afb03c2f4ced46207616974"
+      },
+      ".data.rel.ro": {
+        "size": 630960,
+        "address": 47882720,
+        "sha256": "825969675abc6c95eae519189f1b6eeab87c37682c19f2b83abfd794db847416"
+      },
+      ".fini_array": {
+        "size": 16,
+        "address": 48513680,
+        "sha256": "374708fff7719dd5979ec875d56cd2286f6d3cf7ec317a3b25632aab28ec37bb"
+      },
+      ".init_array": {
+        "size": 144,
+        "address": 48513696,
+        "sha256": "81c611f35bff79491538b2f7cf201c7597a661a5c549633541c62bdc8af1613f"
+      },
+      ".dynamic": {
+        "size": 544,
+        "address": 48513840,
+        "sha256": "03b46dd58210de70362302a4037f02dd6b873b598d420c5491a4c3152319fd4f"
+      },
+      ".got": {
+        "size": 61816,
+        "address": 48514384,
+        "sha256": "3d89b95eed9b7e1c7636079bad445471b933c5979f0a834ae3832825f82b6e7e"
+      },
+      ".got.plt": {
+        "size": 2904,
+        "address": 48576200,
+        "sha256": "0853f2d5e48ef0973c35162826054feb319f1f52146988e0e35647b592f9a6a9"
+      },
+      ".data": {
+        "size": 24464,
+        "address": 48595488,
+        "sha256": "52cbbcabab4e7ebac563cd4619ae2b271313f55eaea83c10cbea724eec266e9a"
+      }
+    }
+  }
+}

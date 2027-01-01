@@ -1,0 +1,130 @@
+    // SPDX-License-Identifier: GPL-2.0-or-later
+    // 真实恢复、环境判定与网络初始化，替换存储、设备参数和原生边界。
+    static class AccountRoute {
+        record Login(boolean adding, boolean matched, String key, String token) {
+            Login(boolean adding, boolean matched, String key) { this(adding, matched, key, null); }
+            boolean expired() { return false; }
+        }
+        static final String FOLLOW = "follow", DIRECT = "direct";
+        static final String LOGGED_OUT = "out";
+        static AccountRoute prefs() { return new AccountRoute(); }
+        boolean contains(String key) { return false; }
+        AccountRoute edit() { return this; }
+        AccountRoute remove(String key) { throw new AssertionError("无退出标记"); }
+        boolean commit() { throw new AssertionError("不应改写配置"); }
+        static boolean canReuse(int slot) { return true; }
+        static boolean damagedAddition(int slot) { return false; }
+        static final Map<Integer, String> pendingTokens = new HashMap<>();
+        static final Map<Integer, Object> activating = new HashMap<>();
+        static final Map<Integer, Pairing> pairingWait = new HashMap<>();
+        static final Object READ_ERROR = new Object();
+        record Pairing(boolean adding, Object token) {}
+        static Object progressToken(int i, boolean adding) { return pendingTokens.get(i); }
+        static class LoginPolicy { enum Choice { FOLLOW, PINNED } }
+        static LoginPolicy.Choice mode(String key) { return LoginPolicy.Choice.FOLLOW; }
+        record Activation(String token) {
+            boolean matches(Login login) { return login != null && token.equals(login.token); }
+        }
+        static String formalChoice(int i) { return FOLLOW; }
+        static boolean prepareActivationRetry(int i) { throw new AssertionError("未模拟提交登录资料"); }
+        static boolean completeActivation(int i, Login login) { throw new AssertionError("不应代替用户激活"); }
+        static final Set<Integer> unwritable = new HashSet<>();
+        static boolean save(int i, String key, boolean sync) { assert sync; return !unwritable.contains(i); }
+        static final Login UNREADABLE = new Login(false, false, null);
+        static final Map<Integer, Login> logins = new HashMap<>();
+        static final Map<Integer, String> pending = new HashMap<>();
+        static final Map<Integer, Boolean> entryTypes = new HashMap<>();
+        static String choice(int slot) { return formalChoice(slot); }
+        static final Set<Integer> waiting = new HashSet<>(), applied = new HashSet<>();
+        static Login read(int i) { return logins.get(i); }
+        static boolean waiting(int i) { return waiting.contains(i); }
+        static boolean available(int slot, String key) { return FOLLOW.equals(key); }
+        static final Set<Integer> poolHolds = new HashSet<>();
+        static boolean poolHeld(int slot) { return poolHolds.contains(slot); }
+        static void invalidate(int slot) { applied.remove(slot); }
+        static boolean hasLogin(int i) { return logins.containsKey(i); }
+        static void abandonLogin(int i) { throw new AssertionError("不应清除记录"); }
+        static void block(int i) {}
+        static void apply(int i) { assert loaded.contains(i); applied.add(i); }
+        @RULES@
+    }
+    // 这组启动样本没有机场绑定。任何提前启动、接管或挂起节点的行为都应失败。
+    static class AirportRoutes {
+        static boolean isPool(String key) { return key != null && key.startsWith("airport."); }
+        static boolean guarded(int slot) { return false; }
+        static boolean guard(int slot, boolean enabled) { assert !enabled; return true; }
+        static void resumeUpdates() {}
+        static void release(int slot, String key) { assert !isPool(key); }
+        static boolean owns(int slot, String key) { throw new AssertionError("意外查询机场入口"); }
+        static void suspend(int slot, String key) { throw new AssertionError("意外挂起机场入口"); }
+        static void loadOwner(int slot, String key) { throw new AssertionError("意外加载机场归属"); }
+        static void start(int slot, String key) { throw new AssertionError("意外启动机场入口"); }
+    }
+    static class DevicePrivacy {
+        static final Set<Integer> unreadable = new HashSet<>();
+        static boolean reloadForLoginEdit() { return true; }
+        static boolean profileReady(int slot) { return !unreadable.contains(slot); }
+        static class Profile { String model, system; }
+        static Profile profile(int i) { assert AccountRoute.applied.contains(i); return new Profile(); }
+        static void initialized(int i, Profile p) {}
+    }
+    static class ApplicationLoader extends StartProbe {
+        static final ApplicationLoader applicationContext = new ApplicationLoader();
+        static String getPackageName() { return "synthetic"; }
+        static boolean isNetworkOnline() { return false; }
+        static int getCurrentNetworkType() { return 0; }
+    }
+    static class LocaleController { static String connectionLanguage() { return "en"; } }
+    static class AccountProxyActivity { static void storageWaiting(int slot) { assert AccountRoute.waiting(slot); } }
+    static class Looper { static Looper getMainLooper() { return new Looper(); } }
+    static class Handler {
+        static final ArrayDeque<Runnable> scheduled = new ArrayDeque<>();
+        static final List<Long> delays = new ArrayList<>();
+        Handler(Looper looper) {}
+        void post(Runnable r) { immediate.add(r); }
+        void postDelayed(Runnable r, long delay) { scheduled.add(r); delays.add(delay); }
+        void removeCallbacks(Runnable r) { scheduled.remove(r); }
+    }
+    static class ConnectionsManager {
+        static final Map<Integer, Integer> initializations = new HashMap<>();
+        static final java.util.concurrent.ConcurrentHashMap<Integer, StorageRetry> storageRetries =
+                new java.util.concurrent.ConcurrentHashMap<>();
+        @STORAGE@
+        int appResumeCount;
+        boolean appPaused;
+        void setAppPaused(boolean paused, boolean byScreen) {}
+        static final Map<Integer, ConnectionsManager> instances = new HashMap<>();
+        static final Map<Integer, Runnable> deferredLoginInit = new HashMap<>();
+        static final Map<Integer, Integer> requests = new HashMap<>();
+        static final Set<Integer> failed = new HashSet<>();
+        final int currentAccount;
+        ConnectionsManager(int i) { currentAccount = i; }
+        static ConnectionsManager getInstance(int i) {
+            assert waking || started.contains(i) : "提前打开网络 " + i;
+            network.add(i);
+            return instances.computeIfAbsent(i, slot -> {
+                ConnectionsManager manager = new ConnectionsManager(slot);
+                manager.init(1, 1, 1, "", "", "", UserConfig.getInstance(slot).getClientUserId(), false, true);
+                return manager;
+            });
+        }
+        static boolean isMtprotoEngineEnabled(int i) { return false; }
+        static void native_setRustEngine(int i, boolean enabled) {}
+        static void native_init(int i, Object... args) {
+            initializations.merge(i, 1, Integer::sum);
+            assert AccountRoute.applied.contains(i) : "原生初始化早于登录环境恢复 " + i;
+            if (AccountRoute.logins.containsKey(i)) {
+                assert AccountRoute.logins.get(i).key.equals(AccountRoute.pending.get(i)) : "尚未恢复原线路 " + i;
+            }
+            requests.merge(i, 1, Integer::sum);
+        }
+        static int native_startNetwork(int i) {
+            requests.merge(i, 1, Integer::sum);
+            return failed.remove(i) ? 0 : 1;
+        }
+        void checkConnection() {}
+        void resumeNetworkMaybe() { requests.merge(currentAccount, 1, Integer::sum); }
+        int getCurrentTime() { return 0; }
+        @INIT@
+        @RETRY@
+    }

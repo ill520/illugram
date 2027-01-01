@@ -1,0 +1,56 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java b/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
+@@ -519,6 +519,10 @@
+         public Boolean highQuality;
+         public boolean isHighQuality() {
++            // illgram 2026-12-30，仅设置本地照片的初始档位，保留手动选择和宿主偏好。
++            if (highQuality == null && this instanceof PhotoEntry && !isVideo && org.telegram.ui.IllgramFeatures.on("quality")) {
++                return true;
++            }
+             if (highQuality == null)
+                 return SharedConfig.photoHighQualityDefault;
+             return highQuality;
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
+@@ -21912,4 +21912,10 @@
+     private int selectCompression() {
++        // 来源 NextAlone/Nagram dd383a23，PhotoViewer.selectCompression，GPL-2.0-or-later。
++        // illgram 2026-12-30，普通视频取当前编辑器最后一档，头像、贴纸等专用模式沿用原设置。
++        if (!sendPhotoTypeIsGif && !sendPhotoTypeIsPollMedia && compressionsCount > 0 && (sendPhotoType == 0 || sendPhotoType == 2 || sendPhotoType == 4 || sendPhotoType == 5)
++                && IllgramFeatures.on("quality")) {
++            return compressionsCount - 1;
++        }
+         //1GB
+         if (originalSize > 1024L * 1024L * 1000L) {
+             return compressionsCount - 1;
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java b/TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java
+@@ -12104,5 +12104,9 @@
++        // 来源 NextAlone/Nagram dd383a23，SendMessagesHelper.createCompressionSettings，GPL-2.0-or-later。
++        // illgram 2026-12-30，相册直发对齐 PhotoViewer 的最高档，不放大小视频或改写实况照片。
++        boolean highest = videoOffset == 0 && org.telegram.ui.IllgramFeatures.on("quality");
++        int maxEdge = highest ? 1920 : 1280;
+         int selectedCompression = Math.round(DownloadController.getInstance(UserConfig.selectedAccount).getMaxVideoBitrate() / (100f / compressionsCount));
+
+-        if (selectedCompression > compressionsCount) {
++        if (highest || selectedCompression > compressionsCount) {
+             selectedCompression = compressionsCount;
+         }
+@@ -12109,5 +12113,5 @@
+         boolean needCompress = false;
+         if (new File(videoPath).length() < 1024L * 1024L * 1000L) {
+-            if (selectedCompression != compressionsCount || Math.max(videoEditedInfo.originalWidth, videoEditedInfo.originalHeight) > 1280) {
++            if (selectedCompression != compressionsCount || Math.max(videoEditedInfo.originalWidth, videoEditedInfo.originalHeight) > maxEdge) {
+                 needCompress = true;
+                 switch (selectedCompression) {
+@@ -12122,5 +12126,5 @@
+                         break;
+                     default:
+-                        maxSize = 1280.0f;
++                        maxSize = maxEdge;
+                         break;
+                 }

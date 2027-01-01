@@ -1,0 +1,507 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/IllgramBackupFormat.java b/TMessagesProj/src/main/java/org/telegram/ui/IllgramBackupFormat.java
+new file mode 100644
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/IllgramBackupFormat.java
+@@ -0,0 +1,92 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// illgram, 2026-12-30. Fixed, versioned, device-level preferences only.
++package org.telegram.ui;
++
++import java.io.IOException;
++import java.io.InputStream;
++import java.nio.charset.StandardCharsets;
++import java.util.Arrays;
++import java.util.LinkedHashMap;
++import java.util.Map;
++import java.util.zip.CRC32;
++
++final class IllgramBackupFormat {
++    private static final String HEADER = "illgram-settings-v1";
++    private static final int LIMIT = 512;
++
++    private IllgramBackupFormat() {}
++
++    static Map<String, Object> defaults() {
++        Map<String, Object> values = new LinkedHashMap<>();
++        for (String name : new String[]{"menu", "double", "voice", "sticker", "size", "density", "radius", "quality"}) {
++            values.put("on." + name, false);
++        }
++        values.put("value.menu_order", 0);
++        values.put("value.menu_hidden", 0);
++        values.put("value.double", 0);
++        values.put("value.size", 75);
++        values.put("value.density", 8);
++        values.put("value.radius", 12);
++        return values;
++    }
++
++    private static boolean allowed(String key, int value) {
++        switch (key) {
++            case "value.menu_order": return value >= 0 && value < 3628800;
++            case "value.menu_hidden": return value >= 0 && value < 1024;
++            case "value.double": return value >= 0 && value <= 5;
++            case "value.size": return value == 60 || value == 75 || value == 90;
++            case "value.density": return value == 4 || value == 8 || value == 12;
++            case "value.radius": return value == 6 || value == 12 || value == 18;
++            default: return false;
++        }
++    }
++
++    static byte[] encode(Map<String, Object> data) {
++        Map<String, Object> keys = defaults();
++        if (!keys.keySet().equals(data.keySet())) throw new IllegalArgumentException();
++        StringBuilder text = new StringBuilder(HEADER).append('\n');
++        for (Map.Entry<String, Object> field : keys.entrySet()) {
++            String key = field.getKey();
++            Object value = data.get(key);
++            if (!field.getValue().getClass().isInstance(value)) throw new IllegalArgumentException();
++            if (value instanceof Integer && !allowed(key, (int) value)) throw new IllegalArgumentException();
++            text.append(key).append('=').append(value).append('\n');
++        }
++        // Detect accidental file damage. Input validation never depends on the checksum.
++        CRC32 crc = new CRC32();
++        crc.update(text.toString().getBytes(StandardCharsets.US_ASCII));
++        return text.append("crc32=").append(Long.toHexString(crc.getValue())).append('\n')
++                .toString().getBytes(StandardCharsets.US_ASCII);
++    }
++
++    static Map<String, Object> read(InputStream input) throws IOException {
++        byte[] buffer = new byte[LIMIT + 1];
++        int used = 0;
++        while (used <= LIMIT) {
++            int count = input.read(buffer, used, buffer.length - used);
++            if (count < 0) break;
++            if (count == 0) throw new IOException();
++            used += count;
++        }
++        if (used > LIMIT) throw new IllegalArgumentException();
++        String[] lines = new String(buffer, 0, used, StandardCharsets.US_ASCII).split("\n", -1);
++        Map<String, Object> values = defaults();
++        if (lines.length != values.size() + 3 || !HEADER.equals(lines[0])) throw new IllegalArgumentException();
++        int index = 1;
++        for (Map.Entry<String, Object> field : values.entrySet()) {
++            String prefix = field.getKey() + "=";
++            String line = lines[index++];
++            if (!line.startsWith(prefix)) throw new IllegalArgumentException();
++            String raw = line.substring(prefix.length());
++            if (field.getValue() instanceof Boolean) {
++                field.setValue(Boolean.valueOf(raw));
++            } else {
++                field.setValue(Integer.valueOf(raw));
++            }
++        }
++        // Exact canonical round trip rejects duplicate, reordered, unknown, malformed and extra fields.
++        if (!Arrays.equals(encode(values), Arrays.copyOf(buffer, used))) throw new IllegalArgumentException();
++        return values;
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/IllgramBackup.java b/TMessagesProj/src/main/java/org/telegram/ui/IllgramBackup.java
+new file mode 100644
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/IllgramBackup.java
+@@ -0,0 +1,405 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// illgram, 2026-12-30. Local settings transfer via the system document picker.
++package org.telegram.ui;
++
++import android.app.Activity;
++import android.content.ContentResolver;
++import android.content.Intent;
++import android.content.SharedPreferences;
++import android.net.Uri;
++import android.os.ParcelFileDescriptor;
++import android.provider.DocumentsContract;
++import android.widget.Toast;
++
++import org.telegram.messenger.AndroidUtilities;
++import org.telegram.messenger.ApplicationLoader;
++import org.telegram.messenger.Utilities;
++import org.telegram.ui.ActionBar.AlertDialog;
++import org.telegram.ui.ActionBar.BaseFragment;
++
++import java.io.IOException;
++import java.io.InputStream;
++import java.io.OutputStream;
++import java.lang.ref.WeakReference;
++import java.util.LinkedHashMap;
++import java.util.Map;
++import java.util.concurrent.ExecutionException;
++import java.util.concurrent.FutureTask;
++import java.util.concurrent.TimeUnit;
++import java.util.concurrent.TimeoutException;
++import java.util.function.BooleanSupplier;
++
++public final class IllgramBackup {
++    private static int sequence;
++    private static volatile Ticket latest;
++
++    private static final class Ticket {
++        final WeakReference<BaseFragment> owner;
++        final int account, request;
++        final boolean exporting;
++        boolean launched;
++        boolean returned;
++        boolean importConfirmed;
++
++        Ticket(BaseFragment owner, boolean exporting) {
++            this.owner = new WeakReference<>(owner);
++            this.account = owner.getCurrentAccount();
++            this.exporting = exporting;
++            this.request = 31400 + (++sequence & 255);
++        }
++    }
++
++    private final Ticket ticket;
++    private final boolean chinese;
++    private final Runnable refreshed;
++    private final BooleanSupplier current;
++
++    private IllgramBackup(Ticket ticket, boolean chinese, Runnable refreshed, BooleanSupplier current) {
++        this.ticket = ticket;
++        this.chinese = chinese;
++        this.refreshed = refreshed;
++        this.current = current;
++    }
++
++    private static boolean active(BaseFragment owner, BooleanSupplier current, boolean expectedEnabled) {
++        if (owner == null || owner.isFinished || !current.getAsBoolean()
++                || IllgramFeatures.on("backup") != expectedEnabled) return false;
++        Activity activity = owner.getParentActivity();
++        return activity != null && !activity.isFinishing() && !activity.isDestroyed();
++    }
++
++    private boolean valid() {
++        BaseFragment owner = ticket.owner.get();
++        return latest == ticket && active(owner, current, true) && owner.getCurrentAccount() == ticket.account;
++    }
++
++    public static void show(BaseFragment owner, boolean chinese, Runnable refreshed, BooleanSupplier current) {
++        show(owner, chinese, refreshed, current, null);
++    }
++
++    static void show(BaseFragment owner, boolean chinese, Runnable refreshed, BooleanSupplier current,
++                     Runnable enableOnChoice) {
++        boolean enabled = enableOnChoice == null;
++        if (!active(owner, current, enabled)) return;
++        int account = owner.getCurrentAccount();
++        Activity activity = owner.getParentActivity();
++        AlertDialog.Builder dialog = new AlertDialog.Builder(activity);
++        dialog.setTitle(chinese ? "迁移增强设置" : "Transfer enhancements");
++        String[] choices = chinese
++                ? new String[]{"导出设置", "导入设置", "关闭迁移功能"}
++                : new String[]{"Export settings", "Import settings", "Turn off transfers"};
++        Ticket[] pending = new Ticket[1];
++        dialog.setItems(enabled ? choices : java.util.Arrays.copyOf(choices, 2), (d, index) -> {
++            if (pending[0] != null || d == null || owner.getVisibleDialog() != d
++                    || !owner.getVisibleDialog().isShowing() || owner.getParentActivity() != activity
++                    || !active(owner, current, enabled) || owner.getCurrentAccount() != account) return;
++            if (index == 2) {
++                if (!enabled) return;
++                latest = null;
++                IllgramFeatures.enable("backup", false);
++                refreshed.run();
++                return;
++            }
++            if (index != 0 && index != 1) return;
++            pending[0] = new Ticket(owner, index == 0);
++            latest = pending[0];
++        });
++        dialog.setNegativeButton(chinese ? "取消" : "Cancel", null);
++        AlertDialog prompt = dialog.create();
++        if (owner.showDialog(prompt, dismissed -> {
++            Ticket ticket = pending[0];
++            pending[0] = null;
++            if (ticket == null) return;
++            // 宿主在退场回调返回后才清理当前弹窗引用。
++            AndroidUtilities.runOnUIThread(() -> {
++                if (latest != ticket) return;
++                if (!active(owner, current, enabled) || owner.getCurrentAccount() != account
++                        || owner.getParentActivity() != activity) {
++                    latest = null;
++                    return;
++                }
++                if (owner.getVisibleDialog() != null) {
++                    latest = null;
++                    retry(chinese);
++                    return;
++                }
++                Intent picker = new Intent(ticket.exporting ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT)
++                        .addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain").putExtra(Intent.EXTRA_LOCAL_ONLY, true);
++                if (ticket.exporting) picker.putExtra(Intent.EXTRA_TITLE, "illgram-settings.txt");
++                try {
++                    owner.startActivityForResult(picker, ticket.request);
++                } catch (RuntimeException unavailable) {
++                    latest = null;
++                    Toast.makeText(activity, chinese ? "打不开文件选择器，请检查系统文件应用"
++                            : "Check that the system Files app is available.", Toast.LENGTH_LONG).show();
++                    return;
++                }
++                ticket.launched = true;
++                if (enableOnChoice != null) enableOnChoice.run();
++            });
++        }) == null || owner.getVisibleDialog() != prompt) {
++            failedDialog(owner, prompt, chinese);
++        }
++    }
++
++    private static void failedDialog(BaseFragment owner, AlertDialog prompt, boolean chinese) {
++        // 显示异常可能留下引用，覆盖层也可能接管弹窗。只清理这次创建的窗口。
++        if (owner.getVisibleDialog() == prompt) owner.setVisibleDialog(null);
++        if (prompt.isShowing()) prompt.dismiss();
++        retry(chinese);
++    }
++
++    private static void retry(boolean chinese) {
++        Toast.makeText(ApplicationLoader.applicationContext, chinese ? "暂时无法打开迁移窗口，请稍后重试"
++                : "Cannot open the transfer window. Please try again.", Toast.LENGTH_LONG).show();
++    }
++
++    public static boolean accepts(BaseFragment owner, int request) {
++        Ticket ticket = latest;
++        return owner != null && ticket != null && ticket.request == request
++                && ticket.owner.get() == owner && ticket.launched && !ticket.returned;
++    }
++
++    public static boolean result(BaseFragment owner, int request, int code, Intent data, boolean chinese,
++                                 Runnable refreshed, BooleanSupplier current) {
++        if (!accepts(owner, request)) return false;
++        Ticket ticket = latest;
++        ticket.returned = true;
++        if (code == Activity.RESULT_OK) {
++            new IllgramBackup(ticket, chinese, refreshed, current).accept(data == null ? null : data.getData());
++        }
++        return true;
++    }
++
++    // The owner predicate inspects the fragment stack. Only the worker waits, never the UI.
++    private boolean stillCurrent() {
++        FutureTask<Boolean> check = new FutureTask<>(this::valid);
++        AndroidUtilities.runOnUIThread(check);
++        try {
++            if (check.get(2, TimeUnit.SECONDS)) return true;
++        } catch (InterruptedException interrupted) {
++            Thread.currentThread().interrupt();
++        } catch (ExecutionException | TimeoutException unavailable) {
++            if (!ticket.exporting) report(false, "未能确认当前账号，请重试", "Could not confirm the current account. Try again.");
++        }
++        if (ticket.exporting) exportCancelled();
++        return false;
++    }
++
++    private void accept(Uri uri) {
++        if (!valid()) {
++            if (ticket.exporting) exportCancelled();
++            return;
++        }
++        if (uri == null || !"content".equals(uri.getScheme()) || uri.getAuthority() == null
++                || uri.getAuthority().isEmpty() || uri.getPath() == null || uri.getPath().isEmpty()) {
++            report(false, "请用系统文件选择器选择本地文件", "Choose a local file in the system picker.");
++            return;
++        }
++        background(() -> transfer(uri));
++    }
++
++    private void background(Runnable task) {
++        if (!Utilities.globalQueue.postRunnable(task)) {
++            report(false, "暂时无法处理文件，请稍后重试", "Cannot process the file right now. Try again.");
++        }
++    }
++
++    private void transfer(Uri uri) {
++        if (!stillCurrent()) return;
++        try {
++            ContentResolver resolver = ApplicationLoader.applicationContext.getContentResolver();
++            if (ticket.exporting) {
++                byte[] data = IllgramBackupFormat.encode(snapshot(IllgramFeatures.preferences(), false));
++                if (!stillCurrent()) return;
++                export(resolver, uri, data);
++            } else {
++                Map<String, Object> values;
++                try (InputStream in = resolver.openInputStream(uri)) {
++                    if (in == null) throw new IOException();
++                    values = IllgramBackupFormat.read(in);
++                }
++                AndroidUtilities.runOnUIThread(() -> confirm(values));
++            }
++        } catch (IOException | RuntimeException failure) {
++            if (ticket.exporting) {
++                exportWarning("导出失败，请检查设置和目标文件后重试。", "Export failed. Check the settings and the target file, then try again.");
++            } else if (failure instanceof IllegalArgumentException) {
++                report(false, "设置格式不符，请重新导出后再试", "Invalid settings. Export a fresh copy and try again.");
++            } else {
++                report(false, "无法读取，请重新选择本地设置文件", "Cannot read the file. Select a local settings file again.");
++            }
++        }
++    }
++
++    private void export(ContentResolver resolver, Uri uri, byte[] data) {
++        boolean started = false;
++        try {
++            // 先只读检查，非空文件不打开写端。两次打开之间内容可能变化，
++            // 所以还要在不截断文件的读写描述符上复核长度。
++            if (prefixLength(resolver, uri, new byte[0]) != 0) {
++                keepOriginal();
++                return;
++            }
++            if (!stillCurrent()) return;
++            ParcelFileDescriptor fd = resolver.openFileDescriptor(uri, "rw");
++            if (fd == null) throw new IOException();
++            try (OutputStream out = new ParcelFileDescriptor.AutoCloseOutputStream(fd)) {
++                long size = fd.getStatSize();
++                if (size < 0) throw new IOException();
++                if (size > 0) {
++                    keepOriginal();
++                    return;
++                }
++                // 打开后即使页面变化，也写完已准备好的设备级设置快照。
++                started = true;
++                out.write(data);
++                out.flush();
++            }
++            if (prefixLength(resolver, uri, data) != data.length) throw new IOException();
++            report(false, "增强设置已导出", "Enhancement settings exported.");
++        } catch (IOException | RuntimeException failure) {
++            if (started && removeIncomplete(resolver, uri, data)) {
++                exportWarning("导出失败，已删除未完成的文件，请重试。",
++                        "Export failed. The incomplete file was removed. Try again.");
++            } else {
++                exportWarning("导出失败，请检查目标文件是否完整，另存为新文件。",
++                        "Export failed. Check the file for incomplete data and save to a new file.");
++            }
++        }
++    }
++
++    // 最多读快照长度加一字节。内容不匹配时绝不删除。
++    private static int prefixLength(ContentResolver resolver, Uri uri, byte[] data) throws IOException {
++        try (InputStream in = resolver.openInputStream(uri)) {
++            if (in == null) throw new IOException();
++            int length = 0;
++            for (int b; (b = in.read()) != -1; length++) {
++                if (length == data.length || b != (data[length] & 255)) return -1;
++            }
++            return length;
++        }
++    }
++
++    private static boolean removeIncomplete(ContentResolver resolver, Uri uri, byte[] data) {
++        try {
++            // 导出仅来自 ACTION_CREATE_DOCUMENT，写前已确认文件为空。
++            // 关闭描述符后还要核对残留内容确为本次快照的前缀。
++            if (!DocumentsContract.isDocumentUri(ApplicationLoader.applicationContext, uri)) return false;
++            int length = prefixLength(resolver, uri, data);
++            return length >= 0 && length < data.length && DocumentsContract.deleteDocument(resolver, uri);
++        } catch (IOException | RuntimeException unavailable) {
++            return false;
++        }
++    }
++
++    private void exportCancelled() {
++        // 选择器可能已经创建空文件，切号后不再访问它。
++        exportWarning("未能确认当前账号或页面，未导出。请检查是否生成了空文件。",
++                "Could not confirm the current account or page. Nothing exported. Check for an empty file.");
++    }
++
++    private void keepOriginal() {
++        exportWarning("文件已有内容，已保留原件，请另存为新文件。",
++                "File already contains data. Original kept. Save to a new file.");
++    }
++
++    // 写入失败可能留下残件，即使原页面已关闭也要告知用户。
++    private void exportWarning(String zh, String en) {
++        AndroidUtilities.runOnUIThread(() -> Toast.makeText(ApplicationLoader.applicationContext,
++                chinese ? zh : en, Toast.LENGTH_LONG).show());
++    }
++
++    private void confirm(Map<String, Object> values) {
++        if (!valid()) return;
++        BaseFragment owner = ticket.owner.get();
++        if (owner == null) return;
++        // 读取文件期间用户可能已打开其他设置，保留新的弹窗。
++        if (owner.getVisibleDialog() != null) {
++            retry(chinese);
++            return;
++        }
++        AlertDialog.Builder dialog = new AlertDialog.Builder(owner.getParentActivity());
++        dialog.setTitle(chinese ? "覆盖这台设备上的增强设置？" : "Replace enhancement settings on this device?");
++        dialog.setMessage(chinese ? "将替换所有账号共用的菜单、双击、发送和外观偏好。"
++                : "Menu, double-tap, sending and appearance preferences will change for all accounts.");
++        dialog.setPositiveButton(chinese ? "覆盖并导入" : "Replace and import", (d, which) -> {
++            if (!valid() || ticket.importConfirmed || d == null || owner.getVisibleDialog() != d
++                    || !owner.getVisibleDialog().isShowing()) return;
++            ticket.importConfirmed = true;
++            background(() -> install(values));
++        });
++        dialog.setNegativeButton(chinese ? "取消" : "Cancel", null);
++        AlertDialog prompt = dialog.create();
++        if (owner.showDialog(prompt) == null || owner.getVisibleDialog() != prompt) {
++            failedDialog(owner, prompt, chinese);
++        }
++    }
++
++    private static Map<String, Object> snapshot(SharedPreferences prefs, boolean preserveAbsent) {
++        Map<String, Object> values = IllgramBackupFormat.defaults();
++        for (Map.Entry<String, Object> field : values.entrySet()) {
++            String key = field.getKey();
++            if (preserveAbsent && !prefs.contains(key)) {
++                field.setValue(null);
++            } else if (field.getValue() instanceof Boolean) {
++                field.setValue(prefs.getBoolean(key, false));
++            } else {
++                field.setValue(prefs.getInt(key, (int) field.getValue()));
++            }
++        }
++        return values;
++    }
++
++    private static SharedPreferences.Editor prepare(SharedPreferences prefs, Map<String, Object> values) {
++        SharedPreferences.Editor edit = prefs.edit();
++        for (Map.Entry<String, Object> field : values.entrySet()) {
++            String key = field.getKey();
++            Object value = field.getValue();
++            if (value == null) edit.remove(key);
++            else if (value instanceof Boolean) edit.putBoolean(key, (Boolean) value);
++            else edit.putInt(key, (Integer) value);
++        }
++        return edit;
++    }
++
++    private void install(Map<String, Object> values) {
++        if (!stillCurrent()) return;
++        try {
++            SharedPreferences prefs = IllgramFeatures.preferences();
++            Map<String, Object> previous = snapshot(prefs, true);
++            SharedPreferences.Editor edit = prepare(prefs, values);
++            if (!stillCurrent()) return;
++            boolean saved = false;
++            try {
++                // 设备级设置提交成功后，页面是否仍有效只影响结果提示和刷新。
++                saved = edit.commit();
++            } finally {
++                // commit() can publish to memory even if the disk write fails.
++                if (!saved) {
++                    Map<String, Object> now = snapshot(prefs, true);
++                    Map<String, Object> restore = new LinkedHashMap<>();
++                    for (String key : previous.keySet()) {
++                        if (values.get(key).equals(now.get(key))) restore.put(key, previous.get(key));
++                    }
++                    if (!restore.isEmpty() && !prepare(prefs, restore).commit()) throw new IOException();
++                }
++            }
++            if (saved) {
++                report(true, "增强设置已导入", "Enhancement settings imported.");
++            } else {
++                report(false, "未能保存，已保留原设置，请检查存储空间", "Not saved. Previous settings kept. Check storage space.");
++            }
++        } catch (IOException | RuntimeException error) {
++            report(true, "保存出错，请检查存储空间和当前设置", "Save failed. Check storage space and your current settings.");
++        }
++    }
++
++    private void report(boolean refresh, String zh, String en) {
++        AndroidUtilities.runOnUIThread(() -> {
++            if (!valid()) return;
++            if (refresh) refreshed.run();
++            Toast.makeText(ApplicationLoader.applicationContext, chinese ? zh : en, Toast.LENGTH_LONG).show();
++        });
++    }
++}

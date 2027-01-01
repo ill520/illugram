@@ -1,0 +1,1829 @@
+diff --git a/TMessagesProj/jni/TgNetWrapper.cpp b/TMessagesProj/jni/TgNetWrapper.cpp
+index 0a18f73..cf77342 100644
+--- a/TMessagesProj/jni/TgNetWrapper.cpp
++++ b/TMessagesProj/jni/TgNetWrapper.cpp
+@@ -533,6 +533,11 @@ void setSystemLangCode(JNIEnv *env, jclass c, jint instanceNum, jstring langCode
+     }
+ }
+
++jint startNetwork(JNIEnv *env, jclass c, jint instanceNum) {
++    if (!checkAccountSlot(env, instanceNum)) return 0;
++    return ConnectionsManager::getInstance(instanceNum).startNetwork() ? 1 : 0;
++}
++
+ void init(JNIEnv *env, jclass c, jint instanceNum, jint version, jint layer, jint apiId, jstring deviceModel, jstring systemVersion, jstring appVersion, jstring langCode, jstring systemLangCode, jstring configPath, jstring logPath, jstring regId, jstring cFingerprint, jstring installerId, jstring packageId, jint timezoneOffset, jlong userId, jboolean userPremium, jboolean enablePushConnection, jboolean hasNetwork, jint networkType, jint performanceClass) {
+     if (!checkAccountSlot(env, instanceNum)) return;
+     const char *deviceModelStr = env->GetStringUTFChars(deviceModel, 0);
+@@ -549,7 +554,7 @@ void init(JNIEnv *env, jclass c, jint instanceNum, jint version, jint layer, jin
+
+     // illgram: install the per-slot callback before init starts its network thread.
+     auto &manager = ConnectionsManager::getInstance(instanceNum);
+-    static AccountTable<Delegate> delegates;
++    static auto &delegates = *new AccountTable<Delegate>();
+     manager.setDelegate(&delegates[instanceNum]);
+     manager.init((uint32_t) version, layer, apiId, std::string(deviceModelStr), std::string(systemVersionStr), std::string(appVersionStr), std::string(langCodeStr), std::string(systemLangCodeStr), std::string(configPathStr), std::string(logPathStr), std::string(regIdStr), std::string(cFingerprintStr), std::string(installerIdStr), std::string(packageIdStr), timezoneOffset, userId, userPremium, true, enablePushConnection, hasNetwork, networkType, performanceClass);
+
+@@ -615,6 +620,7 @@ static JNINativeMethod ConnectionsManagerMethods[] = {
+         {"native_setProxySettings", "(ILjava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", (void *) setProxySettings},
+         {"native_getConnectionState", "(I)I", (void *) getConnectionState},
+         {"native_setUserId", "(IJ)V", (void *) setUserId},
++        {"native_startNetwork", "(I)I", (void *) startNetwork},
+         {"native_init", "(IIIILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IJZZZII)V", (void *) init},
+         {"native_setPrivateProfile", "(ILjava/lang/String;Ljava/lang/String;)V", (void *) setPrivateProfile},
+         {"native_setLangCode", "(ILjava/lang/String;)V", (void *) setLangCode},
+diff --git a/TMessagesProj/jni/tgnet/BuffersStorage.cpp b/TMessagesProj/jni/tgnet/BuffersStorage.cpp
+index f42bd34..4fcdcaa 100644
+--- a/TMessagesProj/jni/tgnet/BuffersStorage.cpp
++++ b/TMessagesProj/jni/tgnet/BuffersStorage.cpp
+@@ -11,7 +11,8 @@
+ #include "NativeByteBuffer.h"
+
+ BuffersStorage &BuffersStorage::getInstance() {
+-    static BuffersStorage instance(true);
++    // 进程退出时网络线程仍可能归还缓冲。
++    static auto &instance = *new BuffersStorage(true);
+     return instance;
+ }
+
+diff --git a/TMessagesProj/jni/tgnet/ConnectionSocket.cpp b/TMessagesProj/jni/tgnet/ConnectionSocket.cpp
+index eeb93d9..43d4bc4 100644
+--- a/TMessagesProj/jni/tgnet/ConnectionSocket.cpp
++++ b/TMessagesProj/jni/tgnet/ConnectionSocket.cpp
+@@ -285,7 +285,11 @@ void ConnectionSocket::onEvent(uint32_t events) {
+             return;
+         } else {
+             ssize_t readCount;
+-            NativeByteBuffer *buffer = ConnectionsManager::getInstance(instanceNum).networkBuffer;
++            NativeByteBuffer *buffer = ConnectionsManager::getInstance(instanceNum).getNetworkBuffer();
++            if (!buffer) {
++                closeSocket(1, ENOMEM);
++                return;
++            }
+             while (true) {
+                 buffer->rewind();
+                 readCount = recv(socketFd, buffer->bytes(), READ_BUFFER_SIZE, 0);
+@@ -592,7 +596,11 @@ void ConnectionSocket::onEvent(uint32_t events) {
+                     onConnected();
+                     onConnectedSent = true;
+                 }
+-                NativeByteBuffer *buffer = ConnectionsManager::getInstance(instanceNum).networkBuffer;
++                NativeByteBuffer *buffer = ConnectionsManager::getInstance(instanceNum).getNetworkBuffer();
++                if (!buffer) {
++                    closeSocket(1, ENOMEM);
++                    return;
++                }
+                 buffer->clear();
+                 outgoingByteStream->get(buffer);
+                 buffer->flip();
+diff --git a/TMessagesProj/jni/tgnet/ConnectionsManager.cpp b/TMessagesProj/jni/tgnet/ConnectionsManager.cpp
+index ede0e6c..1dfea01 100644
+--- a/TMessagesProj/jni/tgnet/ConnectionsManager.cpp
++++ b/TMessagesProj/jni/tgnet/ConnectionsManager.cpp
+@@ -19,6 +19,7 @@
+ #include <openssl/rand.h>
+ #include <zlib.h>
+ #include <memory>
++#include <new>
+ #include <string>
+ #include <cinttypes>
+ #include "ConnectionsManager.h"
+@@ -41,7 +42,8 @@
+ #ifdef ANDROID
+ #include <jni.h>
+ JavaVM *javaVm = nullptr;
+-AccountTable<JNIEnv *> jniEnv;
++// 网络线程持续到进程结束，退出时不能先析构它使用的账号表。
++AccountTable<JNIEnv *> &jniEnv = *new AccountTable<JNIEnv *>();
+ jclass jclass_ByteBuffer = nullptr;
+ jmethodID jclass_ByteBuffer_allocateDirect = nullptr;
+ #endif
+@@ -50,100 +52,102 @@ static bool done = false;
+
+ ConnectionsManager::ConnectionsManager(int32_t instance) {
+     instanceNum = instance;
+-    if ((epolFd = epoll_create(128)) == -1) {
+-        if (LOGS_ENABLED) DEBUG_E("unable to create epoll instance");
+-        exit(1);
+-    }
+-    int flags;
+-    if ((flags = fcntl(epolFd, F_GETFD, NULL)) < 0) {
+-        if (LOGS_ENABLED) DEBUG_W("fcntl(%d, F_GETFD)", epolFd);
+-    }
+-    if (!(flags & FD_CLOEXEC)) {
+-        if (fcntl(epolFd, F_SETFD, flags | FD_CLOEXEC) == -1) {
+-            if (LOGS_ENABLED) DEBUG_W("fcntl(%d, F_SETFD)", epolFd);
+-        }
+-    }
++    sizeCalculator = new NativeByteBuffer(true);
++    pthread_mutex_init(&mutex, nullptr);
++}
+
+-    if ((epollEvents = new epoll_event[128]) == nullptr) {
+-        if (LOGS_ENABLED) DEBUG_E("unable to allocate epoll events");
+-        exit(1);
+-    }
++ConnectionsManager::~ConnectionsManager() {
++    closeEvents();
++    delete sizeCalculator;
++    pthread_mutex_destroy(&mutex);
++}
+
+-    eventFd = eventfd(0, EFD_NONBLOCK);
+-    if (eventFd != -1) {
+-        struct epoll_event event = {0};
+-        event.data.ptr = new EventObject(&eventFd, EventObjectTypeEvent);
+-        event.events = EPOLLIN | EPOLLET;
+-        if (epoll_ctl(epolFd, EPOLL_CTL_ADD, eventFd, &event) == -1) {
+-            eventFd = -1;
+-            FileLog::e("unable to add eventfd");
++// 仅网络线程在套接字读写时借用。休眠时释放，唤醒后再分配。
++NativeByteBuffer *ConnectionsManager::getNetworkBuffer() {
++    if (!networkBuffer) {
++        networkStorage.reset(new (std::nothrow) uint8_t[READ_BUFFER_SIZE]);
++        if (networkStorage) {
++            networkBuffer.reset(new (std::nothrow) NativeByteBuffer(networkStorage.get(), READ_BUFFER_SIZE));
++            if (!networkBuffer) networkStorage.reset();
+         }
+     }
++    return networkBuffer.get();
++}
+
+-    if (eventFd == -1) {
+-        pipeFd = new int[2];
+-        if (pipe(pipeFd) != 0) {
+-            if (LOGS_ENABLED) DEBUG_E("unable to create pipe");
+-            exit(1);
+-        }
+-        flags = fcntl(pipeFd[0], F_GETFL);
+-        if (flags == -1) {
+-            if (LOGS_ENABLED) DEBUG_E("fcntl get pipefds[0] failed");
+-            exit(1);
+-        }
+-        if (fcntl(pipeFd[0], F_SETFL, flags | O_NONBLOCK) == -1) {
+-            if (LOGS_ENABLED) DEBUG_E("fcntl set pipefds[0] failed");
+-            exit(1);
+-        }
+-
+-        flags = fcntl(pipeFd[1], F_GETFL);
+-        if (flags == -1) {
+-            if (LOGS_ENABLED) DEBUG_E("fcntl get pipefds[1] failed");
+-            exit(1);
+-        }
+-        if (fcntl(pipeFd[1], F_SETFL, flags | O_NONBLOCK) == -1) {
+-            if (LOGS_ENABLED) DEBUG_E("fcntl set pipefds[1] failed");
+-            exit(1);
+-        }
+-
+-        auto eventObject = new EventObject(pipeFd, EventObjectTypePipe);
+-
+-        epoll_event eventMask = {};
+-        eventMask.events = EPOLLIN;
+-        eventMask.data.ptr = eventObject;
+-        if (epoll_ctl(epolFd, EPOLL_CTL_ADD, pipeFd[0], &eventMask) != 0) {
+-            if (LOGS_ENABLED) DEBUG_E("can't add pipe to epoll");
+-            exit(1);
+-        }
+-    }
++void ConnectionsManager::releaseNetworkBuffer() {
++    networkBuffer.reset();
++    networkStorage.reset();
++}
+
+-    sizeCalculator = new NativeByteBuffer(true);
+-    networkBuffer = new NativeByteBuffer((uint32_t) READ_BUFFER_SIZE);
+-    if (networkBuffer == nullptr) {
+-        if (LOGS_ENABLED) DEBUG_E("unable to allocate read buffer");
+-        exit(1);
+-    }
++bool ConnectionsManager::openEvents() {
++    epolFd = epoll_create(128);
++    if (epolFd < 0) return false;
++    int flags = fcntl(epolFd, F_GETFD);
++    if (flags < 0 || fcntl(epolFd, F_SETFD, flags | FD_CLOEXEC) < 0) return false;
++    epollEvents = new (std::nothrow) epoll_event[128];
++    if (!epollEvents) return false;
+
+-    pthread_mutex_init(&mutex, nullptr);
++    eventFd = eventfd(0, EFD_NONBLOCK);
++    epoll_event event = {};
++    if (eventFd >= 0) {
++        wakeEvent = new (std::nothrow) EventObject(&eventFd, EventObjectTypeEvent);
++        if (!wakeEvent) return false;
++        event.data.ptr = wakeEvent;
++        event.events = EPOLLIN | EPOLLET;
++        if (epoll_ctl(epolFd, EPOLL_CTL_ADD, eventFd, &event) == 0) return true;
++        close(eventFd);
++        eventFd = -1;
++        delete wakeEvent;
++        wakeEvent = nullptr;
++    }
++
++    pipeFd = new (std::nothrow) int[2]{-1, -1};
++    if (!pipeFd || pipe(pipeFd) != 0) return false;
++    for (int i = 0; i < 2; ++i) {
++        flags = fcntl(pipeFd[i], F_GETFL);
++        if (flags < 0 || fcntl(pipeFd[i], F_SETFL, flags | O_NONBLOCK) < 0) return false;
++    }
++    wakeEvent = new (std::nothrow) EventObject(pipeFd, EventObjectTypePipe);
++    if (!wakeEvent) return false;
++    event.events = EPOLLIN;
++    event.data.ptr = wakeEvent;
++    return epoll_ctl(epolFd, EPOLL_CTL_ADD, pipeFd[0], &event) == 0;
+ }
+
+-ConnectionsManager::~ConnectionsManager() {
+-    if (epolFd != 0) {
+-        close(epolFd);
+-        epolFd = 0;
+-    }
+-    if (pipeFd != nullptr) {
++void ConnectionsManager::closeEvents() {
++    if (epolFd >= 0) close(epolFd);
++    if (eventFd >= 0) close(eventFd);
++    epolFd = eventFd = -1;
++    if (pipeFd) {
++        if (pipeFd[0] >= 0) close(pipeFd[0]);
++        if (pipeFd[1] >= 0) close(pipeFd[1]);
+         delete[] pipeFd;
+         pipeFd = nullptr;
+     }
+-    pthread_mutex_destroy(&mutex);
++    delete wakeEvent;
++    wakeEvent = nullptr;
++    delete[] epollEvents;
++    epollEvents = nullptr;
++}
++
++bool ConnectionsManager::startNetwork() {
++    std::lock_guard<std::mutex> lock(networkStartMutex);
++    if (!networkInitialized || networkStarting || networkRunning) return networkRunning;
++    if (openEvents() && pthread_create(&networkThread, nullptr, ThreadProc, this) == 0) {
++        networkStarting = true;
++    } else {
++        closeEvents();
++        if (LOGS_ENABLED) DEBUG_E("账号 %d 网络启动失败，等待重试", instanceNum);
++    }
++    // 线程还要附加到虚拟机，确认成功前保留按号重试。
++    return false;
+ }
+
+ ConnectionsManager& ConnectionsManager::getInstance(int32_t instanceNum) {
+     if (instanceNum < 0 || instanceNum == INT32_MAX) std::abort();
+     // 网络线程与进程同寿命。保留原静态对象的零初始化，地址不随扩容变化。
+-    static std::mutex guard;
+-    static std::map<int32_t, ConnectionsManager *> managers;
++    static auto &guard = *new std::mutex();
++    static auto &managers = *new std::map<int32_t, ConnectionsManager *>();
+     std::lock_guard<std::mutex> lock(guard);
+     auto &manager = managers[instanceNum];
+     if (!manager) {
+@@ -285,6 +289,7 @@ void ConnectionsManager::select() {
+                 }
+             }
+             networkPaused = true;
++            releaseNetworkBuffer();
+             return;
+         } else {
+             lastPauseTime = now;
+@@ -376,6 +381,9 @@ void ConnectionsManager::removeEvent(EventObject *eventObject) {
+ }
+
+ void ConnectionsManager::wakeup() {
++    // 启动前只排队。附加成功后首次 select 会先处理队列。
++    std::lock_guard<std::mutex> lock(networkStartMutex);
++    if (!networkRunning) return;
+     if (pipeFd == nullptr) {
+         eventfd_write(eventFd, 1);
+     } else {
+@@ -388,8 +396,20 @@ void *ConnectionsManager::ThreadProc(void *data) {
+     if (LOGS_ENABLED) DEBUG_D("network thread started");
+     auto networkManager = (ConnectionsManager *) (data);
+ #ifdef ANDROID
+-    javaVm->AttachCurrentThread(&jniEnv[networkManager->instanceNum], nullptr);
++    if (javaVm->AttachCurrentThread(&jniEnv[networkManager->instanceNum], nullptr) != JNI_OK) {
++        pthread_detach(pthread_self());
++        std::lock_guard<std::mutex> lock(networkManager->networkStartMutex);
++        networkManager->closeEvents();
++        networkManager->networkStarting = false;
++        if (LOGS_ENABLED) DEBUG_E("账号 %d 网络线程附加失败，等待重试", networkManager->instanceNum);
++        return nullptr;
++    }
+ #endif
++    {
++        std::lock_guard<std::mutex> lock(networkManager->networkStartMutex);
++        networkManager->networkStarting = false;
++        networkManager->networkRunning = true;
++    }
+     if (networkManager->engineMode) {
+         mt_set_init_connection_flags(0);
+     }
+@@ -3755,26 +3775,33 @@ void ConnectionsManager::setDelegate(ConnectiosManagerDelegate *connectiosManage
+ }
+
+ void ConnectionsManager::setPushConnectionEnabled(bool value) {
+-    pushConnectionEnabled = value;
+-    Datacenter *datacenter = getDatacenterWithId(currentDatacenterId);
+-    if (engineMode) {
+-        // The main session stands for the push connection in tgnet's sleep (engineSessionSleeps).
+-        scheduleTask([&] {
+-            engineApplyPause();
+-        });
+-        return;
++    {
++        std::lock_guard<std::mutex> lock(networkStartMutex);
++        if (!networkRunning) {
++            // 尚未启动时只保存最后一次选择，建立推送连接由网络线程负责。
++            pushConnectionEnabled = value;
++            return;
++        }
+     }
+-    if (datacenter != nullptr) {
+-        if (!pushConnectionEnabled) {
+-            Connection *connection = datacenter->getPushConnection(false);
+-            if (connection != nullptr) {
+-                connection->suspendConnection();
++    scheduleTask([this, value] {
++        pushConnectionEnabled = value;
++        if (engineMode) {
++            engineApplyPause();
++            return;
++        }
++        Datacenter *datacenter = getDatacenterWithId(currentDatacenterId);
++        if (datacenter != nullptr) {
++            if (!pushConnectionEnabled) {
++                Connection *connection = datacenter->getPushConnection(false);
++                if (connection != nullptr) {
++                    connection->suspendConnection();
++                }
++            } else {
++                datacenter->createPushConnection()->setSessionId(pushSessionId);
++                sendPing(datacenter, true);
+             }
+-        } else {
+-            datacenter->createPushConnection()->setSessionId(pushSessionId);
+-            sendPing(datacenter, true);
+         }
+-    }
++    });
+ }
+
+ void ConnectionsManager::setReducedTempKeyMode(bool enabled) {
+@@ -4055,6 +4082,7 @@ void ConnectionsManager::applyDnsConfig(NativeByteBuffer *buffer, std::string ph
+ }
+
+ void ConnectionsManager::init(uint32_t version, int32_t layer, int32_t apiId, std::string deviceModel, std::string systemVersion, std::string appVersion, std::string langCode, std::string systemLangCode, std::string configPath, std::string logPath, std::string regId, std::string cFingerpting, std::string installerId, std::string packageId, int32_t timezoneOffset, int64_t userId, bool userPremium, bool isPaused, bool enablePushConnection, bool hasNetwork, int32_t networkType, int32_t performanceClass) {
++    if (initRequested.exchange(true)) return;
+     currentVersion = version;
+     currentLayer = layer;
+     currentApiId = apiId;
+@@ -4113,11 +4141,11 @@ void ConnectionsManager::init(uint32_t version, int32_t layer, int32_t apiId, st
+         }
+     }
+
+-    pthread_create(&networkThread, nullptr, (ConnectionsManager::ThreadProc), this);
+-
+     if (needLoadConfig) {
+         updateDcSettings(0, false, false);
+     }
++    std::lock_guard<std::mutex> lock(networkStartMutex);
++    networkInitialized = true;
+ }
+
+ void ConnectionsManager::setProxySettings(std::string address, uint16_t port, std::string username, std::string password, std::string secret) {
+diff --git a/TMessagesProj/jni/tgnet/ConnectionsManager.h b/TMessagesProj/jni/tgnet/ConnectionsManager.h
+index c02d128..431e033 100644
+--- a/TMessagesProj/jni/tgnet/ConnectionsManager.h
++++ b/TMessagesProj/jni/tgnet/ConnectionsManager.h
+@@ -15,6 +15,7 @@
+ #include <sys/epoll.h>
+ #include <map>
+ #include <mutex>
++#include <memory>
+ #include <atomic>
+ #include <unordered_set>
+ #include "Defines.h"
+@@ -51,6 +52,7 @@ public:
+     ~ConnectionsManager();
+
+     static ConnectionsManager &getInstance(int32_t instanceNum);
++    bool startNetwork();
+     int64_t getCurrentTimeMillis();
+     int64_t getCurrentTimeMonotonicMillis();
+     int32_t getCurrentTime();
+@@ -115,6 +117,10 @@ private:
+     void saveConfigInternal(NativeByteBuffer *buffer);
+     void select();
+     void wakeup();
++    bool openEvents();
++    void closeEvents();
++    NativeByteBuffer *getNetworkBuffer();
++    void releaseNetworkBuffer();
+     void processServerResponse(TLObject *message, int64_t messageId, int32_t messageSeqNo, int64_t messageSalt, Connection *connection, int64_t innerMsgId, int64_t containerMessageId);
+     void sendPing(Datacenter *datacenter, bool usePushConnection);
+     void sendMessagesToConnection(std::vector<std::unique_ptr<NetworkMessage>> &messages, Connection *connection, bool reportAck);
+@@ -260,9 +266,15 @@ private:
+     std::vector<std::unique_ptr<ProxyCheckInfo>> proxyActiveChecks;
+
+     pthread_t networkThread;
++    std::atomic<bool> initRequested{false};
++    std::mutex networkStartMutex;
++    bool networkInitialized = false;
++    bool networkStarting = false;
++    bool networkRunning = false;
++    EventObject *wakeEvent = nullptr;
+     pthread_mutex_t mutex;
+     std::queue<std::function<void()>> pendingTasks;
+-    struct epoll_event *epollEvents;
++    struct epoll_event *epollEvents = nullptr;
+     timespec timeSpec;
+     timespec timeSpecMonotonic;
+     int32_t timeDifference = 0;
+@@ -274,10 +286,11 @@ private:
+     bool lastProtocolUsefullData = false;
+     std::vector<ConnectionSocket *> activeConnections;
+     std::vector<ConnectionSocket *> activeConnectionsCopy;
+-    int epolFd;
+-    int eventFd;
++    int epolFd = -1;
++    int eventFd = -1;
+     int *pipeFd = nullptr;
+-    NativeByteBuffer *networkBuffer;
++    std::unique_ptr<uint8_t[]> networkStorage;
++    std::unique_ptr<NativeByteBuffer> networkBuffer;
+
+     requestsList waitingLoginRequests;
+     requestsList requestsQueue;
+@@ -365,7 +378,7 @@ public:
+         return entries[slot];
+     }
+ };
+-extern AccountTable<JNIEnv *> jniEnv;
++extern AccountTable<JNIEnv *> &jniEnv;
+ extern jclass jclass_ByteBuffer;
+ extern jmethodID jclass_ByteBuffer_allocateDirect;
+ #endif
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/push/UnifiedPushListenerServiceProvider.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/push/UnifiedPushListenerServiceProvider.java
+index 91bca31..c6916c3 100644
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/push/UnifiedPushListenerServiceProvider.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/push/UnifiedPushListenerServiceProvider.java
+@@ -305,8 +305,13 @@ public final class UnifiedPushListenerServiceProvider implements PushListenerCon
+                 UserConfig userConfig = UserConfig.getInstance(a);
+                 if (userConfig.getClientUserId() != 0) {
+                     final int currentAccount = a;
+-                    AndroidUtilities.runOnUIThread(() ->
+-                            MgSimplePush.register(currentAccount, token));
++                    final long expectedId = userConfig.getClientUserId();
++                    AndroidUtilities.runOnUIThread(() -> ApplicationLoader.whenAccountStarted(currentAccount, "simple", () -> {
++                        if (expectedId != 0 && UserConfig.getInstance(currentAccount).getClientUserId() == expectedId &&
++                                token.equals(SharedConfig.pushStringSimple)) {
++                            MgSimplePush.register(currentAccount, token);
++                        }
++                    }));
+                 }
+             }
+         });
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java b/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java
+index 97e8af1..ef5c499 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java
+@@ -194,6 +194,109 @@ public class ApplicationLoader extends Application implements org.telegram.ui.Il
+         return null;
+     }
+
++    private static final java.util.LinkedHashMap<Integer, java.util.LinkedHashMap<Object, Runnable>> pendingAccounts =
++            new java.util.LinkedHashMap<>();
++    private static final java.util.LinkedHashMap<Integer, java.util.LinkedHashMap<Object, Runnable>> waitingAccounts =
++            new java.util.LinkedHashMap<>();
++    private static boolean nextAccountScheduled;
++    private static boolean waitingCheckScheduled;
++    private static volatile boolean restoringAccounts;
++
++    public static boolean isAccountPending(int slot) {
++        synchronized (pendingAccounts) {
++            return pendingAccounts.containsKey(slot) || waitingAccounts.containsKey(slot);
++        }
++    }
++
++    static boolean hasPendingAccounts() {
++        synchronized (pendingAccounts) {
++            return !pendingAccounts.isEmpty() || !waitingAccounts.isEmpty();
++        }
++    }
++
++    public static void whenAccountStarted(int slot, Runnable action) {
++        whenAccountStarted(slot, action, action);
++    }
++
++    // 等待期间，同一类注册只保留最后一次。未恢复的登录槽由登录页主动接回。
++    public static void whenAccountStarted(int slot, Object kind, Runnable action) {
++        synchronized (pendingAccounts) {
++            java.util.LinkedHashMap<Object, Runnable> actions = pendingAccounts.get(slot);
++            if (actions == null) actions = waitingAccounts.get(slot);
++            if (actions != null) {
++                actions.put(kind, action);
++                return;
++            }
++        }
++        if (org.telegram.tgnet.AccountRoute.canAutoStart(slot)) action.run();
++    }
++
++    public static void startAccountNow(int a) {
++        if (restoringAccounts || !isAccountPending(a)) return;
++        boolean inUse = UserConfig.isAccountSlotInUse(a);
++        boolean ready = inUse && org.telegram.tgnet.AccountRoute.prepareAutoStart(a);
++        boolean retry = !ready && inUse && UserConfig.getInstance(a).isClientActivated();
++        java.util.LinkedHashMap<Object, Runnable> actions;
++        synchronized (pendingAccounts) {
++            actions = pendingAccounts.remove(a);
++            if (actions == null) actions = waitingAccounts.remove(a);
++            if (actions == null) return;
++            if (retry) waitingAccounts.put(a, actions);
++        }
++        if (retry) scheduleWaitingAccounts();
++        if (!ready) return;
++        MessagesController.getInstance(a);
++        bindAccount(a);
++        ConnectionsManager.getInstance(a);
++        TLRPC.User user = UserConfig.getInstance(a).getCurrentUser();
++        if (user != null) {
++            MessagesController.getInstance(a).putUser(user, true);
++            SendMessagesHelper.getInstance(a).checkUnsentMessages();
++            FeedReports.resume(a);
++        }
++        ContactsController.getInstance(a).checkAppAccount();
++        DownloadController.getInstance(a);
++        final java.util.LinkedHashMap<Object, Runnable> callbacks = actions;
++        AndroidUtilities.runOnUIThread(() -> {
++            MediaController.getInstance().attachAccount(a);
++            it.belloworld.mercurygram.folders.MgFolderSync.attachAccount(a);
++            for (Runnable action : callbacks.values()) action.run();
++        });
++    }
++
++    private static void scheduleWaitingAccounts() {
++        synchronized (pendingAccounts) {
++            if (waitingCheckScheduled) return;
++            waitingCheckScheduled = true;
++        }
++        // 只重查已登录但线路暂不可用的账号，放在队尾，不挡住首次启动。
++        AndroidUtilities.runOnUIThread(() -> {
++            synchronized (pendingAccounts) {
++                waitingCheckScheduled = false;
++                pendingAccounts.putAll(waitingAccounts);
++                waitingAccounts.clear();
++            }
++            scheduleNextAccount();
++        }, 5000);
++    }
++
++    private static void scheduleNextAccount() {
++        synchronized (pendingAccounts) {
++            if (pendingAccounts.isEmpty() || nextAccountScheduled) return;
++            nextAccountScheduled = true;
++        }
++        AndroidUtilities.runOnUIThread(() -> {
++            int slot;
++            synchronized (pendingAccounts) {
++                nextAccountScheduled = false;
++                if (pendingAccounts.isEmpty()) return;
++                slot = pendingAccounts.keySet().iterator().next();
++            }
++            startAccountNow(slot);
++            scheduleNextAccount();
++        }, 32);
++    }
++
+     public static void postInitApplication() {
+         if (applicationInited || applicationContext == null) {
+             return;
+@@ -220,7 +323,9 @@ public class ApplicationLoader extends Application implements org.telegram.ui.Il
+
+                     boolean isSlow = isConnectionSlow();
+                     for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++                        if (isAccountPending(a)) continue;
+                         if (!UserConfig.isAccountSlotInUse(a)) continue;
++                        if (!org.telegram.tgnet.AccountRoute.canAutoStart(a)) continue;
+                         ConnectionsManager.getInstance(a).checkConnection();
+                         FileLoader.getInstance(a).onNetworkChanged(isSlow);
+                     }
+@@ -273,6 +378,13 @@ public class ApplicationLoader extends Application implements org.telegram.ui.Il
+         // persisted ephemeral SOCKS port (now dead, possibly rebound by
+         // another app) until MgTorController.init() further down runs.
+         it.belloworld.mercurygram.tor.MgTorClient.preInit();
++        // 后台组件也能冷启动，必须在加载配置前占位，避免主线程的会员状态回调抢跑。
++        restoringAccounts = true;
++        for (int a : savedSlots) {
++            synchronized (pendingAccounts) {
++                pendingAccounts.put(a, new java.util.LinkedHashMap<>());
++            }
++        }
+         // 只限制从已核验上界一次跳过的距离，不限制账号总数。极端空洞先保留编号和原文件，
+         // 不打开偏好或备份，避免后续每个按上界遍历的宿主循环都扫描数十亿次。
+         for (int a : savedSlots) {
+@@ -293,26 +405,27 @@ public class ApplicationLoader extends Application implements org.telegram.ui.Il
+                 && !org.telegram.tgnet.AccountRoute.hasLogin(selected)) {
+             UserConfig.selectedAccount = 0;
+         }
+-        savedSlots.add(UserConfig.selectedAccount);
+-        UserConfig.includeSlot(UserConfig.selectedAccount);
+-        for (int slot : savedSlots) {
+-            if (UserConfig.isAccountSlotInUse(slot)) bindAccount(slot);
++        if (savedSlots.add(UserConfig.selectedAccount)) {
++            synchronized (pendingAccounts) {
++                pendingAccounts.put(UserConfig.selectedAccount, new java.util.LinkedHashMap<>());
++            }
++            UserConfig.getInstance(UserConfig.selectedAccount).loadConfig();
+         }
++        UserConfig.includeSlot(UserConfig.selectedAccount);
+         for (int a : savedSlots) {
+-            if (!UserConfig.isAccountSlotInUse(a)) continue;
+-            MessagesController.getInstance(a);
+-            if (a == 0) {
+-                SharedConfig.pushStringStatus = "__FIREBASE_GENERATING_SINCE_" + ConnectionsManager.getInstance(a).getCurrentTime() + "__";
+-            } else {
+-                ConnectionsManager.getInstance(a);
+-            }
+-            TLRPC.User user = UserConfig.getInstance(a).getCurrentUser();
+-            if (user != null) {
+-                MessagesController.getInstance(a).putUser(user, true);
+-                SendMessagesHelper.getInstance(a).checkUnsentMessages();
+-                FeedReports.resume(a);
++            if (!UserConfig.isAccountSlotInUse(a)) {
++                synchronized (pendingAccounts) {
++                    pendingAccounts.remove(a);
++                }
+             }
+         }
++        restoringAccounts = false;
++        startAccountNow(UserConfig.selectedAccount);
++        if (UserConfig.isAccountSlotInUse(UserConfig.selectedAccount)
++                && org.telegram.tgnet.AccountRoute.canAutoStart(UserConfig.selectedAccount)) {
++            SharedConfig.pushStringStatus = "__FIREBASE_GENERATING_SINCE_" + ConnectionsManager.getInstance(UserConfig.selectedAccount).getCurrentTime() + "__";
++        }
++        scheduleNextAccount();
+         // After per-account loadConfig: clear any stale mgReducedTrackingExhausted
+         // flag on app upgrade so a transient server rejection from a prior
+         // release doesn't permanently lock the user at the upstream 24h TTL.
+@@ -325,18 +438,6 @@ public class ApplicationLoader extends Application implements org.telegram.ui.Il
+         }
+
+         MediaController.getInstance();
+-        // 单例若早于账号恢复，原构造器只订阅了零号。同一实例的重复订阅由通知中心去重。
+-        AndroidUtilities.runOnUIThread(() -> {
+-            for (int slot : savedSlots) {
+-                if (UserConfig.isAccountSlotInUse(slot)) MediaController.getInstance().attachAccount(slot);
+-            }
+-        });
+-        for (int a : savedSlots) {
+-            if (!UserConfig.isAccountSlotInUse(a)) continue;
+-            ContactsController.getInstance(a).checkAppAccount();
+-            DownloadController.getInstance(a);
+-        }
+-        it.belloworld.mercurygram.folders.MgFolderSync.startAll(); // Mercurygram: folder sync via Saved Messages
+         BillingController.getInstance().startConnection();
+         // Modified by Fluxgram on 2026-12-26. Skip widget prewarming and keep dictation startup.
+         AndroidUtilities.runOnUIThread(() -> Utilities.globalQueue.postRunnable(() -> {
+@@ -349,6 +450,12 @@ public class ApplicationLoader extends Application implements org.telegram.ui.Il
+         }
+     }
+
++    // 构造器只补已恢复的槽。登录页在环境就绪后走显式入口，不受自动绑定筛选影响。
++    static boolean canAutoAttach(int slot) {
++        return !isAccountPending(slot) && UserConfig.isAccountSlotInUse(slot)
++                && UserConfig.getInstance(slot).isConfigLoaded() && org.telegram.tgnet.AccountRoute.canAutoStart(slot);
++    }
++
+     private static void bindAccount(int slot) {
+         // 单例可能比配置恢复更早创建。文件回调必须先于待发送消息恢复。
+         AndroidUtilities.runOnUIThread(() -> ProxyRotationController.attachAccount(slot));
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/AutoDeleteMediaTask.java b/TMessagesProj/src/main/java/org/telegram/messenger/AutoDeleteMediaTask.java
+index f63e6a8..92c8399 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/AutoDeleteMediaTask.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/AutoDeleteMediaTask.java
+@@ -21,6 +21,11 @@ public class AutoDeleteMediaTask {
+         if (Math.abs(time - SharedConfig.lastKeepMediaCheckTime) < 24 * 60 * 60) {
+             return;
+         }
++        // 等所有保留规则可读再清理，不能略过尚未启动的账号。
++        if (ApplicationLoader.hasPendingAccounts()) {
++            Utilities.cacheClearQueue.postRunnable(AutoDeleteMediaTask::run, 1000);
++            return;
++        }
+         SharedConfig.lastKeepMediaCheckTime = time;
+         File cacheDir = FileLoader.checkDirectory(FileLoader.MEDIA_DIR_CACHE);
+
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/DispatchQueue2.java b/TMessagesProj/src/main/java/org/telegram/messenger/DispatchQueue2.java
+index 188b1d2..35f8ac2 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/DispatchQueue2.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/DispatchQueue2.java
+@@ -66,6 +66,53 @@ public class DispatchQueue2 extends Thread {
+         }
+     }
+
++    private boolean retryStorage;
++    private int retryDelay = 250;
++    private volatile Thread worker = this;
++
++    static DispatchQueue2 storage(String name, int priority) {
++        DispatchQueue2 queue = new DispatchQueue2(name, false);
++        queue.retryStorage = true;
++        queue.setPriority(priority);
++        queue.startStorageWorker(true);
++        return queue;
++    }
++
++    boolean isCurrentThread() {
++        return Thread.currentThread() == worker;
++    }
++
++    private void startStorageWorker(boolean first) {
++        try {
++            if (!first) {
++                worker = new Thread(this, getName());
++                worker.setPriority(getPriority());
++            }
++            worker.start();
++        } catch (OutOfMemoryError | RuntimeException unavailable) {
++            retryStorageWorker();
++        }
++    }
++
++    private void retryStorageWorker() {
++        // 主线程或全局队列可能正在等数据库。两个已有队列竞争一次重试，先到的撤销另一个。
++        Runnable attempt = new Runnable() {
++            private final java.util.concurrent.atomic.AtomicBoolean claimed = new java.util.concurrent.atomic.AtomicBoolean();
++
++            @Override
++            public void run() {
++                if (!claimed.compareAndSet(false, true)) return;
++                Utilities.globalQueue.cancelRunnable(this);
++                Utilities.externalNetworkQueue.cancelRunnable(this);
++                startStorageWorker(false);
++            }
++        };
++        int delay = retryDelay;
++        retryDelay = Math.min(30000, retryDelay * 2);
++        Utilities.globalQueue.postRunnable(attempt, delay);
++        Utilities.externalNetworkQueue.postRunnable(attempt, delay + 250);
++    }
++
+     public boolean postRunnable(Runnable runnable) {
+         lastTaskTime = SystemClock.elapsedRealtime();
+         return postRunnable(runnable, 0);
+@@ -195,11 +242,18 @@ public class DispatchQueue2 extends Thread {
+
+     @Override
+     public void run() {
+-        Looper.prepare();
+-        final Handler h = new Handler(Looper.myLooper(), msg -> {
+-            DispatchQueue2.this.handleMessage(msg);
+-            return true;
+-        });
++        final Handler h;
++        try {
++            Looper.prepare();
++            h = new Handler(Looper.myLooper(), msg -> {
++                DispatchQueue2.this.handleMessage(msg);
++                return true;
++            });
++        } catch (OutOfMemoryError | RuntimeException unavailable) {
++            if (!retryStorage) throw unavailable;
++            retryStorageWorker();
++            return;
++        }
+         boolean quit;
+         synchronized (lock) {
+             for (int i = 0; i < pending.size(); i++) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/FilePathDatabase.java b/TMessagesProj/src/main/java/org/telegram/messenger/FilePathDatabase.java
+index 48d9dd1..cf1b899 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/FilePathDatabase.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/FilePathDatabase.java
+@@ -242,7 +242,7 @@ public class FilePathDatabase {
+             }
+             return path;
+         }
+-        if (dispatchQueue != null && Thread.currentThread() == dispatchQueue) {
++        if (dispatchQueue != null && dispatchQueue.isCurrentThread()) {
+             useQueue = false;
+         }
+         if (useQueue) {
+@@ -607,8 +607,7 @@ public class FilePathDatabase {
+         if (dispatchQueue == null) {
+             synchronized (this) {
+                 if (dispatchQueue == null) {
+-                    dispatchQueue = new DispatchQueue2("files_database_queue_" + currentAccount);
+-                    dispatchQueue.setPriority(Thread.MAX_PRIORITY);
++                    dispatchQueue = DispatchQueue2.storage("files_database_queue_" + currentAccount, Thread.MAX_PRIORITY);
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/ImageLoader.java b/TMessagesProj/src/main/java/org/telegram/messenger/ImageLoader.java
+index 5e022a4..fc23df0 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/ImageLoader.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/ImageLoader.java
+@@ -269,8 +269,12 @@ public class ImageLoader {
+             if (uploadedSize == totalSize || lastProgressTime == 0 || lastProgressTime < currentTime - 100) {
+                 lastProgressTime = currentTime;
+                 Utilities.stageQueue.postRunnable(() -> {
+-                    fileProgresses.put(url, new long[]{uploadedSize, totalSize});
+-                    AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileLoadProgressChanged, url, uploadedSize, totalSize));
++                    AndroidUtilities.runOnUIThread(() -> {
++                        String key = httpTaskKey(url, currentAccount);
++                        if (httpFileLoadTasksByKeys.get(key) != this) return;
++                        fileProgresses.put(key, new long[]{uploadedSize, totalSize});
++                        NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileLoadProgressChanged, url, uploadedSize, totalSize);
++                    });
+                 });
+             }
+         }
+@@ -336,6 +340,7 @@ public class ImageLoader {
+                 httpConnectionStream = httpConnection.getInputStream();
+
+                 fileOutputStream = new RandomAccessFile(tempFile, "rws");
++                fileOutputStream.setLength(0);
+             } catch (Throwable e) {
+                 if (e instanceof SocketTimeoutException) {
+                     if (ApplicationLoader.isNetworkOnline()) {
+@@ -444,7 +449,7 @@ public class ImageLoader {
+
+         @Override
+         protected void onCancelled() {
+-            runHttpFileLoadTasks(this, 2);
++            runHttpFileLoadTasks(this, 0);
+         }
+     }
+
+@@ -2132,7 +2137,21 @@ public class ImageLoader {
+         return localInstance;
+     }
+
++    private final java.util.Set<Integer> attachedUploads = new java.util.HashSet<>();
++
+     public void attachAccount(final int currentAccount) {
++        synchronized (attachedUploads) {
++            if (!attachedUploads.add(currentAccount)) return;
++            try {
++                bindUploadDelegate(currentAccount);
++            } catch (RuntimeException | Error failure) {
++                attachedUploads.remove(currentAccount);
++                throw failure;
++            }
++        }
++    }
++
++    private void bindUploadDelegate(final int currentAccount) {
+         FileLoader.getInstance(currentAccount).setDelegate(new FileLoader.FileLoaderDelegate() {
+             @Override
+             public void fileUploadProgressChanged(FileUploadOperation operation, final String location, long uploadedSize, long totalSize, final boolean isEncrypted) {
+@@ -2381,7 +2400,7 @@ public class ImageLoader {
+         mediaDirs.put(FileLoader.MEDIA_DIR_CACHE, cachePath);
+
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+-            if (UserConfig.isAccountSlotInUse(a)) attachAccount(a);
++            if (ApplicationLoader.canAutoAttach(a)) attachAccount(a);
+         }
+         FileLoader.setMediaDirs(mediaDirs);
+
+@@ -2756,10 +2775,14 @@ public class ImageLoader {
+     }
+
+     public Float getFileProgress(String location) {
++        return getFileProgress(location, UserConfig.selectedAccount);
++    }
++
++    public Float getFileProgress(String location, int account) {
+         if (location == null) {
+             return null;
+         }
+-        long[] progress = fileProgresses.get(location);
++        long[] progress = getFileProgressSizes(location, account);
+         if (progress == null) {
+             return null;
+         }
+@@ -2770,9 +2793,17 @@ public class ImageLoader {
+     }
+
+     public long[] getFileProgressSizes(String location) {
++        return getFileProgressSizes(location, UserConfig.selectedAccount);
++    }
++
++    public long[] getFileProgressSizes(String location, int account) {
+         if (location == null) {
+             return null;
+         }
++        if (location.startsWith("http")) {
++            long[] scoped = fileProgresses.get(httpTaskKey(location, account));
++            if (scoped != null) return scoped;
++        }
+         return fileProgresses.get(location);
+     }
+
+@@ -3894,7 +3925,22 @@ public class ImageLoader {
+     }
+
+     public boolean isLoadingHttpFile(String url) {
+-        return httpFileLoadTasksByKeys.containsKey(url);
++        return isLoadingHttpFile(url, UserConfig.selectedAccount);
++    }
++
++    public boolean isLoadingHttpFile(String url, int account) {
++        return httpFileLoadTasksByKeys.containsKey(httpTaskKey(url, account));
++    }
++
++    private static String httpTaskKey(String url, int account) {
++        return account + ":" + url;
++    }
++
++    // 新下载分槽保存，读取时仍能命中旧版的公共缓存。
++    public static File findHttpFile(int account, String name) {
++        File directory = FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE);
++        File scoped = new File(directory, account + "_" + name);
++        return scoped.exists() ? scoped : new File(directory, name);
+     }
+
+     public static String getHttpFileName(String url) {
+@@ -3957,29 +4003,37 @@ public class ImageLoader {
+     }
+
+     public void loadHttpFile(String url, String defaultExt, int currentAccount) {
+-        if (url == null || url.length() == 0 || httpFileLoadTasksByKeys.containsKey(url)) {
++        if (url == null || url.length() == 0 || isLoadingHttpFile(url, currentAccount)) {
+             return;
+         }
+         String ext = getHttpUrlExtension(url, defaultExt);
+-        File file = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), Utilities.MD5(url) + "_temp." + ext);
+-        file.delete();
+-
++        String key = httpTaskKey(url, currentAccount);
++        // 取消后可能立即重发，旧任务退出前仍可能持有文件句柄。
++        File file = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE),
++                Utilities.MD5(key) + "_" + java.util.UUID.randomUUID() + "_temp." + ext);
+         HttpFileTask task = new HttpFileTask(url, file, ext, currentAccount);
+         httpFileLoadTasks.add(task);
+-        httpFileLoadTasksByKeys.put(url, task);
++        httpFileLoadTasksByKeys.put(key, task);
+         runHttpFileLoadTasks(null, 0);
+     }
+
+     public void cancelLoadHttpFile(String url) {
+-        HttpFileTask task = httpFileLoadTasksByKeys.get(url);
+-        if (task != null) {
++        cancelLoadHttpFile(url, UserConfig.selectedAccount);
++    }
++
++    public void cancelLoadHttpFile(String url, int account) {
++        String key = httpTaskKey(url, account);
++        HttpFileTask task = httpFileLoadTasksByKeys.remove(key);
++        if (task == null) return;
++        fileProgresses.remove(key);
++        Runnable retry = retryHttpsTasks.remove(key);
++        if (retry != null) {
++            AndroidUtilities.cancelRunOnUIThread(retry);
++            task.tempFile.delete();
++        } else if (httpFileLoadTasks.remove(task)) {
++            task.tempFile.delete();
++        } else {
+             task.cancel(true);
+-            httpFileLoadTasksByKeys.remove(url);
+-            httpFileLoadTasks.remove(task);
+-        }
+-        Runnable runnable = retryHttpsTasks.get(url);
+-        if (runnable != null) {
+-            AndroidUtilities.cancelRunOnUIThread(runnable);
+         }
+         runHttpFileLoadTasks(null, 0);
+     }
+@@ -3988,26 +4042,34 @@ public class ImageLoader {
+         AndroidUtilities.runOnUIThread(() -> {
+             if (oldTask != null) {
+                 currentHttpFileLoadTasksCount--;
+-            }
+-            if (oldTask != null) {
+-                if (reason == 1) {
+-                    if (oldTask.canRetry) {
+-                        final HttpFileTask newTask = new HttpFileTask(oldTask.url, oldTask.tempFile, oldTask.ext, oldTask.currentAccount);
+-                        Runnable runnable = () -> {
+-                            httpFileLoadTasks.add(newTask);
+-                            runHttpFileLoadTasks(null, 0);
+-                        };
+-                        retryHttpsTasks.put(oldTask.url, runnable);
+-                        AndroidUtilities.runOnUIThread(runnable, 1000);
++                String key = httpTaskKey(oldTask.url, oldTask.currentAccount);
++                if (httpFileLoadTasksByKeys.get(key) != oldTask) {
++                    oldTask.tempFile.delete();
++                } else if (reason == 1 && oldTask.canRetry) {
++                    HttpFileTask next = new HttpFileTask(oldTask.url, oldTask.tempFile, oldTask.ext, oldTask.currentAccount);
++                    httpFileLoadTasksByKeys.put(key, next);
++                    Runnable retry = () -> {
++                        if (httpFileLoadTasksByKeys.get(key) != next) return;
++                        retryHttpsTasks.remove(key);
++                        httpFileLoadTasks.add(next);
++                        runHttpFileLoadTasks(null, 0);
++                    };
++                    retryHttpsTasks.put(key, retry);
++                    AndroidUtilities.runOnUIThread(retry, 1000);
++                } else {
++                    httpFileLoadTasksByKeys.remove(key);
++                    fileProgresses.remove(key);
++                    if (reason == 2) {
++                        File file = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE),
++                                oldTask.currentAccount + "_" + Utilities.MD5(oldTask.url) + "." + oldTask.ext);
++                        String result = oldTask.tempFile.renameTo(file) ? file.toString() : oldTask.tempFile.toString();
++                        NotificationCenter.getInstance(oldTask.currentAccount).postNotificationName(NotificationCenter.httpFileDidLoad, oldTask.url, result);
+                     } else {
+-                        httpFileLoadTasksByKeys.remove(oldTask.url);
+-                        NotificationCenter.getInstance(oldTask.currentAccount).postNotificationName(NotificationCenter.httpFileDidFailedLoad, oldTask.url, 0);
+-                    }
+-                } else if (reason == 2) {
+-                    httpFileLoadTasksByKeys.remove(oldTask.url);
+-                    File file = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), Utilities.MD5(oldTask.url) + "." + oldTask.ext);
+-                    String result = oldTask.tempFile.renameTo(file) ? file.toString() : oldTask.tempFile.toString();
+-                    NotificationCenter.getInstance(oldTask.currentAccount).postNotificationName(NotificationCenter.httpFileDidLoad, oldTask.url, result);
++                        oldTask.tempFile.delete();
++                        if (reason == 1) {
++                            NotificationCenter.getInstance(oldTask.currentAccount).postNotificationName(NotificationCenter.httpFileDidFailedLoad, oldTask.url, 0);
++                        }
++                    }
+                 }
+             }
+             while (currentHttpFileLoadTasksCount < 2 && !httpFileLoadTasks.isEmpty()) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/ImportingService.java b/TMessagesProj/src/main/java/org/telegram/messenger/ImportingService.java
+index 79a7319..7a76a54 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/ImportingService.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/ImportingService.java
+@@ -19,11 +19,16 @@ public class ImportingService extends Service implements NotificationCenter.Noti
+
+     private NotificationCompat.Builder builder;
+
+-    public ImportingService() {
+-        super();
+-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+-            NotificationCenter.getInstance(a).addObserver(this, NotificationCenter.historyImportProgressChanged);
+-            NotificationCenter.getInstance(a).addObserver(this, NotificationCenter.stickersImportProgressChanged);
++    private final java.util.HashSet<Integer> observedAccounts = new java.util.HashSet<>();
++
++    // 只检查已经创建的发送器，避免遍历空槽或启动其他账号。
++    private void observeImports() {
++        for (SendMessagesHelper helper : SendMessagesHelper.allocatedForImports()) {
++            if ((helper.isImportingHistory() || helper.isImportingStickers()) && observedAccounts.add(helper.currentAccount)) {
++                NotificationCenter center = NotificationCenter.getInstance(helper.currentAccount);
++                center.addObserver(this, NotificationCenter.historyImportProgressChanged);
++                center.addObserver(this, NotificationCenter.stickersImportProgressChanged);
++            }
+         }
+     }
+
+@@ -39,10 +44,11 @@ public class ImportingService extends Service implements NotificationCenter.Noti
+
+         }
+         NotificationManagerCompat.from(ApplicationLoader.applicationContext).cancel(5);
+-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++        for (int a : observedAccounts) {
+             NotificationCenter.getInstance(a).removeObserver(this, NotificationCenter.historyImportProgressChanged);
+             NotificationCenter.getInstance(a).removeObserver(this, NotificationCenter.stickersImportProgressChanged);
+         }
++        observedAccounts.clear();
+         if (BuildVars.LOGS_ENABLED) {
+             FileLog.d("destroy import service");
+         }
+@@ -51,16 +57,16 @@ public class ImportingService extends Service implements NotificationCenter.Noti
+     @Override
+     public void didReceivedNotification(int id, int account, Object... args) {
+         if (id == NotificationCenter.historyImportProgressChanged || id == NotificationCenter.stickersImportProgressChanged) {
+-            if (!hasImportingStickers() && !hasImportingStickers()) {
++            observeImports();
++            if (!hasImportingStickers() && !hasImportingHistory()) {
+                 stopSelf();
+             }
+         }
+     }
+
+     private boolean hasImportingHistory() {
+-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+-            if (!UserConfig.isAccountSlotInUse(a)) continue;
+-            if (SendMessagesHelper.getInstance(a).isImportingHistory()) {
++        for (SendMessagesHelper helper : SendMessagesHelper.allocatedForImports()) {
++            if (helper.isImportingHistory()) {
+                 return true;
+             }
+         }
+@@ -68,9 +74,8 @@ public class ImportingService extends Service implements NotificationCenter.Noti
+     }
+
+     private boolean hasImportingStickers() {
+-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+-            if (!UserConfig.isAccountSlotInUse(a)) continue;
+-            if (SendMessagesHelper.getInstance(a).isImportingStickers()) {
++        for (SendMessagesHelper helper : SendMessagesHelper.allocatedForImports()) {
++            if (helper.isImportingStickers()) {
+                 return true;
+             }
+         }
+@@ -78,6 +83,7 @@ public class ImportingService extends Service implements NotificationCenter.Noti
+     }
+
+     public int onStartCommand(Intent intent, int flags, int startId) {
++        observeImports();
+         if (!hasImportingStickers() && !hasImportingHistory()) {
+             stopSelf();
+             return Service.START_NOT_STICKY;
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/LocationController.java b/TMessagesProj/src/main/java/org/telegram/messenger/LocationController.java
+index 282cd76..ab83054 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/LocationController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/LocationController.java
+@@ -811,6 +811,7 @@ public class LocationController extends BaseController implements NotificationCe
+             if (!UserConfig.getInstance(a).isClientActivated()) {
+                 continue;
+             }
++            if (ApplicationLoader.isAccountPending(a)) continue;
+             final LocationController controller = getInstance(a);
+             if (!controller.sharingLocationsUI.isEmpty()) {
+                 controller.startService();
+@@ -1003,6 +1004,7 @@ public class LocationController extends BaseController implements NotificationCe
+         int count = 0;
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+             if (!UserConfig.isAccountSlotInUse(a)) continue;
++            if (ApplicationLoader.isAccountPending(a)) continue;
+             count += LocationController.getInstance(a).sharingLocationsUI.size();
+         }
+         return count;
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java b/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
+index 6f9dfcf..b49017c 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
+@@ -1465,14 +1465,13 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
+     private String[] mediaProjections;
+
+     public void attachAccount(int a) {
+-        NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.fileLoaded);
+-        NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.httpFileDidLoad);
+-        NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.didReceiveNewMessages);
+-        NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.messagesDeleted);
+-        NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.removeAllMessagesFromDialog);
+-        NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.musicDidLoad);
+-        NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.mediaDidLoad);
+-        NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.musicListLoaded);
++        NotificationCenter center = NotificationCenter.getInstance(a);
++        for (int event : new int[]{NotificationCenter.fileLoaded, NotificationCenter.httpFileDidLoad,
++                NotificationCenter.didReceiveNewMessages, NotificationCenter.messagesDeleted,
++                NotificationCenter.removeAllMessagesFromDialog, NotificationCenter.musicDidLoad,
++                NotificationCenter.mediaDidLoad, NotificationCenter.musicListLoaded}) {
++            if (!center.hasObserver(this, event)) center.addObserver(this, event);
++        }
+     }
+
+     private static volatile MediaController Instance;
+@@ -1579,9 +1578,9 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
+
+         AndroidUtilities.runOnUIThread(() -> {
+             for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+-                if (UserConfig.isAccountSlotInUse(a)) attachAccount(a);
+-                NotificationCenter.getGlobalInstance().addObserver(MediaController.this, NotificationCenter.playerDidStartPlaying);
++                if (ApplicationLoader.canAutoAttach(a)) attachAccount(a);
+             }
++            NotificationCenter.getGlobalInstance().addObserver(MediaController.this, NotificationCenter.playerDidStartPlaying);
+         });
+
+         mediaProjections = new String[]{
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
+index 8cfe648..7c39316 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
+@@ -1590,27 +1590,27 @@ public class MessagesController extends BaseController implements NotificationCe
+     }
+
+     public static SharedPreferences getNotificationsSettings(int account) {
+-        return getInstance(account).notificationsPreferences;
++        return ApplicationLoader.applicationContext.getSharedPreferences(account == 0 ? "Notifications" : "Notifications" + account, Activity.MODE_PRIVATE);
+     }
+
+     public static SharedPreferences getGlobalNotificationsSettings() {
+-        return getInstance(0).notificationsPreferences;
++        return getNotificationsSettings(0);
+     }
+
+     public static SharedPreferences getMainSettings(int account) {
+-        return getInstance(account).mainPreferences;
++        return ApplicationLoader.applicationContext.getSharedPreferences(account == 0 ? "mainconfig" : "mainconfig" + account, Activity.MODE_PRIVATE);
+     }
+
+     public static SharedPreferences getGlobalMainSettings() {
+-        return getInstance(0).mainPreferences;
++        return getMainSettings(0);
+     }
+
+     public static SharedPreferences getEmojiSettings(int account) {
+-        return getInstance(account).emojiPreferences;
++        return ApplicationLoader.applicationContext.getSharedPreferences(account == 0 ? "emoji" : "emoji" + account, Activity.MODE_PRIVATE);
+     }
+
+     public static SharedPreferences getGlobalEmojiSettings() {
+-        return getInstance(0).emojiPreferences;
++        return getEmojiSettings(0);
+     }
+
+     public MessagesController(int num) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java
+index 2e71104..d08fc5f 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java
+@@ -238,8 +238,7 @@ public class MessagesStorage extends BaseController {
+
+     public MessagesStorage(int instance) {
+         super(instance);
+-        storageQueue = new DispatchQueue2("storageQueue_" + instance);
+-        storageQueue.setPriority(8);
++        storageQueue = DispatchQueue2.storage("storageQueue_" + instance, 8);
+         storageQueue.postRunnable(() -> openDatabase(1));
+     }
+
+@@ -976,7 +975,7 @@ public class MessagesStorage extends BaseController {
+         deferredIndexPrewarming = true;
+         deferredIndexPrewarmCount++;
+         final File file = cacheFile;
+-        final Thread thread = new Thread(() -> {
++        final Runnable prewarm = () -> {
+             final long start = SystemClock.elapsedRealtime();
+             boolean done = false;
+             try (FileInputStream stream = new FileInputStream(file)) {
+@@ -1003,9 +1002,16 @@ public class MessagesStorage extends BaseController {
+                     scheduleDeferredIndexBuild(60000);
+                 }
+             });
+-        }, "deferredIndexPrewarm_" + currentAccount);
+-        thread.setPriority(Thread.MIN_PRIORITY);
+-        thread.start();
++        };
++        try {
++            final Thread thread = new Thread(prewarm, "deferredIndexPrewarm_" + currentAccount);
++            thread.setPriority(Thread.MIN_PRIORITY);
++            thread.start();
++        } catch (OutOfMemoryError | RuntimeException unavailable) {
++            deferredIndexGlobalBusy.set(false);
++            deferredIndexPrewarming = false;
++            scheduleDeferredIndexBuild(60000);
++        }
+         return true;
+     }
+
+@@ -20144,7 +20150,7 @@ public class MessagesStorage extends BaseController {
+     }
+
+     private void executeInStorageQueue(Runnable runnable) {
+-        if (Thread.currentThread() != storageQueue) {
++        if (!storageQueue.isCurrentThread()) {
+             storageQueue.postRunnable(runnable);
+         } else {
+             runnable.run();
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MusicPlayerService.java b/TMessagesProj/src/main/java/org/telegram/messenger/MusicPlayerService.java
+index caf5f39..d3a7ab8 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MusicPlayerService.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MusicPlayerService.java
+@@ -88,6 +88,27 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
+         }
+     };
+
++    private int observedAccount = -1;
++
++    private void observePlayback(int account) {
++        if (observedAccount == account) return;
++        if (observedAccount >= 0) {
++            NotificationCenter center = NotificationCenter.getInstance(observedAccount);
++            center.removeObserver(this, NotificationCenter.messagePlayingDidSeek);
++            center.removeObserver(this, NotificationCenter.messagePlayingPlayStateChanged);
++            center.removeObserver(this, NotificationCenter.httpFileDidLoad);
++            center.removeObserver(this, NotificationCenter.fileLoaded);
++        }
++        observedAccount = account;
++        if (account >= 0) {
++            NotificationCenter center = NotificationCenter.getInstance(account);
++            center.addObserver(this, NotificationCenter.messagePlayingDidSeek);
++            center.addObserver(this, NotificationCenter.messagePlayingPlayStateChanged);
++            center.addObserver(this, NotificationCenter.httpFileDidLoad);
++            center.addObserver(this, NotificationCenter.fileLoaded);
++        }
++    }
++
+     @Override
+     public IBinder onBind(Intent intent) {
+         return null;
+@@ -96,12 +117,7 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
+     @Override
+     public void onCreate() {
+         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
+-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+-            NotificationCenter.getInstance(a).addObserver(this, NotificationCenter.messagePlayingDidSeek);
+-            NotificationCenter.getInstance(a).addObserver(this, NotificationCenter.messagePlayingPlayStateChanged);
+-            NotificationCenter.getInstance(a).addObserver(this, NotificationCenter.httpFileDidLoad);
+-            NotificationCenter.getInstance(a).addObserver(this, NotificationCenter.fileLoaded);
+-        }
++
+         imageReceiver = new ImageReceiver(null);
+         imageReceiver.setDelegate((imageReceiver, set, thumb, memCache) -> {
+             if (set && !TextUtils.isEmpty(loadingFilePath)) {
+@@ -252,6 +268,7 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
+                 AndroidUtilities.runOnUIThread(this::stopSelf);
+                 return START_STICKY;
+             }
++            observePlayback(messageObject.currentAccount);
+             if (supportLockScreenControls) {
+                 ComponentName remoteComponentName = new ComponentName(getApplicationContext(), MusicPlayerReceiver.class.getName());
+                 try {
+@@ -818,6 +835,7 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
+     @SuppressLint("NewApi")
+     @Override
+     public void onDestroy() {
++        observePlayback(-1);
+         unregisterReceiver(headsetPlugReceiver);
+         super.onDestroy();
+         stopForeground(true);
+@@ -834,16 +852,14 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
+             mediaSession.setMetadata(null);
+             mediaSession.setActive(false);
+         }
+-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+-            NotificationCenter.getInstance(a).removeObserver(this, NotificationCenter.messagePlayingDidSeek);
+-            NotificationCenter.getInstance(a).removeObserver(this, NotificationCenter.messagePlayingPlayStateChanged);
+-            NotificationCenter.getInstance(a).removeObserver(this, NotificationCenter.httpFileDidLoad);
+-            NotificationCenter.getInstance(a).removeObserver(this, NotificationCenter.fileLoaded);
+-        }
++
+     }
+
+     @Override
+     public void didReceivedNotification(int id, int account, Object... args) {
++        if (account != observedAccount) return;
++        MessageObject playing = MediaController.getInstance().getPlayingMessageObject();
++        if (playing != null && playing.currentAccount != account) return;
+         if (id == NotificationCenter.messagePlayingPlayStateChanged) {
+             MessageObject messageObject = MediaController.getInstance().getPlayingMessageObject();
+             if (messageObject != null) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/NotificationCenter.java b/TMessagesProj/src/main/java/org/telegram/messenger/NotificationCenter.java
+index 7089905..97ef179 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/NotificationCenter.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/NotificationCenter.java
+@@ -1003,6 +1003,16 @@ public class NotificationCenter {
+         }
+     }
+
++    // 广播结束时先移除再添加，查询时按最终状态判断，避免重入产生重复订阅。
++    boolean hasObserver(NotificationCenterDelegate observer, int id) {
++        ArrayList<NotificationCenterDelegate> pending = addAfterBroadcast.get(id);
++        if (pending != null && containsObserver(pending, observer)) return true;
++        pending = removeAfterBroadcast.get(id);
++        if (pending != null && containsObserver(pending, observer)) return false;
++        ArrayList<NotificationCenterDelegate> current = observers.get(id);
++        return current != null && containsObserver(current, observer);
++    }
++
+     public boolean hasObservers(int id) {
+         return observers.indexOfKey(id) >= 0;
+     }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/NotificationsController.java b/TMessagesProj/src/main/java/org/telegram/messenger/NotificationsController.java
+index 2208023..7a43eca 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/NotificationsController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/NotificationsController.java
+@@ -1808,6 +1808,7 @@ public class NotificationsController extends BaseController implements Notificat
+                 continue;
+             }
+
++            if (ApplicationLoader.isAccountPending(a)) continue;
+             final NotificationsController controller = getInstance(a);
+             if (!controller.showBadgeNumber) {
+                 continue;
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/ProxyRotationController.java b/TMessagesProj/src/main/java/org/telegram/messenger/ProxyRotationController.java
+index 593c28a..b7d931a 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/ProxyRotationController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/ProxyRotationController.java
+@@ -117,12 +117,15 @@ public class ProxyRotationController implements NotificationCenter.NotificationC
+     }
+
+     public static void attachAccount(int slot) {
+-        NotificationCenter.getInstance(slot).addObserver(INSTANCE, NotificationCenter.didUpdateConnectionState);
++        NotificationCenter center = NotificationCenter.getInstance(slot);
++        if (!center.hasObserver(INSTANCE, NotificationCenter.didUpdateConnectionState)) {
++            center.addObserver(INSTANCE, NotificationCenter.didUpdateConnectionState);
++        }
+     }
+
+     private void initInternal() {
+         for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; i++) {
+-            if (UserConfig.isAccountSlotInUse(i)) attachAccount(i);
++            if (ApplicationLoader.canAutoAttach(i)) attachAccount(i);
+         }
+         NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.proxyCheckDone);
+         NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.proxySettingsChanged);
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/PushListenerController.java b/TMessagesProj/src/main/java/org/telegram/messenger/PushListenerController.java
+index f31b14c..cf801d4 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/PushListenerController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/PushListenerController.java
+@@ -65,7 +65,9 @@ public class PushListenerController {
+                 userConfig.saveConfig(false);
+                 if (userConfig.getClientUserId() != 0) {
+                     final int currentAccount = a;
+-                    if (sendStat) {
++                    final long expectedId = userConfig.getClientUserId();
++                    if (sendStat && !ApplicationLoader.isAccountPending(currentAccount)
++                            && org.telegram.tgnet.AccountRoute.canAutoStart(currentAccount)) {
+                         String tag = pushType == PUSH_TYPE_FIREBASE ? "fcm" : (pushType == PUSH_TYPE_HUAWEI ? "hcm" : "wp");
+                         TLRPC.TL_help_saveAppLog req = new TLRPC.TL_help_saveAppLog();
+                         TLRPC.TL_inputAppEvent event = new TLRPC.TL_inputAppEvent();
+@@ -87,7 +89,12 @@ public class PushListenerController {
+                         SharedConfig.saveConfig();
+                         ConnectionsManager.getInstance(currentAccount).sendRequest(req, null);
+                     }
+-                    AndroidUtilities.runOnUIThread(() -> MessagesController.getInstance(currentAccount).registerForPush(pushType, token));
++                    AndroidUtilities.runOnUIThread(() -> ApplicationLoader.whenAccountStarted(currentAccount, "push", () -> {
++                        if (expectedId != 0 && UserConfig.getInstance(currentAccount).getClientUserId() == expectedId &&
++                                pushType == SharedConfig.pushType && token.equals(SharedConfig.pushString)) {
++                            MessagesController.getInstance(currentAccount).registerForPush(pushType, token);
++                        }
++                    }));
+                 }
+             }
+         });
+@@ -201,7 +208,7 @@ public class PushListenerController {
+                         } else if (userIdObject instanceof Integer) {
+                             accountUserId = (Integer) userIdObject;
+                         } else if (userIdObject instanceof String) {
+-                            accountUserId = Utilities.parseInt((String) userIdObject);
++                            accountUserId = Utilities.parseLong((String) userIdObject);
+                         } else {
+                             accountUserId = UserConfig.getInstance(UserConfig.selectedAccount).getClientUserId();
+                         }
+@@ -223,7 +230,8 @@ public class PushListenerController {
+                         return;
+                     }
+                     final int accountFinal = currentAccount = account;
+-                    if (!UserConfig.getInstance(currentAccount).isClientActivated()) {
++                    if (!UserConfig.getInstance(currentAccount).isClientActivated()
++                            || !org.telegram.tgnet.AccountRoute.canAutoStart(currentAccount)) {
+                         if (BuildVars.LOGS_ENABLED) {
+                             FileLog.d(tag + " ACCOUNT NOT ACTIVATED");
+                         }
+@@ -233,6 +241,15 @@ public class PushListenerController {
+                     if (BuildVars.LOGS_ENABLED) {
+                         FileLog.d(tag + " " + loc_key);
+                     }
++                    // 先唤醒命中的网络，完整启动在主线程插队，不阻塞推送队列。
++                    if (ApplicationLoader.isAccountPending(accountFinal)) {
++                        ConnectionsManager.getInstance(accountFinal).resumeNetworkMaybe();
++                        AndroidUtilities.runOnUIThread(() -> {
++                            if (UserConfig.getInstance(accountFinal).getClientUserId() == accountUserId) {
++                                ApplicationLoader.startAccountNow(accountFinal);
++                            }
++                        });
++                    }
+                     switch (loc_key) {
+                         case "MESSAGE_WALLET_TONCONNECT_REQUEST":
+                         case "MESSAGE_WALLET_TONCONNECT_REQUEST_DAPP": {
+@@ -1783,7 +1800,7 @@ public class PushListenerController {
+
+     private static void onDecryptError(CountDownLatch countDownLatch) {
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+-            if (UserConfig.getInstance(a).isClientActivated()) {
++            if (UserConfig.getInstance(a).isClientActivated() && org.telegram.tgnet.AccountRoute.canAutoStart(a)) {
+                 ConnectionsManager.onInternalPushReceived(a);
+                 ConnectionsManager.getInstance(a).resumeNetworkMaybe();
+             }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java b/TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java
+index 8e41289..a9f9013 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java
+@@ -1418,8 +1418,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
+                         messageObject = null;
+                     }
+                     if (fileType == 0) {
+-                        String md5 = Utilities.MD5(path) + "." + ImageLoader.getHttpUrlExtension(path, "file");
+-                        final File cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), md5);
++                        final File cacheFile = new File((String) args[1]);
+                         Utilities.globalQueue.postRunnable(() -> {
+                             final TLRPC.TL_photo photo = generatePhotoSizes(cacheFile.toString(), null);
+                             AndroidUtilities.runOnUIThread(() -> {
+@@ -1448,8 +1447,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
+                             });
+                         });
+                     } else if (fileType == 1) {
+-                        String md5 = Utilities.MD5(path) + ".gif";
+-                        final File cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), md5);
++                        final File cacheFile = new File((String) args[1]);
+                         Utilities.globalQueue.postRunnable(() -> {
+                             final TLRPC.Document document = message.obj.getDocument();
+                             if (document.thumbs.isEmpty() || document.thumbs.get(0).location instanceof TLRPC.TL_fileLocationUnavailable) {
+@@ -1686,7 +1684,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
+         for (int a = 0; a < keysToRemove.size(); a++) {
+             String key = keysToRemove.get(a);
+             if (key.startsWith("http")) {
+-                ImageLoader.getInstance().cancelLoadHttpFile(key);
++                ImageLoader.getInstance().cancelLoadHttpFile(key, currentAccount);
+             } else {
+                 getFileLoader().cancelFileUpload(key, enc);
+             }
+@@ -9223,6 +9221,10 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
+         return importingHistoryMap.get(dialogId);
+     }
+
++    static Iterable<SendMessagesHelper> allocatedForImports() {
++        return Instance.allocated();
++    }
++
+     public boolean isImportingStickers() {
+         return importingStickersMap.size() != 0;
+     }
+@@ -10339,7 +10341,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
+                     } else {
+                         ext = "." + ext;
+                     }
+-                    File f = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), Utilities.MD5(result.content.url) + ext);
++                    File f = ImageLoader.findHttpFile(accountInstance.getCurrentAccount(), Utilities.MD5(result.content.url) + ext);
+                     if (f.exists()) {
+                         finalPath = f.getAbsolutePath();
+                     } else {
+@@ -11122,7 +11124,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
+                                 }
+                             }*/
+                             String md5 = Utilities.MD5(info.searchImage.imageUrl) + "." + ImageLoader.getHttpUrlExtension(info.searchImage.imageUrl, "jpg");
+-                            cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), md5);
++                            cacheFile = ImageLoader.findHttpFile(accountInstance.getCurrentAccount(), md5);
+                         }
+                         if (document == null) {
+                             File thumbFile = null;
+@@ -11233,7 +11235,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
+                         }
+                         if (photo == null) {
+                             String md5 = Utilities.MD5(info.searchImage.imageUrl) + "." + ImageLoader.getHttpUrlExtension(info.searchImage.imageUrl, "jpg");
+-                            File cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), md5);
++                            File cacheFile = ImageLoader.findHttpFile(accountInstance.getCurrentAccount(), md5);
+                             if (cacheFile.exists() && cacheFile.length() != 0) {
+                                 photo = accountInstance.getSendMessagesHelper().generatePhotoSizes(cacheFile.toString(), null);
+                                 if (photo != null) {
+@@ -11318,7 +11320,7 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
+                                     info.path = FileLoader.getInstance(accountInstance.getCurrentAccount()).getPathToAttach(info.searchImage.photo, true).getAbsolutePath();
+                                 } else {
+                                     String md5 = Utilities.MD5(info.searchImage.imageUrl) + "." + ImageLoader.getHttpUrlExtension(info.searchImage.imageUrl, "jpg");
+-                                    info.path = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), md5).getAbsolutePath();
++                                    info.path = ImageLoader.findHttpFile(accountInstance.getCurrentAccount(), md5).getAbsolutePath();
+                                 }
+                             }
+                             String path = info.path;
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java b/TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java
+index e83ce39..5b6ca31 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java
+@@ -413,11 +413,12 @@ public class UserConfig extends BaseController {
+                 getMessagesController().getStoriesController().invalidateStoryLimit();
+             });
+         } else if (oldUser == null) {
+-            AndroidUtilities.runOnUIThread(() -> {
++            AndroidUtilities.runOnUIThread(() -> ApplicationLoader.whenAccountStarted(currentAccount, "premium", () -> {
++                if (getClientUserId() != newUser.id) return;
+                 getMessagesController().updatePremium(newUser.premium);
+                 NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.currentUserPremiumStatusChanged);
+                 getMediaDataController().loadPremiumPromo(true);
+-            });
++            }));
+         }
+     }
+
+diff --git a/TMessagesProj/src/main/java/org/telegram/tgnet/AccountRoute.java b/TMessagesProj/src/main/java/org/telegram/tgnet/AccountRoute.java
+index 35bd70a..19390c6 100644
+--- a/TMessagesProj/src/main/java/org/telegram/tgnet/AccountRoute.java
++++ b/TMessagesProj/src/main/java/org/telegram/tgnet/AccountRoute.java
+@@ -408,6 +408,41 @@ public final class AccountRoute {
+         return login.key.equals(pending.get(slot));
+     }
+
++    // 只有轮到该槽时才补做上次中断的激活。已进入等待的槽交给账号层原有的单槽退避。
++    public static synchronized boolean prepareAutoStart(int slot) {
++        if (!UserConfig.canResumeLogin(slot) || waiting.contains(slot) || activationPending(slot)) return false;
++        if (active(slot) && !restoreActive(slot)) {
++            profileUnavailable(slot);
++            return false;
++        }
++        return canAutoStart(slot);
++    }
++
++    // 推送、网络变化和线程重试不能替用户恢复登录，也不能自行解除存储等待。
++    public static synchronized boolean canAutoStart(int slot) {
++        if (!UserConfig.canResumeLogin(slot) || waiting.contains(slot) || activationPending(slot)) return false;
++        if (active(slot)) {
++            String key = formalChoice(slot);
++            Login previous = read(slot);
++            if (key == null || !DevicePrivacy.profileReady(slot) || previous == UNREADABLE) {
++                profileUnavailable(slot);
++                return false;
++            }
++            if (pending.containsKey(slot) || UserConfig.getInstance(slot).pendingLoginToken() != null
++                    || previous != null) return false;
++            return available(SharedConfig.mg_useTor ? FOLLOW : key);
++        }
++        Login login = read(slot);
++        if (login == null) {
++            return slot == UserConfig.selectedAccount && !pending.containsKey(slot)
++                    && !orphanedAddition(slot) && paired(slot, false, null) && available(FOLLOW);
++        }
++        return login != UNREADABLE && login.matched && !login.expired() && !wrongEntry(slot, login.adding)
++                && (!login.adding || Boolean.TRUE.equals(entryTypes.get(slot)))
++                && login.key.equals(pending.get(slot)) && java.util.Objects.equals(login.token, pendingTokens.get(slot))
++                && paired(slot, login.adding, login) && available(login.key);
++    }
++
+     // 常规已登录请求不加锁、不读取登录环境。
+     static boolean allowRequest(int slot) {
+         return !waiting.contains(slot) && !activationPending(slot) && (!pending.containsKey(slot) || loginReady(slot));
+diff --git a/TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java b/TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java
+index 4153bbf..4873726 100644
+--- a/TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java
++++ b/TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java
+@@ -750,10 +750,20 @@ public class ConnectionsManager extends BaseController {
+                 LocaleController.connectionLanguage(), "en", configPath, logPath, "", "", "", packageId,
+                 0, userId, userPremium, enablePushConnection, ApplicationLoader.isNetworkOnline(),
+                 ApplicationLoader.getCurrentNetworkType(), -1);
++        startNetwork(500);
+         DevicePrivacy.initialized(currentAccount, profile);
+         checkConnection();
+     }
+
++    // 不重读配置、不重建账号。沿用主线程的定时队列，线程不足时也能继续重试。
++    private void startNetwork(int delay) {
++        // 失败后用户可能已取消登录、切换环境或重新添加账号。
++        synchronized (AccountRoute.class) {
++            if (AccountRoute.canAutoStart(currentAccount) && native_startNetwork(currentAccount) != 0) return;
++        }
++        AndroidUtilities.runOnUIThread(() -> startNetwork(Math.min(delay * 2, 30000)), delay);
++    }
++
+     private static boolean isMtprotoEngineEnabled(int account) {
+         return org.telegram.messenger.AppGlobalConfig.mtprotoEngineAtStart(account);
+     }
+@@ -776,7 +786,9 @@ public class ConnectionsManager extends BaseController {
+         }
+         if (TextUtils.isEmpty(pushString)) {
+             String tag = type == PushListenerController.PUSH_TYPE_FIREBASE ? "FIREBASE" : "HUAWEI";
+-            pushString = SharedConfig.pushStringStatus = "__" + tag + "_GENERATING_SINCE_" + getInstance(0).getCurrentTime() + "__";
++            int slot = UserConfig.selectedAccount;
++            long now = AccountRoute.canAutoStart(slot) ? getInstance(slot).getCurrentTime() : System.currentTimeMillis() / 1000;
++            pushString = SharedConfig.pushStringStatus = "__" + tag + "_GENERATING_SINCE_" + now + "__";
+         }
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+             if (!UserConfig.isAccountSlotInUse(a)) continue;
+@@ -1137,6 +1149,7 @@ public class ConnectionsManager extends BaseController {
+                     native_setProxySettings(a, "", 1080, "", "", "");
+                 }
+             }
++            if (Instance.get(a) == null || !AccountRoute.canAutoStart(a)) continue;
+             AccountInstance accountInstance = AccountInstance.getInstance(a);
+             if (accountInstance.getUserConfig().isClientActivated()) {
+                 accountInstance.getMessagesController().checkPromoInfo(true);
+@@ -1166,6 +1179,7 @@ public class ConnectionsManager extends BaseController {
+     public static native void native_applyDatacenterAddress(int currentAccount, int datacenterId, String ipAddress, int port);
+     public static native int native_getConnectionState(int currentAccount);
+     public static native void native_setUserId(int currentAccount, long id);
++    private static native int native_startNetwork(int currentAccount);
+     public static native void native_init(int currentAccount, int version, int layer, int apiId, String deviceModel, String systemVersion, String appVersion, String langCode, String systemLangCode, String configPath, String logPath, String regId, String cFingerprint, String installer, String packageId, int timezoneOffset, long userId, boolean userPremium, boolean enablePushConnection, boolean hasNetwork, int networkType, int performanceClass);
+     public static native void native_setProxySettings(int currentAccount, String address, int port, String username, String password, String secret);
+     public static native void native_setLangCode(int currentAccount, String langCode);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ContextLinkCell.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ContextLinkCell.java
+index 0341c01..f4362e1 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ContextLinkCell.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ContextLinkCell.java
+@@ -932,7 +932,7 @@ public class ContextLinkCell extends FrameLayout implements DownloadController.F
+                                 cacheFile = FileLoader.getInstance(currentAccount).getPathToAttach(currentPhotoObject);
+                             } else if (inlineResult.content instanceof TLRPC.TL_webDocument) {
+                                 fileName = Utilities.MD5(inlineResult.content.url) + "." + ImageLoader.getHttpUrlExtension(inlineResult.content.url, FileLoader.getMimeTypePart(inlineResult.content.mime_type));
+-                                cacheFile = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), fileName);
++                                cacheFile = ImageLoader.findHttpFile(currentAccount, fileName);
+                                 if (documentAttachType == DOCUMENT_ATTACH_TYPE_GIF && inlineResult.thumb instanceof TLRPC.TL_webDocument && "video/mp4".equals(inlineResult.thumb.mime_type)) {
+                                     fileName = null;
+                                 }
+@@ -975,19 +975,22 @@ public class ContextLinkCell extends FrameLayout implements DownloadController.F
+             }
+
+             boolean isLoading;
++            String progressKey = fileName;
+             if (documentAttach != null) {
+                 isLoading = FileLoader.getInstance(currentAccount).isLoadingFile(fileName);
+             } else {
+-                isLoading = ImageLoader.getInstance().isLoadingHttpFile(fileName);
++                String url = inlineResult != null && inlineResult.content instanceof TLRPC.TL_webDocument ? inlineResult.content.url : null;
++                isLoading = url != null && ImageLoader.getInstance().isLoadingHttpFile(url, currentAccount);
++                if (isLoading) progressKey = url;
+             }
+             if (isLoading || !fileExist) {
+-                DownloadController.getInstance(currentAccount).addLoadingFileObserver(fileName, this);
++                DownloadController.getInstance(currentAccount).addLoadingFileObserver(progressKey, this);
+                 if (documentAttachType == DOCUMENT_ATTACH_TYPE_MUSIC || documentAttachType == DOCUMENT_ATTACH_TYPE_AUDIO) {
+                     if (!isLoading) {
+                         buttonState = 2;
+                     } else {
+                         buttonState = 4;
+-                        Float progress = ImageLoader.getInstance().getFileProgress(fileName);
++                        Float progress = ImageLoader.getInstance().getFileProgress(progressKey, currentAccount);
+                         if (progress != null) {
+                             radialProgress.setProgress(progress, animated);
+                         } else {
+@@ -996,7 +999,7 @@ public class ContextLinkCell extends FrameLayout implements DownloadController.F
+                     }
+                 } else {
+                     buttonState = 1;
+-                    Float progress = ImageLoader.getInstance().getFileProgress(fileName);
++                    Float progress = ImageLoader.getInstance().getFileProgress(progressKey, currentAccount);
+                     float setProgress = progress != null ? progress : 0;
+                     radialProgress.setProgress(setProgress, false);
+                 }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+index 3ac550b..0e91a13 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+@@ -1356,6 +1356,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
+     private NotificationCenter.ObserversGroup globalObserversGroup;
+
+     private void checkCurrentAccount() {
++        ApplicationLoader.startAccountNow(UserConfig.selectedAccount);
+         if (currentAccount == UserConfig.selectedAccount && observersGroup != null) {
+             return;
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/NotificationPermissionDialog.java b/TMessagesProj/src/main/java/org/telegram/ui/NotificationPermissionDialog.java
+index 43e6418..4ee0cc5 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/NotificationPermissionDialog.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/NotificationPermissionDialog.java
+@@ -134,6 +134,7 @@ public class NotificationPermissionDialog extends BottomSheet implements Notific
+         int counter = 0;
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; ++a) {
+             if (!UserConfig.isAccountSlotInUse(a)) continue;
++            if (org.telegram.messenger.ApplicationLoader.isAccountPending(a)) continue;
+             MessagesStorage messagesStorage = MessagesStorage.getInstance(a);
+             if (messagesStorage != null) {
+                 counter += messagesStorage.getMainUnreadCount();
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
+index e81ed2b..c417c3d 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
+@@ -16537,6 +16537,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+             index -= 1;
+         }
+         if (currentFileNames[a] != null) {
++            String httpUrl = null;
+             File f1 = null;
+             File f2 = null;
+             boolean fileExist = false;
+@@ -16583,7 +16584,8 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+                     if (botInlineResult.document != null) {
+                         f1 = FileLoader.getInstance(currentAccount).getPathToAttach(botInlineResult.document);
+                     } else if (botInlineResult.content instanceof TLRPC.TL_webDocument) {
+-                        f1 = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), Utilities.MD5(botInlineResult.content.url) + "." + ImageLoader.getHttpUrlExtension(botInlineResult.content.url, "mp4"));
++                        httpUrl = botInlineResult.content.url;
++                        f1 = ImageLoader.findHttpFile(currentAccount, Utilities.MD5(botInlineResult.content.url) + "." + ImageLoader.getHttpUrlExtension(botInlineResult.content.url, "mp4"));
+                     }
+                     isVideo = true;
+                 } else if (botInlineResult.document != null) {
+@@ -16619,6 +16621,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+                 canStream = isVideo && SharedConfig.streamMedia && pageBlocksAdapter.getMedia(index) instanceof TLRPC.Document;
+                 canAutoPlay = shouldIndexAutoPlayed(index);
+             }
++            String httpUrlFinal = httpUrl;
+             File f1Final = f1;
+             File f2Final = f2;
+             FileLoader.FileResolver finalF2Resolver = f2Resolver;
+@@ -16686,8 +16689,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+                             }
+                         }
+                     } else {
++                        boolean loadingHttp = httpUrlFinal != null && ImageLoader.getInstance().isLoadingHttpFile(httpUrlFinal, currentAccount);
+                         if (isVideoFinal) {
+-                            if (!FileLoader.getInstance(currentAccount).isLoadingFile(currentFileNames[a])) {
++                            if (!loadingHttp && !FileLoader.getInstance(currentAccount).isLoadingFile(currentFileNames[a])) {
+                                 photoProgressViews[a].setBackgroundState(PROGRESS_LOAD, false, true);
+                             } else {
+                                 photoProgressViews[a].setBackgroundState(PROGRESS_CANCEL, false, true);
+@@ -16695,7 +16699,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+                         } else {
+                             photoProgressViews[a].setBackgroundState(PROGRESS_EMPTY, animated, true);
+                         }
+-                        Float progress = ImageLoader.getInstance().getFileProgress(currentFileNames[a]);
++                        Float progress = ImageLoader.getInstance().getFileProgress(loadingHttp ? httpUrlFinal : currentFileNames[a], currentAccount);
+                         if (progress == null) {
+                             progress = 0.0f;
+                         }
+@@ -20820,7 +20824,7 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+                     file = null;
+                 }
+             } else if (currentBotInlineResult.content instanceof TLRPC.TL_webDocument) {
+-                file = new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), Utilities.MD5(currentBotInlineResult.content.url) + "." + ImageLoader.getHttpUrlExtension(currentBotInlineResult.content.url, "mp4"));
++                file = ImageLoader.findHttpFile(currentAccount, Utilities.MD5(currentBotInlineResult.content.url) + "." + ImageLoader.getHttpUrlExtension(currentBotInlineResult.content.url, "mp4"));
+                 if (!file.exists()) {
+                     file = null;
+                 }
+@@ -20862,10 +20866,10 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+                             FileLoader.getInstance(currentAccount).cancelLoadFile(currentBotInlineResult.document);
+                         }
+                     } else if (currentBotInlineResult.content instanceof TLRPC.TL_webDocument) {
+-                        if (!ImageLoader.getInstance().isLoadingHttpFile(currentBotInlineResult.content.url)) {
++                        if (!ImageLoader.getInstance().isLoadingHttpFile(currentBotInlineResult.content.url, currentAccount)) {
+                             ImageLoader.getInstance().loadHttpFile(currentBotInlineResult.content.url, "mp4", currentAccount);
+                         } else {
+-                            ImageLoader.getInstance().cancelLoadHttpFile(currentBotInlineResult.content.url);
++                            ImageLoader.getInstance().cancelLoadHttpFile(currentBotInlineResult.content.url, currentAccount);
+                         }
+                     }
+                 } else if (pageBlocksAdapter != null) {

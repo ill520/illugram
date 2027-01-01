@@ -1,0 +1,2336 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+package org.telegram.ui;
+
+import static org.junit.Assert.*;
+import android.content.SharedPreferences;
+import android.view.WindowManager;
+import android.widget.EditText;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.util.*;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Robolectric;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
+import org.robolectric.util.ReflectionHelpers;
+import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.SharedConfig;
+import org.telegram.messenger.UserConfig;
+import org.telegram.tgnet.AccountRoute;
+import org.telegram.tgnet.ConnectionsManager;
+import org.telegram.ui.Components.UItem;
+import org.telegram.tgnet.DevicePrivacy;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34, manifest = Config.NONE, application = android.app.Application.class,
+        shadows = {AirportHostTest.NativeBoundary.class, AirportHostTest.GroupCache.class})
+public class AirportHostTest {
+    private static final String FIRST = "trojan://fake-token@one.example:443#HK-A";
+    private static final String SECOND = "trojan://fake-other@two.example:443#HK-B";
+    private static final String THIRD = "trojan://fake-jp@three.example:443#JP-Tokyo";
+    private static final String LIST = FIRST + "\n" + SECOND + "\n" + THIRD;
+    private static final String URL = "https://pool.invalid/fake-link";
+    private static final String API = "org.telegram.tgnet.AirportRoutes";
+    private SharedPreferences prefs;
+    public static byte[] saved;
+    public static boolean failed;
+    public static String next;
+    public static String userInfo;
+    public static int fetches;
+    public static final Map<String, Integer> ms = new HashMap<>();
+    public static volatile Runnable onEngineOpen;
+    public static final Set<String> probed = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    @Implements(value = ConnectionsManager.class, isInAndroidSdk = false)
+    public static class NativeBoundary {
+        static final Map<Integer, List<String>> seen = new HashMap<>();
+        @org.robolectric.annotation.RealObject ConnectionsManager connection;
+        // 隔离原生网络初始化，保留宿主按账号取实例和读取连接状态的逻辑。
+        @Implementation protected void __constructor__(int slot) {
+            ReflectionHelpers.setField(connection, "currentAccount", slot);
+            ReflectionHelpers.setField(connection, "connectionState", ConnectionsManager.ConnectionStateConnecting);
+        }
+        @Implementation protected static void native_setProxySettings(int slot, String host, int port,
+                String user, String password, String secret) {
+            seen.computeIfAbsent(slot, k -> new ArrayList<>()).add(host + ":" + port);
+        }
+    }
+
+    // 不加载账号和群资料。未命中直播缓存的群通话必须走真实服务的确认分支。
+    @Implements(value = MessagesController.class, isInAndroidSdk = false)
+    public static class GroupCache {
+        @Implementation protected void __constructor__(int slot) {}
+        @Implementation protected static MessagesController getInstance(int slot) { return new MessagesController(slot); }
+        @Implementation protected org.telegram.messenger.ChatObject.Call getGroupCall(long id, boolean load) {
+            assertFalse(load);
+            return null;
+        }
+    }
+
+    @Before public void start() throws Exception {
+        new it.belloworld.mercurygram.ModulesHostTest().context();
+        ReflectionHelpers.setStaticField(DevicePrivacy.class, "store", null);
+        ((Map<?,?>) ReflectionHelpers.getStaticField(AccountRoute.class, "pending")).clear();
+        for (String field : List.of("activating", "pendingTokens", "pairingWait", "editPeriods", "versions")) {
+            try {
+                AccountRoute.class.getDeclaredField(field);
+                ((Map<?,?>) ReflectionHelpers.getStaticField(AccountRoute.class, field)).clear();
+            } catch (NoSuchFieldException baseline) { /* 旧版没有激活或线路状态。 */ }
+        }
+        try {
+            AccountRoute.class.getDeclaredField("poolHolds");
+            ((Set<?>) ReflectionHelpers.getStaticField(AccountRoute.class, "poolHolds")).clear();
+        } catch (NoSuchFieldException baseline) { /* 旧版没有切换保护。 */ }
+        ((Set<?>) ReflectionHelpers.getStaticField(DevicePrivacy.class, "initialized")).clear();
+        try {
+            AccountRoute.class.getDeclaredField("waiting");
+            ((Set<?>) ReflectionHelpers.getStaticField(AccountRoute.class, "waiting")).clear();
+            ((Map<?,?>) ReflectionHelpers.getStaticField(AccountRoute.class, "entryTypes")).clear();
+        } catch (NoSuchFieldException earlyBaseline) { /* 恢复层之前的基线。 */ }
+        try {
+            Class<?> api = Class.forName(API);
+            java.util.concurrent.ExecutorService worker = ReflectionHelpers.getStaticField(api, "worker");
+            worker.submit(() -> {}).get(5, java.util.concurrent.TimeUnit.SECONDS);
+            ReflectionHelpers.setStaticField(api, "state", null);
+            ((Map<?,?>) ReflectionHelpers.getStaticField(api, "live")).clear();
+            ((Set<?>) ReflectionHelpers.getStaticField(api, "started")).clear();
+            ((Set<?>) ReflectionHelpers.getStaticField(api, "restoring")).clear();
+        } catch (ClassNotFoundException baseline) { /* 让每条旧版断言独立执行。 */ }
+        prefs = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", 0);
+        prefs.edit().clear().commit();
+        SharedConfig.mg_useTor = false;
+        NativeBoundary.seen.clear();
+        failed = false;
+        saved = new byte[0];
+        fetches = 0;
+        next = LIST;
+        userInfo = "upload=1; download=2; total=103; expire=1956656000";
+        ms.clear();
+        probed.clear();
+        ms.put("one.example", 15);
+        ms.put("two.example", 25);
+        ms.put("three.example", 35);
+    }
+
+    // 同一批用例直接在旧版宿主运行，缺少新入口时逐项报错。
+    private static Object call(String method, Object... args) throws Exception {
+        for (Method m : Class.forName(API).getDeclaredMethods()) {
+            if (!m.getName().equals(method) || m.getParameterCount() != args.length) continue;
+            m.setAccessible(true);
+            try { return m.invoke(null, args); }
+            catch (InvocationTargetException e) { throw (Exception) e.getCause(); }
+        }
+        throw new AssertionError("缺少入口 " + method);
+    }
+
+    private String bind(int slot, String mode, String request) throws Exception {
+        String key = (String) call("prepare", slot, mode, request);
+        assertTrue(key.startsWith("airport."));
+        assertNotNull(AccountRoute.lookup(key));
+        AccountRoute.select(slot, key, true);
+        assertEquals(key, AccountRoute.choice(slot));
+        return key;
+    }
+
+    // 27c 在账号实际写盘之后才算完成交接，不能只模拟 signedIn。
+    private void activate(UserConfig config, org.telegram.tgnet.TLRPC.TL_user user) {
+        int slot = (int) ReflectionHelpers.getField(config, "currentAccount");
+        assertTrue(AccountRoute.activationPending(slot));
+        boolean loaded = config.isConfigLoaded();
+        long previous = config.clientUserId;
+        try {
+            ReflectionHelpers.setField(config, "configLoaded", true);
+            ReflectionHelpers.setField(config, "currentUser", user);
+            config.clientUserId = user.id;
+            config.saveConfig(true);
+            assertFalse(AccountRoute.activationPending(slot));
+        } finally {
+            ReflectionHelpers.setField(config, "configLoaded", loaded);
+            config.clientUserId = previous;
+        }
+    }
+
+    private void load() throws Exception {
+        call("replace", LIST, URL, "upload=1; download=2; total=103; expire=1956656000");
+        assertTrue(saved.length > 0);
+    }
+
+    private static byte[] settingsExport() throws Exception {
+        Method snapshot = IllgramBackup.class.getDeclaredMethod("snapshot", SharedPreferences.class, boolean.class);
+        snapshot.setAccessible(true);
+        return IllgramBackupFormat.encode((Map<String, Object>) snapshot.invoke(null, IllgramFeatures.preferences(), false));
+    }
+
+    @Test public void airportSecretsNeverEnterSettingsExport() throws Exception {
+        byte[] before = settingsExport();
+        load();
+        bind(188, "AUTO", "");
+        call("schedule", true);
+        assertTrue(Arrays.equals(before, settingsExport()));
+    }
+
+    private static ArrayList<UItem> rows(Object page) throws Exception {
+        ArrayList<UItem> items = new ArrayList<>();
+        Method m = page.getClass().getDeclaredMethod("fillItems", ArrayList.class,
+                org.telegram.ui.Components.UniversalAdapter.class);
+        m.setAccessible(true);
+        m.invoke(page, items, null);
+        return items;
+    }
+    private static UItem row(Object page, int id) throws Exception {
+        return rows(page).stream().filter(x -> x.id == id).findFirst().orElseThrow(() -> new AssertionError("缺少行 " + id));
+    }
+
+    // 只输出合成回环目标。不记录槽位、绑定键或凭据。
+    private static void observeTarget(String state, int slot, int port) {
+        List<String> observed = NativeBoundary.seen.get(slot);
+        assertNotNull(state, observed);
+        assertFalse(state, observed.isEmpty());
+        for (String target : observed) assertTrue(state, target.startsWith("127.0.0.1:"));
+        String latest = observed.get(observed.size() - 1);
+        assertTrue(state, latest.equals("127.0.0.1:" + port));
+        System.out.println("AIR_STATE " + state + " " + latest);
+    }
+
+    private static void coldView() throws Exception {
+        Class<?> state = Class.forName(API + "$State");
+        java.lang.reflect.Constructor<?> blank = state.getDeclaredConstructor();
+        blank.setAccessible(true);
+        java.lang.reflect.Constructor<?> view = Class.forName(API + "$Snapshot").getDeclaredConstructor(state);
+        view.setAccessible(true);
+        ReflectionHelpers.setStaticField(Class.forName(API), "view", view.newInstance(blank.newInstance()));
+    }
+
+    @Test public void coldPoolNeverAppliesDirectWhileReadingAndAfterReadFailure() throws Exception {
+        load();
+        String key = bind(187, "AUTO", "");
+        activateForPool(187);
+        call("close", key);
+        NativeBoundary.seen.clear();
+        ReflectionHelpers.setStaticField(Class.forName(API), "state", null);
+        coldView();
+        failed = true;
+        try {
+            synchronized (AccountRoute.class) {
+                AccountRoute.apply(187);
+                observeTarget("reading", 187, 1);
+            }
+            assertEquals("storage", change(null, "load", ""));
+            AccountRoute.apply(187);
+            observeTarget("readFailed", 187, 1);
+            assertEquals(key, AccountRoute.choice(187));
+        } finally { failed = false; }
+    }
+
+    @Test public void entryOnlyWhenEnabled() throws Exception {
+        AccountProxyActivity page = new AccountProxyActivity(105, true);
+        assertEquals(3, rows(page).size());
+        page.onClick(rows(page).get(0), null, 0, 0, 0);
+        assertNotNull(row(page, -27040).text);
+        assertNotNull(row(new AccountProxyActivity(0, false), -27040).text);
+        assertTrue(NativeBoundary.seen.isEmpty());
+    }
+
+    @Test public void poolHasAllModesAndImportMethods() throws Exception {
+        load();
+        Object page = Class.forName("org.telegram.ui.AirportPoolActivity").getDeclaredConstructors()[0]
+                .newInstance(101, (java.util.function.Consumer<String>) k -> {});
+        for (int id : new int[]{-1,-2,-3,-4,-5,-6,-7,-8}) assertNotNull(row(page, id).text);
+        for (UItem item : rows(page)) {
+            String value = String.valueOf(item.text) + item.subtext;
+            assertFalse(value.contains("fake-"));
+            assertFalse(value.contains(".example"));
+        }
+    }
+
+    @Test public void promptIsMaskedAndNotRestored() throws Exception {
+        android.app.Activity activity = Robolectric.buildActivity(android.app.Activity.class).setup().get();
+        Class<?> type = Class.forName("org.telegram.ui.AirportPoolActivity");
+        Method m = type.getDeclaredMethod("prompt", android.app.Activity.class, boolean.class, java.util.function.Consumer.class);
+        m.setAccessible(true);
+        String[] result = new String[1];
+        android.app.AlertDialog dialog = (android.app.AlertDialog) m.invoke(null, activity, true,
+                (java.util.function.Consumer<String>) value -> result[0] = value);
+        dialog.show();
+        EditText input = dialog.findViewById(android.R.id.input);
+        input.setText(URL);
+        assertFalse(input.isSaveEnabled());
+        assertNotNull(input.getTransformationMethod());
+        assertTrue((dialog.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0);
+        dialog.getButton(-1).performClick();
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertEquals(URL, result[0]);
+        assertFalse(dialog.isShowing());
+        assertEquals("", input.getText().toString());
+    }
+
+    private void failedImport(String address, String expected) throws Exception {
+        byte[] previous = saved.clone();
+        ApplicationLoader.applicationHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        try {
+            Class<?> result = Class.forName(API + "$Result");
+            java.util.concurrent.atomic.AtomicReference<String> status = new java.util.concurrent.atomic.AtomicReference<>();
+            Object callback = java.lang.reflect.Proxy.newProxyInstance(result.getClassLoader(), new Class[]{result},
+                    (p, m, args) -> { status.set((String) args[0]); return null; });
+            call("run", "url", 178, address, null, callback);
+            for (int i = 0; i < 150 && status.get() == null; i++) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+                Thread.sleep(10);
+            }
+            assertEquals(expected, status.get());
+            assertArrayEquals(previous, saved);
+            Method message = Class.forName("org.telegram.ui.AirportPoolActivity").getDeclaredMethod("message", String.class);
+            message.setAccessible(true);
+            String text = (String) message.invoke(null, status.get());
+            assertNotEquals(message.invoke(null, "ok"), text);
+            assertFalse(text.contains("fake-link") || text.contains(".invalid") || text.contains("SECRET"));
+        } finally { ApplicationLoader.applicationHandler = null; }
+    }
+
+    @Test public void inaccessibleSubscriptionKeepsThePoolAndGivesAdvice() throws Exception {
+        load();
+        failedImport(URL + "-SECRET", "unreachable");
+    }
+
+    @Test public void expiredHeaderCannotReplaceWorkingPoolEvenWithValidNodes() throws Exception {
+        load();
+        userInfo = "upload=1; download=2; total=103; expire=1";
+        next = THIRD;
+        failedImport(URL, "expired");
+    }
+
+    @Test public void webpageWithEmbeddedShareLinksCannotBecomeThePool() throws Exception {
+        load();
+        next = "\uFEFF  <!DoCtYpE html>\n<html>SECRET\n" + THIRD + "\n</html>";
+        failedImport(URL, "webpage");
+    }
+
+    @Test public void subscriptionEntryCannotCopyOrCutAndStillAcceptsPaste() throws Exception {
+        android.app.Activity activity = Robolectric.buildActivity(android.app.Activity.class).setup().get();
+        Method m = Class.forName("org.telegram.ui.AirportPoolActivity")
+                .getDeclaredMethod("prompt", android.app.Activity.class, boolean.class, java.util.function.Consumer.class);
+        m.setAccessible(true);
+        android.app.AlertDialog dialog = (android.app.AlertDialog) m.invoke(null, activity, true,
+                (java.util.function.Consumer<String>) value -> fail());
+        dialog.show();
+        EditText input = dialog.findViewById(android.R.id.input);
+        android.content.ClipboardManager clipboard = activity.getSystemService(android.content.ClipboardManager.class);
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("test", URL));
+        assertTrue(input.onTextContextMenuItem(android.R.id.paste));
+        assertEquals(URL, input.getText().toString());
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("test", "sentinel"));
+        input.selectAll();
+        assertFalse(input.onTextContextMenuItem(android.R.id.copy));
+        assertFalse(input.onTextContextMenuItem(android.R.id.cut));
+        assertEquals("sentinel", clipboard.getPrimaryClip().getItemAt(0).getText().toString());
+        assertEquals(URL, input.getText().toString());
+        dialog.cancel();
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertEquals("", input.getText().toString());
+    }
+
+    private String change(Object snapshot, String op, String value) throws Exception {
+        return change(snapshot, op, value, null);
+    }
+
+    private String change(Object snapshot, String op, String value, Object ticket) throws Exception {
+        Class<?> result = Class.forName(API + "$Result");
+        java.util.concurrent.atomic.AtomicReference<String> status = new java.util.concurrent.atomic.AtomicReference<>();
+        Object callback = java.lang.reflect.Proxy.newProxyInstance(result.getClassLoader(), new Class[]{result},
+                (p, m, args) -> { status.set((String) args[0]); return null; });
+        ApplicationLoader.applicationHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        try {
+            if (ticket != null) call("changeOnPage", op, 178, value, null, snapshot, ticket, callback);
+            else if (snapshot == null) call("run", op, 178, value, null, callback);
+            else call("change", op, 178, value, null, snapshot, callback);
+            for (int i = 0; i < 250 && status.get() == null; i++) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+                Thread.sleep(10);
+            }
+            assertNotNull(status.get());
+            return status.get();
+        } finally { ApplicationLoader.applicationHandler = null; }
+    }
+
+    @Test public void staleSelectionCannotPickFromAReplacementPool() throws Exception {
+        load();
+        Object original = call("snapshot");
+        call("replace", THIRD, "", "");
+        byte[] before = saved.clone();
+        assertEquals("changed", change(original, "AUTO", ""));
+        assertTrue(Arrays.equals(before, saved));
+    }
+
+    @Test public void departedPageCannotPublishAnImport() throws Exception {
+        load();
+        Object original = call("snapshot");
+        byte[] before = saved.clone();
+        Class<?> type = Class.forName(API + "$ProbeTicket");
+        Object ticket = type.getConstructor(int.class).newInstance(178);
+        type.getMethod("cancel").invoke(ticket);
+        assertEquals("changed", change(original, "text", THIRD, ticket));
+        assertTrue(Arrays.equals(before, saved));
+    }
+
+    @Test public void removalAlsoStopsLeasesNotAttachedToAccounts() throws Exception {
+        load();
+        Class<?> type = Class.forName("org.telegram.tgnet.AirportEngine$Lease");
+        java.lang.reflect.Constructor<?> ctor = type.getDeclaredConstructor(int.class);
+        ctor.setAccessible(true);
+        Object starting = ctor.newInstance(15041);
+        assertEquals(true, type.getMethod("isAlive").invoke(starting));
+        try {
+            assertEquals("removed", change(call("snapshot"), "remove", ""));
+            assertEquals(false, type.getMethod("isAlive").invoke(starting));
+        } finally { type.getMethod("close").invoke(starting); }
+    }
+
+    @Test public void removingThePoolStopsOnlyItsAccountsAndErasesSavedLinksAndProbes() throws Exception {
+        load();
+        String a = bind(179, "AUTO", ""), b = bind(180, "AUTO", "");
+        call("schedule", true);
+        Object before = call("snapshot");
+        assertEquals("removed", change(before, "remove", ""));
+        observeTarget("removed", 179, 1);
+        for (int slot : List.of(179, 180)) {
+            assertEquals(slot == 179 ? a : b, AccountRoute.choice(slot));
+            assertNull(AccountRoute.lookup(AccountRoute.choice(slot)));
+            List<String> seen = NativeBoundary.seen.get(slot);
+            assertEquals("127.0.0.1:1", seen.get(seen.size() - 1));
+            assertFalse(seen.contains(":1080"));
+            assertFalse(AccountRoute.loginReady(slot));
+        }
+        assertFalse(NativeBoundary.seen.containsKey(181));
+        assertFalse((boolean) call("scheduled"));
+        assertTrue(((Map<?,?>) ReflectionHelpers.getStaticField(Class.forName(API), "live")).isEmpty());
+        assertTrue(saved.length < 40);
+        ReflectionHelpers.setStaticField(Class.forName(API), "state", null);
+        call("load");
+        assertTrue(((List<?>) ReflectionHelpers.getField(call("snapshot"), "rows")).isEmpty());
+        assertFalse((boolean) ReflectionHelpers.getField(call("snapshot"), "remote"));
+        AccountRoute.apply(179);
+        observeTarget("empty", 179, 1);
+        String empty = content(poolPage());
+        assertTrue(empty.contains("没有机场") || empty.contains("No subscription"));
+        assertFalse(empty.contains("HK-A") || empty.contains("fake-link"));
+    }
+
+    @Test public void failedRemovalAndOutdatedConsentNeverEraseAnUnrelatedPool() throws Exception {
+        load();
+        String key = bind(182, "AUTO", "");
+        Object before = call("snapshot");
+        byte[] old = saved.clone();
+        failed = true;
+        try { assertEquals("removeFailed", change(before, "remove", "")); }
+        finally { failed = false; }
+        assertArrayEquals(old, saved);
+        assertNull(AccountRoute.lookup(key));
+        assertTrue(AccountRoute.poolHeld(182));
+        observeTarget("removeFailed", 182, 1);
+        assertFalse(NativeBoundary.seen.get(182).contains(":1080"));
+        assertEquals("ok", change(null, "load", ""));
+        call("replace", THIRD, "", "");
+        byte[] replacement = saved.clone();
+        assertEquals("changed", change(before, "remove", ""));
+        assertEquals("changed", change(before, "text", FIRST));
+        assertArrayEquals(replacement, saved);
+    }
+
+    @Test public void interruptedRemovalResumesBeforePublication() throws Exception {
+        load();
+        String key = bind(185, "AUTO", "");
+        Object snapshot = call("snapshot");
+        failed = true;
+        try { assertEquals("removeFailed", change(snapshot, "remove", "")); }
+        finally { failed = false; }
+        assertNull(AccountRoute.lookup(key));
+        SharedPreferences flags = ApplicationLoader.applicationContext.getSharedPreferences("illgram-airport-updates", 0);
+        assertTrue(flags.getBoolean("removing", false));
+        ReflectionHelpers.setStaticField(Class.forName(API), "state", null);
+        ReflectionHelpers.setStaticField(Class.forName(API), "removing", false);
+        coldView();
+        ((Collection<?>) ReflectionHelpers.getStaticField(Class.forName(API), "closing")).clear();
+        ((java.util.concurrent.atomic.AtomicBoolean) ReflectionHelpers.getStaticField(
+                Class.forName(API), "updatesStarted")).set(false);
+        // 模拟进程重建，只保留持久化记录，不能沿用删除前的账号停连状态。
+        for (String field : List.of("pending", "pendingTokens", "activating", "pairingWait", "editPeriods",
+                "versions", "entryTypes", "dispatch")) {
+            ((Map<?,?>) ReflectionHelpers.getStaticField(AccountRoute.class, field)).clear();
+        }
+        for (String field : List.of("poolHolds", "waiting", "webFailures")) {
+            ((Set<?>) ReflectionHelpers.getStaticField(AccountRoute.class, field)).clear();
+        }
+        NativeBoundary.seen.clear();
+        assertFalse(AccountRoute.poolHeld(185));
+        flags.edit().putString("updates","invalid").commit();
+        AccountRoute.initialize(185);
+        call("resumeUpdates");
+        java.util.concurrent.ExecutorService worker = ReflectionHelpers.getStaticField(Class.forName(API), "worker");
+        worker.submit(() -> {}).get(3, java.util.concurrent.TimeUnit.SECONDS);
+        assertFalse(flags.contains("removing"));
+        assertTrue(saved.length < 40);
+        assertNull(AccountRoute.lookup(key));
+        observeTarget("removalResumed", 185, 1);
+        assertEquals("ok", change(null, "load", ""));
+        assertFalse(flags.contains("removing"));
+        assertFalse(flags.getBoolean("updates", false));
+        assertTrue(saved.length < 40);
+        assertFalse(AccountRoute.loginReady(185));
+        assertFalse(NativeBoundary.seen.get(185).contains(":1080"));
+        assertTrue(((List<?>) ReflectionHelpers.getField(call("snapshot"), "rows")).isEmpty());
+    }
+
+    @Test public void removalPausesActiveAccountUntilExplicitReselection() throws Exception {
+        load();
+        String key = bind(186, "AUTO", "");
+        activateForPool(186);
+        Method allowed = AccountRoute.class.getDeclaredMethod("allowRequest",int.class);
+        allowed.setAccessible(true);
+        assertEquals("removed", change(call("snapshot"), "remove", ""));
+        assertFalse((boolean) allowed.invoke(null,186));
+        assertTrue(AccountRoute.poolHeld(186));
+        assertEquals(key, AccountRoute.choice(186));
+        assertFalse(NativeBoundary.seen.get(186).contains(":1080"));
+        call("replace", LIST, "", "");
+        assertFalse((boolean) allowed.invoke(null,186));
+        String chosen = (String) call("prepare",186,"AUTO","");
+        assertTrue(AccountRoute.selectChecked(186,chosen,false));
+        assertTrue((boolean) allowed.invoke(null,186));
+        assertNotNull(AccountRoute.lookup(chosen));
+        assertFalse(NativeBoundary.seen.get(186).contains(":1080"));
+    }
+
+    @Test public void confirmingRemovalOrReplacementNamesAccountsAndCancelKeepsEverything() throws Exception {
+        load();
+        bind(183, "AUTO", "");
+        android.app.Activity activity = Robolectric.buildActivity(android.app.Activity.class).setup().get();
+        Object snapshot = call("snapshot");
+        Method prompt = Class.forName("org.telegram.ui.AirportPoolActivity").getDeclaredMethod(
+                "confirmChange", android.app.Activity.class, boolean.class, snapshot.getClass(), Runnable.class);
+        prompt.setAccessible(true);
+        byte[] before = saved.clone();
+        for (boolean remove : List.of(true, false)) {
+            android.app.AlertDialog dialog = (android.app.AlertDialog) prompt.invoke(null, activity, remove, snapshot,
+                    (Runnable) () -> fail("取消不能执行操作"));
+            dialog.show();
+            String message = ((android.widget.TextView)dialog.findViewById(android.R.id.message)).getText().toString();
+            assertTrue(message.contains("#184"));
+            assertFalse(message.contains("fake") || message.contains("invalid"));
+            assertTrue(message.contains("直连") || message.contains("direct"));
+            dialog.getButton(-2).performClick();
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            assertFalse(dialog.isShowing());
+            assertArrayEquals(before, saved);
+        }
+    }
+
+    @Test public void loadingAndUnreadableAreNeverReportedAsEmpty() throws Exception {
+        load();
+        Object page = poolPage();
+        ReflectionHelpers.setField(page, "reading", true);
+        String loading = content(page);
+        assertTrue(loading.contains("正在读取机场") || loading.contains("Reading subscription"));
+        ReflectionHelpers.setField(page, "reading", false);
+        ReflectionHelpers.setField(page, "readFailed", true);
+        String failure = content(page);
+        assertTrue(failure.contains("读取机场失败") || failure.contains("Could not read subscription"));
+        for (String text : List.of(loading, failure)) {
+            assertFalse(text.contains("没有机场") || text.contains("No subscription") || text.contains("HK-A"));
+        }
+    }
+
+    @Test public void committedImportWithRejectedProbeWorkReportsPartialSuccess() throws Exception {
+        load();
+        java.util.concurrent.ThreadPoolExecutor checks = ReflectionHelpers.getStaticField(Class.forName(API), "checks");
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        try {
+            checks.prestartAllCoreThreads();
+            java.util.concurrent.CountDownLatch running = new java.util.concurrent.CountDownLatch(checks.getCorePoolSize());
+            for (int i = 0; i < checks.getCorePoolSize(); i++) checks.execute(() -> {
+                running.countDown();
+                try { release.await(8, java.util.concurrent.TimeUnit.SECONDS); }
+                catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+            });
+            assertTrue(running.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            while (checks.getQueue().remainingCapacity() > 0) checks.execute(() -> {});
+            assertEquals("updatedUntested", change(null, "text", THIRD));
+            assertTrue(content(poolPage()).contains("JP-Tokyo"));
+            assertFalse(content(poolPage()).contains("HK-A"));
+        } finally { release.countDown(); }
+    }
+
+    @Test public void autoSplitsSlotsAndStaysPrivate() throws Exception {
+        load();
+        String a = bind(101, "AUTO", "");
+        String b = bind(102, "AUTO", "");
+        assertNotEquals(a, b);
+        assertEquals(15015, AccountRoute.lookup(a).getPort());
+        assertEquals(15025, AccountRoute.lookup(b).getPort());
+        AccountRoute.signedIn(101);
+        String storage = prefs.getAll().toString();
+        assertFalse(storage.contains("fake-"));
+        assertFalse(storage.contains("15015"));
+        assertFalse(storage.contains(".example"));
+        AccountRoute.cancel(102);
+        assertTrue(AccountRoute.follows(102));
+        assertEquals(a, AccountRoute.choice(101));
+        AccountRoute.logout(101);
+        assertTrue(AccountRoute.follows(101));
+    }
+
+    @Test public void explicitNodeAndRegion() throws Exception {
+        load();
+        String id = (String) call("nodeId", 1);
+        assertEquals(15025, AccountRoute.lookup(bind(101, "NODE", id)).getPort());
+        assertEquals(15035, AccountRoute.lookup(bind(102, "REGION", "JP")).getPort());
+    }
+
+    @Test public void recoveryBlocksBeforeReady() throws Exception {
+        load();
+        String key = bind(101, "AUTO", "");
+        Map<Integer,String> pending = ReflectionHelpers.getStaticField(AccountRoute.class, "pending");
+        pending.clear();
+        call("close", key);
+        NativeBoundary.seen.clear();
+        failed = true;
+        AccountRoute.apply(101);
+        assertEquals(key, AccountRoute.choice(101));
+        assertEquals("127.0.0.1:1", NativeBoundary.seen.get(101).get(0));
+        assertFalse(NativeBoundary.seen.get(101).contains(":1080"));
+        AccountRoute.cancel(101);
+        assertTrue(AccountRoute.follows(101));
+    }
+
+    @Test public void sameRegionOrWait() throws Exception {
+        load();
+        String key = bind(101, "AUTO", "");
+        activateForPool(101);
+        ms.put("one.example", -1);
+        call("reconnect", 101, key);
+        call("reconnect", 101, key);
+        assertEquals(15025, AccountRoute.lookup(key).getPort());
+        ms.put("two.example", -1);
+        call("reconnect", 101, key);
+        assertNull(AccountRoute.lookup(key));
+        AccountRoute.apply(101);
+        assertTrue(NativeBoundary.seen.get(101).contains("127.0.0.1:1"));
+        observeTarget("unavailable", 101, 1);
+        assertFalse(NativeBoundary.seen.get(101).contains(":1080"));
+    }
+
+    @Test public void loginRetriesAnExitThatDiedAfterTheImportProbeWithoutChangingManualPicks() throws Exception {
+        load();
+        assertEquals(Set.of("one.example", "two.example", "three.example"), probed);
+        ms.put("one.example", -1);
+        String id = (String) call("nodeId", 0);
+        assertThrows(java.io.IOException.class, () -> call("prepare", 166, "NODE", id));
+        String key = bind(166, "AUTO", "");
+        assertEquals(15025, AccountRoute.lookup(key).getPort());
+        ms.put("one.example", 1);
+        call("retest");
+        assertEquals(15025, AccountRoute.lookup(key).getPort());
+        assertFalse(NativeBoundary.seen.get(166).contains(":1080"));
+    }
+
+    @Test public void accountTriesThirdLocalExitOnceThenStopsWithoutDirectOrRegionChange() throws Exception {
+        String more = LIST + "\ntrojan://fake-extra@four.example:443#HK-C";
+        ms.put("four.example", 45);
+        call("replace", more, URL, "");
+        String key = bind(167, "AUTO", "");
+        activateForPool(167);
+        Map<String,?> live = ReflectionHelpers.getStaticField(Class.forName(API), "live");
+        for (int port : new int[]{15015, 15025, 15045}) {
+            assertNotNull(AccountRoute.lookup(key));
+            assertEquals(port, AccountRoute.lookup(key).getPort());
+            if (port != 15015) org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(61));
+            call("checkConnection", 167, key, live.get(key), port != 15015, ConnectionsManager.ConnectionStateConnectingToProxy);
+            call("reconnect", 167, key);
+            call("checkConnection", 167, key, live.get(key), port != 15015, ConnectionsManager.ConnectionStateConnectingToProxy);
+        }
+        assertNull(AccountRoute.lookup(key));
+        assertEquals(key, AccountRoute.choice(167));
+        List<String> routes = NativeBoundary.seen.get(167);
+        assertEquals("127.0.0.1:1", routes.get(routes.size() - 1));
+        assertFalse(routes.contains(":1080"));
+        assertFalse(routes.contains("127.0.0.1:15035"));
+    }
+
+    @Test public void loginAndPoolPutAutomaticSelectionFirstInBothLanguages() throws Exception {
+        load();
+        android.content.res.Configuration config = android.content.res.Resources.getSystem().getConfiguration();
+        Locale prior = config.locale;
+        try {
+            for (Locale locale : List.of(Locale.SIMPLIFIED_CHINESE, Locale.ENGLISH)) {
+                config.locale = locale;
+                String label = locale == Locale.ENGLISH ? "Auto-pick fastest node" : "自动挑最快节点";
+                AccountProxyActivity login = new AccountProxyActivity(168, true);
+                login.onClick(rows(login).get(0), null, 0, 0, 0);
+                assertEquals(locale == Locale.ENGLISH ? "Turning this off clears your unsaved choices."
+                        : "关闭会清掉这次还没保存的选择。", String.valueOf(rows(login).get(1).text));
+                assertEquals(label, String.valueOf(rows(login).get(4).text));
+                assertEquals(-27040, rows(login).get(5).id);
+                String ordinary = locale == Locale.ENGLISH ? "Regular proxy list" : "普通代理列表";
+                String preference = locale == Locale.ENGLISH
+                        ? "Prefer available routes with low latency that are not in use." : "优先选空闲且延迟低的可用线路";
+                assertTrue(rows(login).stream().anyMatch(item -> ordinary.contentEquals(String.valueOf(item.text))));
+                assertTrue(content(login).contains(preference));
+                Object pool = poolPage();
+                assertEquals(label, String.valueOf(row(pool, -6).text));
+                assertTrue(content(pool).contains(preference));
+                assertTrue(rows(pool).stream().limit(3).anyMatch(item -> item.id == -6));
+                Method help = pool.getClass().getDeclaredMethod("onClick", UItem.class, android.view.View.class,
+                        int.class, float.class, float.class);
+                help.setAccessible(true);
+                help.invoke(pool, row(pool, -10), null, 0, 0f, 0f);
+                assertTrue(content(pool).contains("sing-box JSON"));
+            }
+        } finally { config.locale = prior; }
+    }
+
+    @Test public void quickPickNeverCommitsUntilContinueAndNeverFallsBackToDirect() throws Exception {
+        load();
+        android.os.Handler previous = ApplicationLoader.applicationHandler;
+        ApplicationLoader.applicationHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        try { checkQuickPick(); }
+        finally { ApplicationLoader.applicationHandler = previous; }
+    }
+
+    private void checkQuickPick() throws Exception {
+        AccountProxyActivity login = new AccountProxyActivity(169, true);
+        login.onClick(rows(login).get(0), null, 0, 0, 0);
+        ms.replaceAll((host, delay) -> -1);
+        login.onClick(row(login, -27041), null, 3, 0, 0);
+        assertFalse(login.prepareLogin());
+        awaitPick(login);
+        assertFalse(login.prepareLogin());
+        assertTrue(NativeBoundary.seen.isEmpty());
+        ms.put("two.example", 25);
+        call("retest");
+        login.onClick(row(login, -27041), null, 3, 0, 0);
+        awaitPick(login);
+        assertTrue(content(login).contains("HK-B"));
+        assertTrue(NativeBoundary.seen.isEmpty());
+        assertTrue(login.prepareLogin());
+        assertEquals("127.0.0.1:15025", NativeBoundary.seen.get(169).get(0));
+        assertFalse(NativeBoundary.seen.get(169).contains(":1080"));
+    }
+
+    private static void awaitPick(AccountProxyActivity page) throws Exception {
+        long end = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+        while (Boolean.TRUE.equals(ReflectionHelpers.getField(page, "choosingPool")) && System.nanoTime() < end) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            Thread.sleep(10);
+        }
+        assertEquals(Boolean.FALSE, ReflectionHelpers.getField(page, "choosingPool"));
+    }
+
+    @Test public void updateRetainsFailedSnapshotAndMatchesRename() throws Exception {
+        load();
+        String key = bind(101, "AUTO", "");
+        byte[] original = saved.clone();
+        next = "not a subscription";
+        assertThrows(java.io.IOException.class, () -> call("refresh"));
+        assertArrayEquals(original, saved);
+        assertEquals(15015, AccountRoute.lookup(key).getPort());
+        next = LIST.replace("HK-A", "HK-Renamed");
+        call("refresh");
+        assertEquals(2, fetches);
+        assertEquals(15015, AccountRoute.lookup(key).getPort());
+        next = THIRD;
+        call("refresh");
+        assertNull(AccountRoute.lookup(key));
+        assertEquals(key, AccountRoute.choice(101));
+    }
+
+    @Test public void refreshReservesExactExitsAndWaitsAcrossReloadUntilTheOriginalReturns() throws Exception {
+        String a = FIRST, b = FIRST.replace("one.example", "two.example");
+        call("replace", a + "\n" + b, URL, "");
+        String keyB = bind(136, "NODE", (String) call("nodeId", 1));
+        String keyA = bind(137, "NODE", (String) call("nodeId", 0));
+        AccountRoute.signedIn(136);
+        org.telegram.messenger.UserConfig config = org.telegram.messenger.UserConfig.getInstance(136);
+        org.telegram.tgnet.TLRPC.TL_user user = new org.telegram.tgnet.TLRPC.TL_user();
+        user.id = 136;
+        activate(config, user);
+        try {
+            Object original = ((Map<?,?>) ReflectionHelpers.getStaticField(Class.forName(API), "live")).get(keyB);
+            Object lease = ReflectionHelpers.getField(original, "lease");
+            next = a;
+            NativeBoundary.seen.clear();
+            call("refresh");
+            assertEquals(15015, AccountRoute.lookup(keyA).getPort());
+            assertNull(AccountRoute.lookup(keyB));
+            assertFalse((boolean) lease.getClass().getMethod("isAlive").invoke(lease));
+            assertEquals(keyB, AccountRoute.choice(136));
+            assertEquals("WAIT", String.valueOf(call("callState", 136)));
+            assertEquals(Collections.singletonList("127.0.0.1:1"), NativeBoundary.seen.get(136));
+            Method allowed = AccountRoute.class.getDeclaredMethod("allowRequest", int.class);
+            allowed.setAccessible(true);
+            assertFalse((boolean) allowed.invoke(null, 136));
+            assertTrue((boolean) allowed.invoke(null, 137));
+            String page = String.valueOf(row(new AccountProxyActivity(136, false), -27040).textValue);
+            assertTrue(page.contains("原节点无法匹配") || page.contains("Node not found"));
+            ReflectionHelpers.setStaticField(Class.forName(API), "state", null);
+            call("load");
+            call("reconnect", 136, keyB);
+            call("retest");
+            assertNull(AccountRoute.lookup(keyB));
+            assertFalse((boolean) allowed.invoke(null, 136));
+            next = b;
+            call("refresh");
+            assertNull(AccountRoute.lookup(keyA));
+            assertEquals(15025, AccountRoute.lookup(keyB).getPort());
+            assertTrue((boolean) allowed.invoke(null, 136));
+            assertFalse(NativeBoundary.seen.get(136).contains(":1080"));
+            assertFalse(NativeBoundary.seen.get(136).contains("127.0.0.1:15015"));
+        } finally { ReflectionHelpers.setField(config, "currentUser", null); }
+    }
+
+    @Test public void twoOldNodesCannotShareOneRenamedEndpoint() throws Exception {
+        String b = FIRST.replace("one.example", "two.example");
+        call("replace", FIRST + "\n" + b, URL, "");
+        String first = bind(138, "AUTO", "");
+        String second = bind(139, "AUTO", "");
+        next = FIRST.replace("one.example", "three.example");
+        call("refresh");
+        for (String key : new String[]{first, second}) assertNull(AccountRoute.lookup(key));
+        assertEquals(first, AccountRoute.choice(138));
+        assertEquals(second, AccountRoute.choice(139));
+        call("refresh");
+        assertNull(AccountRoute.lookup(first));
+        assertNull(AccountRoute.lookup(second));
+    }
+
+    @Test public void explicitlySharedExitFollowsUniqueAddressChange() throws Exception {
+        call("replace", FIRST, URL, "");
+        String id = (String) call("nodeId", 0);
+        String first = bind(140, "NODE", id);
+        String second = bind(141, "NODE", id);
+        next = FIRST.replace("one.example", "two.example");
+        call("refresh");
+        assertEquals(15025, AccountRoute.lookup(first).getPort());
+        assertEquals(15025, AccountRoute.lookup(second).getPort());
+    }
+
+    @Test public void refreshDoesNotFailOverOntoAnotherAccountsOnlyLiveExit() throws Exception {
+        load();
+        String first = bind(142, "AUTO", "");
+        String second = bind(143, "AUTO", "");
+        assertEquals(15015, AccountRoute.lookup(first).getPort());
+        assertEquals(15025, AccountRoute.lookup(second).getPort());
+        ms.put("two.example", -1);
+        call("refresh");
+        assertEquals(15015, AccountRoute.lookup(first).getPort());
+        assertNull(AccountRoute.lookup(second));
+        assertEquals(second, AccountRoute.choice(143));
+        assertFalse(NativeBoundary.seen.get(143).contains("127.0.0.1:15015"));
+    }
+
+    @Test public void scheduleOptInAndStorageFailure() throws Exception {
+        load();
+        assertEquals(false, call("scheduled"));
+        call("schedule", true);
+        assertEquals(true, call("scheduled"));
+        call("schedule", false);
+        assertEquals(false, call("scheduled"));
+        failed = true;
+        assertThrows(java.io.IOException.class, () -> call("prepare", 101, "AUTO", ""));
+        assertTrue(AccountRoute.follows(101));
+    }
+
+    @Test public void callsDoNotFallThroughWhenWaiting() throws Exception {
+        prefs.edit().putString("illgram.accountRoute.101", "airport.synthetic").commit();
+        assertEquals(true, call("blocksCalls", 101));
+        assertEquals(false, call("blocksCalls", 102));
+    }
+
+    @Test public void serviceRejectsPrivateGroupAndIncomingBeforeStarting() throws Exception {
+        prefs.edit().putString("illgram.accountRoute.101", "airport.synthetic").commit();
+        assertEquals(true, call("blocksCalls", 101));
+        for (int kind = 0; kind < 3; kind++) {
+            android.content.Intent intent = new android.content.Intent().putExtra("account", 101)
+                    .putExtra("is_outgoing", kind != 2).putExtra("accept", kind == 2)
+                    .putExtra(kind == 1 ? "chat_id" : "user_id", 7L);
+            org.telegram.messenger.voip.VoIPService service =
+                    Robolectric.buildService(org.telegram.messenger.voip.VoIPService.class).get();
+            assertEquals(android.app.Service.START_NOT_STICKY, service.onStartCommand(intent, 0, kind + 1));
+            assertNull(org.telegram.messenger.voip.VoIPService.getSharedInstance());
+            assertTrue(NativeBoundary.seen.isEmpty());
+        }
+    }
+
+    @Test public void activeCallCannotBeMovedToPoolMidCall() throws Exception {
+        load();
+        String key = (String) call("prepare", 115, "AUTO", "");
+        org.telegram.messenger.voip.VoIPService service =
+                Robolectric.buildService(org.telegram.messenger.voip.VoIPService.class).get();
+        ReflectionHelpers.setField(service, "currentAccount", 115);
+        ReflectionHelpers.setStaticField(org.telegram.messenger.voip.VoIPService.class, "sharedInstance", service);
+        try {
+            AccountProxyActivity page = new AccountProxyActivity(115, false);
+            Method selected = page.getClass().getDeclaredMethod("poolChosen", String.class);
+            selected.setAccessible(true);
+            selected.invoke(page, key);
+            assertTrue(AccountRoute.follows(115));
+            assertTrue(NativeBoundary.seen.isEmpty());
+            assertNull(AccountRoute.lookup(key));
+        } finally {
+            ReflectionHelpers.setStaticField(org.telegram.messenger.voip.VoIPService.class, "sharedInstance", null);
+        }
+    }
+
+    @Test public void unselectedColdSlotAndExpiredLogin() throws Exception {
+        load();
+        String key = bind(108, "AUTO", "");
+        Map<Integer,String> pending = ReflectionHelpers.getStaticField(AccountRoute.class, "pending");
+        pending.clear();
+        call("close", key);
+        NativeBoundary.seen.clear();
+        AccountRoute.initialize(108);
+        assertEquals(Collections.singletonList("127.0.0.1:1"), NativeBoundary.seen.get(108));
+        assertNull(AccountRoute.lookup(key));
+        assertEquals(key, AccountRoute.choice(108));
+        java.io.File file = new java.io.File(ApplicationLoader.applicationContext.getNoBackupFilesDir(), "illgram-profiles-v1");
+        Properties data = new Properties();
+        try (java.io.InputStream in = new java.io.FileInputStream(file)) { data.load(in); }
+        String value = data.getProperty("login.108");
+        assertNotNull(value);
+        data.setProperty("login.108", (System.currentTimeMillis() - 25 * 3600000L) + value.substring(value.indexOf('|')));
+        try (java.io.OutputStream out = new java.io.FileOutputStream(file)) { data.store(out, null); }
+        ReflectionHelpers.setStaticField(DevicePrivacy.class, "store", null);
+        assertEquals(-1, AccountRoute.class.getMethod("resumeSlot").invoke(null));
+        assertTrue(AccountRoute.follows(108));
+        assertEquals(false, call("guarded", 108));
+    }
+
+    @Test public void staleExitDoesNotReplaceNewChoice() throws Exception {
+        load();
+        String old = bind(109, "AUTO", "");
+        String other = bind(110, "AUTO", "");
+        String fresh = bind(109, "REGION", "JP");
+        call("reconnect", 109, old);
+        assertEquals(fresh, AccountRoute.choice(109));
+        assertEquals(15035, AccountRoute.lookup(fresh).getPort());
+        assertEquals(other, AccountRoute.choice(110));
+        assertEquals(15025, AccountRoute.lookup(other).getPort());
+    }
+
+    @Test public void repeatedRegionConflictsAndManualRecovery() throws Exception {
+        load();
+        String key = bind(112, "AUTO", "");
+        activateForPool(112);
+        next = LIST.replace("HK-A", "JP-A");
+        call("refresh");
+        call("refresh");
+        assertNull(AccountRoute.lookup(key));
+        assertEquals(key, AccountRoute.choice(112));
+        next = LIST;
+        call("refresh");
+        ms.put("one.example", -1);
+        call("retest");
+        call("retest");
+        assertEquals(15025, AccountRoute.lookup(key).getPort());
+    }
+
+    @Test public void explicitSelectionAvoidsFullRescan() throws Exception {
+        load();
+        probed.clear();
+        String id = (String) call("nodeId", 1);
+        String key = (String) call("prepare", 116, "NODE", id);
+        assertFalse(probed.contains("one.example"));
+        assertFalse(probed.contains("three.example"));
+        call("release", 116, key);
+        assertNull(AccountRoute.lookup(key));
+    }
+
+    @Test public void syntheticFileAndSubscriptionUsage() throws Exception {
+        load();
+        Object snapshot = call("snapshot");
+        assertEquals(100L, snapshot.getClass().getField("remaining").getLong(snapshot));
+        assertEquals(1956656000L, snapshot.getClass().getField("expires").getLong(snapshot));
+        android.net.Uri uri = android.net.Uri.parse("content://pool.invalid/synthetic.txt");
+        org.robolectric.Shadows.shadowOf(ApplicationLoader.applicationContext.getContentResolver())
+                .registerInputStream(uri, new java.io.ByteArrayInputStream(FIRST.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        call("replace", call("fileContents", uri), "", "");
+        Object local = call("snapshot");
+        assertFalse(local.getClass().getField("remote").getBoolean(local));
+        assertEquals(1, ((List<?>) local.getClass().getField("rows").get(local)).size());
+        assertThrows(java.io.IOException.class, () -> call("fileContents", android.net.Uri.parse("https://pool.invalid/synthetic.txt")));
+    }
+
+    @Test public void blockedDocumentTimesOutAndCannotPublishLateResults() throws Exception {
+        load();
+        byte[] original = saved.clone();
+        android.net.Uri uri = android.net.Uri.parse("content://pool.invalid/blocked");
+        java.util.concurrent.CountDownLatch blocked = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch signalled = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch closed = new java.util.concurrent.CountDownLatch(1);
+        List<String> results = Collections.synchronizedList(new ArrayList<>());
+        java.io.InputStream input = new java.io.ByteArrayInputStream(FIRST.getBytes(java.nio.charset.StandardCharsets.UTF_8)) {
+            @Override public int read(byte[] buffer, int offset, int length) {
+                while (blocked.getCount() > 0) {
+                    try { blocked.await(); } catch (InterruptedException ignored) { /* 模拟忽略取消的提供方。 */ }
+                }
+                return super.read(buffer, offset, length);
+            }
+            @Override public void close() { closed.countDown(); }
+        };
+        org.robolectric.Shadows.shadowOf(ApplicationLoader.applicationContext.getContentResolver()).registerInputStream(uri, input);
+        try {
+            call("readFile", uri, 250L, (java.util.function.Consumer<String>) value -> {
+                results.add(value);
+                signalled.countDown();
+            });
+            assertTrue(signalled.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            java.util.concurrent.ExecutorService worker = ReflectionHelpers.getStaticField(Class.forName(API), "worker");
+            assertEquals("free", worker.submit(() -> "free").get(2, java.util.concurrent.TimeUnit.SECONDS));
+        } finally { blocked.countDown(); }
+        assertTrue(closed.await(3, java.util.concurrent.TimeUnit.SECONDS));
+        assertEquals(Collections.singletonList(null), results);
+        assertArrayEquals(original, saved);
+    }
+
+    @Test public void poolDraftBelongsToLoginOnlyAfterContinue() throws Exception {
+        load();
+        AccountProxyActivity page = new AccountProxyActivity(117, true);
+        page.onClick(rows(page).get(0), null, 0, 0, 0);
+        Method selected = page.getClass().getDeclaredMethod("poolChosen", String.class);
+        selected.setAccessible(true);
+        String discarded = (String) call("prepare", 117, "AUTO", "");
+        selected.invoke(page, discarded);
+        assertTrue(AccountRoute.follows(117));
+        page.onClick(rows(page).get(0), null, 0, 0, 0);
+        assertNull(AccountRoute.lookup(discarded));
+        assertTrue(NativeBoundary.seen.isEmpty());
+        java.util.concurrent.ExecutorService worker = ReflectionHelpers.getStaticField(Class.forName(API), "worker");
+        worker.submit(() -> {}).get(5, java.util.concurrent.TimeUnit.SECONDS);
+        page.onClick(rows(page).get(0), null, 0, 0, 0);
+        String key = (String) call("prepare", 117, "REGION", "JP");
+        selected.invoke(page, key);
+        assertTrue(page.prepareLogin());
+        assertEquals(key, AccountRoute.choice(117));
+        assertEquals("127.0.0.1:15035", NativeBoundary.seen.get(117).get(0));
+        assertFalse(NativeBoundary.seen.get(117).contains(":1080"));
+        AccountRoute.cancel(117);
+        assertTrue(AccountRoute.follows(117));
+        assertNull(AccountRoute.lookup(key));
+    }
+
+    @Test public void lateCancelAndBrokenMarkerAreIsolated() throws Exception {
+        load();
+        String key = bind(106, "AUTO", "");
+        AccountRoute.signedIn(106);
+        AccountRoute.cancel(106);
+        assertEquals(key, AccountRoute.choice(106));
+        assertNotNull(AccountRoute.lookup(key));
+        java.io.File file = new java.io.File(ApplicationLoader.applicationContext.getNoBackupFilesDir(), "illgram-profiles-v1");
+        Properties data = new Properties();
+        try (java.io.InputStream in = new java.io.FileInputStream(file)) { data.load(in); }
+        data.setProperty("login.107", "broken");
+        try (java.io.OutputStream out = new java.io.FileOutputStream(file)) { data.store(out, null); }
+        ReflectionHelpers.setStaticField(DevicePrivacy.class, "store", null);
+        AccountRoute.initialize(107);
+        assertFalse((boolean) AccountRoute.class.getMethod("loginReady", int.class).invoke(null, 107));
+        assertEquals("127.0.0.1:1", NativeBoundary.seen.get(107).get(0));
+        assertEquals(key, AccountRoute.choice(106));
+        assertTrue(AccountRoute.follows(108));
+    }
+
+    @Test public void failedCommitRetainsExistingBinding() throws Exception {
+        load();
+        String key = bind(101, "AUTO", "");
+        AccountRoute.signedIn(101);
+        org.telegram.messenger.UserConfig config = org.telegram.messenger.UserConfig.getInstance(101);
+        org.telegram.tgnet.TLRPC.TL_user user = new org.telegram.tgnet.TLRPC.TL_user();
+        user.id = 101;
+        activate(config, user);
+        android.content.Context previous = ApplicationLoader.applicationContext;
+        ApplicationLoader.applicationContext = new android.content.ContextWrapper(previous) {
+            @Override public SharedPreferences getSharedPreferences(String name, int mode) {
+                SharedPreferences original = super.getSharedPreferences(name, mode);
+                if (!name.equals("mainconfig")) return original;
+                return (SharedPreferences) java.lang.reflect.Proxy.newProxyInstance(getClassLoader(),
+                    new Class[]{SharedPreferences.class}, (p, method, args) -> {
+                        if (!method.getName().equals("edit")) return method.invoke(original, args);
+                        SharedPreferences.Editor edit = original.edit();
+                        return java.lang.reflect.Proxy.newProxyInstance(getClassLoader(),
+                            new Class[]{SharedPreferences.Editor.class}, (e, action, values) -> {
+                                Object answer = action.invoke(edit, values);
+                                if ("commit".equals(action.getName())) return false;
+                                return answer == edit ? e : answer;
+                            });
+                    });
+            }
+        };
+        try {
+            NativeBoundary.seen.clear();
+            assertTrue(config.isClientActivated());
+            AccountRoute.select(101, AccountRoute.DIRECT, false);
+            AccountRoute.apply(101);
+            assertEquals(key, AccountRoute.choice(101));
+            assertNotNull(AccountRoute.lookup(key));
+            assertFalse(NativeBoundary.seen.get(101).contains(":1080"));
+            Method allowed = AccountRoute.class.getDeclaredMethod("allowRequest", int.class);
+            allowed.setAccessible(true);
+            assertFalse((boolean) allowed.invoke(null, 101));
+            assertTrue((boolean) allowed.invoke(null, 102));
+            assertEquals("127.0.0.1:1", NativeBoundary.seen.get(101).get(0));
+            AccountRoute.initialize(101);
+            assertFalse((boolean) allowed.invoke(null, 101));
+            assertEquals("WAIT", String.valueOf(call("callState", 101)));
+            String status = content(new AccountProxyActivity(101, false));
+            assertTrue(status.contains("连接已暂停") || status.contains("Connection paused"));
+            ApplicationLoader.applicationContext = previous;
+            AccountRoute.select(101, key, false);
+            assertTrue((boolean) allowed.invoke(null, 101));
+            assertEquals("CONFIRM", String.valueOf(call("callState", 101)));
+        } finally {
+            ApplicationLoader.applicationContext = previous;
+            ReflectionHelpers.setField(config, "currentUser", null);
+        }
+        assertEquals(key, AccountRoute.choice(101));
+    }
+
+    @Test public void crossSlotReferencesNeverCloseTheOwner() throws Exception {
+        load();
+        String key = bind(120, "AUTO", "");
+        prefs.edit().putString("illgram.accountRoute.121", key).commit();
+        call("reconnect", 121, key);
+        call("release", 121, key);
+        AccountRoute.logout(121);
+        java.util.concurrent.ExecutorService worker = ReflectionHelpers.getStaticField(Class.forName(API), "worker");
+        worker.submit(() -> {}).get(5, java.util.concurrent.TimeUnit.SECONDS);
+        assertNotNull(AccountRoute.lookup(key));
+        assertEquals(key, AccountRoute.choice(120));
+        assertTrue((boolean) call("owns", 120, key));
+        assertFalse((boolean) call("owns", 121, key));
+    }
+
+    @Test public void interruptedPromotionNeverReadsOldDirectSetting() throws Exception {
+        load();
+        String key = bind(122, "AUTO", "");
+        // 登录事务尚未成功写正式键，模拟进程退出后账号已激活，旧正式线路仍是直连。
+        prefs.edit().putString("illgram.accountRoute.122", AccountRoute.DIRECT).commit();
+        ((Map<?,?>) ReflectionHelpers.getStaticField(AccountRoute.class, "pending")).clear();
+        ReflectionHelpers.setStaticField(DevicePrivacy.class, "store", null);
+        org.telegram.messenger.UserConfig config = org.telegram.messenger.UserConfig.getInstance(122);
+        org.telegram.tgnet.TLRPC.TL_user user = new org.telegram.tgnet.TLRPC.TL_user();
+        user.id = 122;
+        ReflectionHelpers.setField(config, "currentUser", user);
+        try {
+            NativeBoundary.seen.clear();
+            AccountRoute.initialize(122);
+            assertEquals(key, AccountRoute.choice(122));
+            assertEquals(Collections.singletonList("127.0.0.1:1"), NativeBoundary.seen.get(122));
+            prefs.edit().remove("illgram.accountRoute.122").commit();
+            AccountRoute.initialize(122);
+            assertFalse(NativeBoundary.seen.get(122).contains(":1080"));
+            assertTrue(AccountRoute.follows(123));
+            java.io.File file = new java.io.File(ApplicationLoader.applicationContext.getNoBackupFilesDir(), "illgram-profiles-v1");
+            byte[] valid = java.nio.file.Files.readAllBytes(file.toPath());
+            java.nio.file.Files.write(file.toPath(), new byte[]{92, 117, 120, 120, 120, 120});
+            ReflectionHelpers.setStaticField(DevicePrivacy.class, "store", null);
+            AccountRoute.initialize(122);
+            assertTrue(AccountRoute.pinned(122));
+            assertFalse(NativeBoundary.seen.get(122).contains(":1080"));
+            assertTrue(AccountRoute.follows(123));
+            assertEquals(true, call("guarded", 122));
+            java.nio.file.Files.write(file.toPath(), valid);
+            ReflectionHelpers.setStaticField(DevicePrivacy.class, "store", null);
+            Map<Integer,Runnable> deferred = ReflectionHelpers.getStaticField(ConnectionsManager.class, "deferredLoginInit");
+            java.util.concurrent.atomic.AtomicInteger resumed = new java.util.concurrent.atomic.AtomicInteger();
+            deferred.put(122, resumed::incrementAndGet);
+            AccountRoute.select(122, key, false);
+            assertEquals(1, resumed.get());
+            assertEquals(false, call("guarded", 122));
+            assertEquals(key, AccountRoute.choice(122));
+            assertFalse(NativeBoundary.seen.get(122).contains(":1080"));
+        } finally { ReflectionHelpers.setField(config, "currentUser", null); }
+    }
+
+    @Test public void guardClearsOnlyOnConfirmedTransitions() throws Exception {
+        load();
+        bind(126, "AUTO", "");
+        assertEquals(true, call("guarded", 126));
+        AccountRoute.cancel(126);
+        assertEquals(false, call("guarded", 126));
+        bind(127, "AUTO", "");
+        assertEquals(true, call("guarded", 127));
+        AccountRoute.select(127, AccountRoute.DIRECT, true);
+        assertEquals(false, call("guarded", 127));
+        bind(128, "AUTO", "");
+        assertEquals(true, call("guarded", 128));
+        AccountRoute.signedIn(128);
+        assertEquals(true, call("guarded", 128));
+        UserConfig config = UserConfig.getInstance(128);
+        org.telegram.tgnet.TLRPC.TL_user user = new org.telegram.tgnet.TLRPC.TL_user();
+        user.id = 128;
+        try {
+            activate(config, user);
+            assertEquals(false, call("guarded", 128));
+            assertTrue(AccountRoute.pinned(128));
+        } finally { ReflectionHelpers.setField(config, "currentUser", null); }
+    }
+
+    @Test public void abandonedDraftRemovedOnColdLoadOnly() throws Exception {
+        load();
+        String bound = bind(124, "AUTO", "");
+        String draft = (String) call("prepare", 125, "AUTO", "");
+        ((Map<?,?>) ReflectionHelpers.getStaticField(AccountRoute.class, "pending")).clear();
+        ReflectionHelpers.setStaticField(DevicePrivacy.class, "store", null);
+        ReflectionHelpers.setStaticField(Class.forName(API), "state", null);
+        ((Map<?,?>) ReflectionHelpers.getStaticField(Class.forName(API), "live")).clear();
+        call("load");
+        assertTrue((boolean) call("owns", 124, bound));
+        assertFalse((boolean) call("owns", 125, draft));
+    }
+
+    private static Object poolPage() throws Exception {
+        return Class.forName("org.telegram.ui.AirportPoolActivity").getDeclaredConstructors()[0]
+                .newInstance(130, (java.util.function.Consumer<String>) k -> {});
+    }
+    private static String content(Object page) throws Exception {
+        StringBuilder text = new StringBuilder();
+        for (UItem item : rows(page)) text.append(item.text).append(' ').append(item.subtext).append(' ').append(item.textValue).append('\n');
+        return text.toString();
+    }
+
+    @Test public void importSummaryListsOnlySafeCountsAndNotices() throws Exception {
+        String info = "trojan://fake@info.invalid:443#剩余流量：12.50GB\n"
+                + "trojan://fake@info.invalid:443#官网:https://demo.invalid/hidden";
+        String mixed = FIRST + "\n" + FIRST + "\nssr://fake\ntuic://fake\nanytls://fake\n" + info;
+        call("replace", mixed, URL, "");
+        probed.clear();
+        call("retest");
+        assertTrue(probed.contains("one.example"));
+        String text = content(poolPage());
+        for (String label : new String[]{"SSR", "TUIC", "AnyTLS", "12.50 GB"}) assertTrue(label, text.contains(label));
+        assertTrue(text.contains("可导入 1") || text.contains("Importable 1"));
+        assertTrue(text.contains("实测可用 1") || text.contains("Reachable 1"));
+        assertTrue(text.contains("未测 0") || text.contains("Untested 0"));
+        assertTrue(text.contains("不支持 3") || text.contains("Unsupported 3"));
+        assertTrue(text.contains("重复 1") || text.contains("Duplicates 1"));
+        assertFalse(text.contains("demo.invalid"));
+        assertFalse(text.contains("hidden"));
+        assertFalse(probed.contains("info.invalid"));
+    }
+
+    @Test public void headerWinsAndRestoredNamesStillHideSubscriptionSecrets() throws Exception {
+        String source = FIRST.replace("HK-A", "syntheticRoute")
+                + "\ntrojan://fake@info.invalid:443#剩余流量：12.50GB"
+                + "\ntrojan://fake@info.invalid:443#到期时间：2027-05-01";
+        call("replace", source, "https://demo.invalid/syntheticRoute",
+                "upload=1; download=2; total=103; expire=1956656000");
+        for (int i = 0; i < 2; i++) {
+            if (i == 1) {
+                ReflectionHelpers.setStaticField(Class.forName(API), "state", null);
+                probed.clear();
+                call("load");
+            }
+            String text = content(poolPage());
+            assertFalse(text.contains("syntheticRoute"));
+            assertFalse(text.contains("12.50 GB"));
+            assertFalse(text.contains("2027-05-01"));
+            assertTrue(text.contains("剩余流量") || text.contains("Remaining data"));
+            assertTrue(text.contains("到期时间") || text.contains("Expires"));
+            if (i == 1) {
+                assertTrue(text.contains("未测 1") || text.contains("Untested 1"));
+                assertTrue(probed.isEmpty());
+            }
+        }
+    }
+
+    @Test public void rejectedOnlyShowsTypesWithoutReplacingCurrentPool() throws Exception {
+        load();
+        byte[] previous = saved.clone();
+        Exception error = assertThrows(java.io.IOException.class,
+                () -> call("replace", "ssr://fake\ntuic://fake\nanytls://fake", "", ""));
+        Object summary = ReflectionHelpers.getField(error, "summary");
+        Object page = poolPage();
+        ReflectionHelpers.setField(page, "lastRejected", summary);
+        String text = content(page);
+        assertTrue(text.contains("SSR") && text.contains("AnyTLS") && text.contains("TUIC"));
+        assertTrue(text.contains("可导入 0") || text.contains("Importable 0"));
+        assertArrayEquals(previous, saved);
+    }
+
+    @Test public void helpExpandsAndCollapsesThreeSteps() throws Exception {
+        call("load");
+        Object page = poolPage();
+        Method click = page.getClass().getDeclaredMethod("onClick", UItem.class, android.view.View.class,
+                int.class, float.class, float.class);
+        click.setAccessible(true);
+        click.invoke(page, row(page, -10), null, 0, 0f, 0f);
+        String text = content(page);
+        assertTrue(text.contains("1. ") && text.contains("2. ") && text.contains("3. "));
+        assertTrue(text.contains("如果显示等待") || text.contains("If it says waiting"));
+        click.invoke(page, row(page, -10), null, 0, 0f, 0f);
+        assertFalse(content(page).contains("3. "));
+    }
+
+    @Test public void callVersionExpiresOnReplacementAndFailure() throws Exception {
+        load();
+        String key = bind(130, "AUTO", "");
+        AccountRoute.signedIn(130);
+        assertEquals("WAIT", String.valueOf(call("callState", 130)));
+        org.telegram.messenger.UserConfig config = org.telegram.messenger.UserConfig.getInstance(130);
+        org.telegram.tgnet.TLRPC.TL_user user = new org.telegram.tgnet.TLRPC.TL_user();
+        user.id = 130;
+        activate(config, user);
+        try {
+            assertEquals("OTHER", String.valueOf(call("callState", 131)));
+            assertEquals("CONFIRM", String.valueOf(call("callState", 130)));
+            long first = (long) call("callGeneration", 130);
+            assertTrue(first > 0);
+            ms.put("one.example", -1);
+            call("reconnect", 130, key);
+            call("reconnect", 130, key);
+            assertEquals(key, AccountRoute.choice(130));
+            assertNotEquals(first, call("callGeneration", 130));
+            assertEquals("CONFIRM", String.valueOf(call("callState", 130)));
+            ms.put("two.example", -1);
+            call("reconnect", 130, key);
+            assertEquals("WAIT", String.valueOf(call("callState", 130)));
+            assertEquals(0L, call("callGeneration", 130));
+        } finally { ReflectionHelpers.setField(config, "currentUser", null); }
+    }
+
+    @Test public void rebuiltNodeEndsOnlyTheOriginalCallEvenWhenBindingIsUnchanged() throws Exception {
+        load();
+        String key = bind(167, "AUTO", "");
+        AccountRoute.signedIn(167);
+        UserConfig config = UserConfig.getInstance(167);
+        org.telegram.tgnet.TLRPC.TL_user user = new org.telegram.tgnet.TLRPC.TL_user();
+        user.id = 167;
+        org.telegram.messenger.voip.VoIPService service =
+                Robolectric.buildService(org.telegram.messenger.voip.VoIPService.class).get();
+        java.util.function.IntConsumer listener = ReflectionHelpers.getField(service, "callTransportListener");
+        android.os.Handler old = ApplicationLoader.applicationHandler;
+        try {
+            activate(config, user);
+            ApplicationLoader.applicationHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+            ReflectionHelpers.setField(service, "currentAccount", 167);
+            String original = org.telegram.messenger.voip.CallRouteConsent.routeKey(167);
+            assertTrue(original.contains("/airport/"));
+            ReflectionHelpers.setField(service, "activeCallRoute", original);
+            AccountRoute.addRouteInvalidationListener(listener);
+            listener.accept(168);
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            assertFalse((boolean) ReflectionHelpers.getField(service, "routeClosed"));
+            call("reconnect", 167, key);
+            assertEquals(key, AccountRoute.choice(167));
+            assertNotEquals(original, org.telegram.messenger.voip.CallRouteConsent.routeKey(167));
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            assertTrue((boolean) ReflectionHelpers.getField(service, "routeClosed"));
+            assertTrue(org.robolectric.Shadows.shadowOf(service).isStoppedBySelf());
+        } finally {
+            AccountRoute.removeRouteInvalidationListener(listener);
+            ApplicationLoader.applicationHandler = old;
+            ReflectionHelpers.setField(config, "currentUser", null);
+        }
+    }
+
+    @Test public void concurrentHttpCannotReuseDirectAfterFailedSwitch() throws Exception {
+        load();
+        String foreign = (String) call("prepare", 135, "AUTO", "");
+        org.telegram.messenger.UserConfig config = org.telegram.messenger.UserConfig.getInstance(134);
+        org.telegram.tgnet.TLRPC.TL_user user = new org.telegram.tgnet.TLRPC.TL_user();
+        user.id = 134;
+        ReflectionHelpers.setField(config, "currentUser", user);
+        java.util.concurrent.atomic.AtomicInteger opens = new java.util.concurrent.atomic.AtomicInteger();
+        java.net.URL url = new java.net.URL(null, "https://offline.invalid/", new java.net.URLStreamHandler() {
+            @Override protected java.net.URLConnection openConnection(java.net.URL u) {
+                assertFalse(Thread.holdsLock(AccountRoute.class));
+                opens.incrementAndGet();
+                return null;
+            }
+            @Override protected java.net.URLConnection openConnection(java.net.URL u, java.net.Proxy proxy) {
+                assertEquals(java.net.Proxy.NO_PROXY, proxy);
+                return openConnection(u);
+            }
+        });
+        try {
+            assertTrue(config.isClientActivated());
+            AccountRoute.select(134, AccountRoute.DIRECT, false);
+            AccountRoute.open(url, 134);
+            assertEquals(1, opens.get());
+            java.util.concurrent.CountDownLatch starting = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.FutureTask<Boolean> result = new java.util.concurrent.FutureTask<>(() -> {
+                starting.countDown();
+                try { AccountRoute.open(url, 134); return false; }
+                catch (java.io.IOException paused) { return true; }
+            });
+            Thread reader = new Thread(result);
+            synchronized (AccountRoute.class) {
+                reader.start();
+                assertTrue(starting.await(3, java.util.concurrent.TimeUnit.SECONDS));
+                reader.join(100);
+                assertEquals(Thread.State.BLOCKED, reader.getState());
+                AccountRoute.select(134, foreign, false);
+                assertEquals(AccountRoute.DIRECT, AccountRoute.choice(134));
+            }
+            assertTrue(result.get(3, java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals(1, opens.get());
+            AccountRoute.select(134, AccountRoute.FOLLOW, false);
+            AccountRoute.open(url, 134);
+            assertEquals(2, opens.get());
+        } finally { ReflectionHelpers.setField(config, "currentUser", null); }
+    }
+
+    @Test public void beforeSavingPoolNetworkIsBlockedOnlyForAffectedAccount() throws Exception {
+        load();
+        String key = (String) call("prepare", 132, "AUTO", "");
+        Method allowed = AccountRoute.class.getDeclaredMethod("allowRequest", int.class);
+        allowed.setAccessible(true);
+        java.util.concurrent.atomic.AtomicBoolean blocked = new java.util.concurrent.atomic.AtomicBoolean();
+        SharedPreferences.OnSharedPreferenceChangeListener listener = (file, name) -> {
+            if (!"illgram.accountRoute.132".equals(name)) return;
+            try {
+                blocked.set(!(boolean) allowed.invoke(null, 132) && (boolean) allowed.invoke(null, 133)
+                        && "127.0.0.1:1".equals(NativeBoundary.seen.get(132).get(0)));
+            } catch (Exception e) { throw new AssertionError(e); }
+        };
+        org.telegram.messenger.UserConfig config = org.telegram.messenger.UserConfig.getInstance(132);
+        org.telegram.tgnet.TLRPC.TL_user user = new org.telegram.tgnet.TLRPC.TL_user();
+        user.id = 132;
+        ReflectionHelpers.setField(config, "currentUser", user);
+        prefs.registerOnSharedPreferenceChangeListener(listener);
+        try {
+            assertTrue(config.isClientActivated());
+            AccountRoute.select(132, key, false);
+            assertTrue(blocked.get());
+            System.out.println("AIR_STATE beforeSave " + NativeBoundary.seen.get(132).get(0));
+            observeTarget("connected", 132, 15015);
+            assertFalse(NativeBoundary.seen.get(132).contains(":1080"));
+            assertEquals("127.0.0.1:15015", NativeBoundary.seen.get(132).get(NativeBoundary.seen.get(132).size() - 1));
+            assertTrue((boolean) allowed.invoke(null, 132));
+            String other = (String) call("prepare", 133, "AUTO", "");
+            AccountRoute.select(132, other, false);
+            assertEquals(key, AccountRoute.choice(132));
+            assertNotNull(AccountRoute.lookup(other));
+            assertFalse((boolean) allowed.invoke(null, 132));
+            assertTrue((boolean) allowed.invoke(null, 133));
+            AccountRoute.select(132, key, false);
+            assertTrue((boolean) allowed.invoke(null, 132));
+        } finally {
+            prefs.unregisterOnSharedPreferenceChangeListener(listener);
+            ReflectionHelpers.setField(config, "currentUser", null);
+        }
+    }
+
+    @Test public void downloadVersionExpiresBeforePublishingOnlyTheChangedSlot() throws Exception {
+        Method version = AccountRoute.class.getMethod("routeVersion", int.class);
+        Method add = AccountRoute.class.getMethod("addRouteInvalidationListener", java.util.function.IntConsumer.class);
+        Method remove = AccountRoute.class.getMethod("removeRouteInvalidationListener", java.util.function.IntConsumer.class);
+        assertEquals(0L, version.invoke(null, -1));
+        AccountRoute.select(153, AccountRoute.DIRECT, false);
+        AccountRoute.select(154, AccountRoute.DIRECT, false);
+        long a = (long) version.invoke(null, 153), b = (long) version.invoke(null, 154);
+        assertTrue(a > 0 && b > 0);
+        List<Integer> stopped = new ArrayList<>();
+        java.util.function.IntConsumer listener = slot -> {
+            stopped.add(slot);
+            try { assertEquals(0L, version.invoke(null, slot)); }
+            catch (Exception error) { throw new AssertionError(error); }
+        };
+        add.invoke(null, listener);
+        add.invoke(null, listener);
+        try {
+            AccountRoute.apply(153);
+            assertTrue(stopped.isEmpty());
+            AccountRoute.select(153, AccountRoute.FOLLOW, false);
+            long changed = (long) version.invoke(null, 153);
+            assertTrue(changed > 0 && changed != a);
+            assertEquals(Collections.singletonList(153), stopped);
+            assertEquals(b, version.invoke(null, 154));
+            AccountRoute.select(153, "airport.missing", false);
+            assertEquals(0L, version.invoke(null, 153));
+            assertEquals(Arrays.asList(153,153), stopped);
+            AccountRoute.select(153, AccountRoute.DIRECT, false);
+            assertTrue((long) version.invoke(null, 153) > 0);
+            AccountRoute.logout(153);
+            assertEquals(0L, version.invoke(null, 153));
+            assertEquals(Arrays.asList(153,153,153), stopped);
+        } finally { remove.invoke(null, listener); }
+        AccountRoute.logout(154);
+        assertEquals(3, stopped.size());
+    }
+
+    public static volatile Runnable onFetch;
+
+    @Test public void slowUpdateCannotHoldStorageOrOverwriteANewerImport() throws Exception {
+        load();
+        String key = bind(155, "AUTO", "");
+        java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        ApplicationLoader.applicationHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        next = THIRD;
+        onFetch = () -> {
+            entered.countDown();
+            try { release.await(6, java.util.concurrent.TimeUnit.SECONDS); }
+            catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+        };
+        java.util.concurrent.ExecutorService disk = ReflectionHelpers.getStaticField(Class.forName(API), "worker");
+        Class<?> result = Class.forName(API + "$Result");
+        java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean();
+        Object callback = java.lang.reflect.Proxy.newProxyInstance(result.getClassLoader(), new Class[]{result},
+                (p, m, args) -> { done.set(true); return null; });
+        try {
+            call("run", "refresh", 155, null, null, callback);
+            assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            call("suspend", 155, key);
+            assertNull(AccountRoute.lookup(key));
+            assertEquals("free", disk.submit(() -> "free").get(1, java.util.concurrent.TimeUnit.SECONDS));
+            call("replace", SECOND, "", "");
+        } finally { release.countDown(); onFetch = null; }
+        for (int i = 0; i < 100 && !done.get(); i++) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            Thread.sleep(15);
+        }
+        ApplicationLoader.applicationHandler = null;
+        assertTrue(done.get());
+        assertEquals(15025, AccountRoute.lookup(bind(156, "AUTO", "")).getPort());
+    }
+
+
+    @Test public void liveButStuckAccountRebuildsVerifiesThenWaitsWithoutDirect() throws Exception {
+        load();
+        String key = bind(157, "AUTO", "");
+        activateForPool(157);
+        Map<String,?> live = ReflectionHelpers.getStaticField(Class.forName(API), "live");
+        Object initial = live.get(key);
+        call("reconnect", 157, key);
+        Object replacement = live.get(key);
+        assertNotSame(initial, replacement);
+        assertEquals(15015, AccountRoute.lookup(key).getPort());
+        call("checkConnection", 157, key, initial, false, ConnectionsManager.ConnectionStateConnectingToProxy);
+        assertSame(replacement, live.get(key));
+        call("checkConnection", 157, key, replacement, false, ConnectionsManager.ConnectionStateConnected);
+        assertSame(replacement, live.get(key));
+        call("reconnect", 157, key);
+        Object retried = live.get(key);
+        call("checkConnection", 157, key, retried, false, ConnectionsManager.ConnectionStateConnectingToProxy);
+        call("reconnect", 157, key);
+        call("checkConnection", 157, key, live.get(key), false, ConnectionsManager.ConnectionStateConnectingToProxy);
+        assertEquals(15025, AccountRoute.lookup(key).getPort());
+        call("checkConnection", 157, key, live.get(key), true, ConnectionsManager.ConnectionStateConnectingToProxy);
+        assertNull(AccountRoute.lookup(key));
+        assertEquals(0L, AccountRoute.class.getMethod("routeVersion", int.class).invoke(null, 157));
+        assertTrue(NativeBoundary.seen.get(157).contains("127.0.0.1:1"));
+        assertFalse(NativeBoundary.seen.get(157).contains(":1080"));
+    }
+
+
+    private void syntheticTor(boolean enabled) throws Exception {
+        SharedConfig.mg_useTor = enabled;
+        ReflectionHelpers.setStaticField(Class.forName("it.belloworld.mercurygram.tor.MgTorClient"),
+                "torOwnedPort", enabled ? 18080 : 0);
+        SharedPreferences.Editor editor = prefs.edit().putBoolean("proxy_enabled", enabled);
+        org.telegram.utils.proxy.ProxySettings.builder().setType(org.telegram.utils.proxy.ProxySettings.Type.SOCKS5)
+                .setAddress("127.0.0.1").setPort(18080).build().toSharedPreferences(editor);
+        editor.commit();
+    }
+
+    @Test public void torPausesOnlyTheLeaseAndRechecksOwnerOnColdLogin() throws Exception {
+        load();
+        String key = bind(158, "AUTO", "");
+        Class<?> api = Class.forName(API);
+        try {
+            syntheticTor(true);
+            AccountRoute.apply(158);
+            assertTrue(NativeBoundary.seen.get(158).contains("127.0.0.1:18080"));
+            assertNull(AccountRoute.lookup(key));
+            assertTrue((boolean) call("owns", 158, key));
+            ((Map<?,?>) ReflectionHelpers.getStaticField(AccountRoute.class, "pending")).clear();
+            coldView();
+            ReflectionHelpers.setStaticField(api, "state", null);
+            probed.clear();
+            NativeBoundary.seen.clear();
+            AccountRoute.beginLogin(158, true);
+            java.util.concurrent.ExecutorService worker = ReflectionHelpers.getStaticField(api, "worker");
+            worker.submit(() -> {}).get(4, java.util.concurrent.TimeUnit.SECONDS);
+            assertTrue(AccountRoute.loginReady(158));
+            assertTrue((boolean) call("owns", 158, key));
+            assertTrue(probed.isEmpty());
+            assertTrue(NativeBoundary.seen.get(158).contains("127.0.0.1:18080"));
+            assertNull(AccountRoute.lookup(key));
+            assertFalse(AccountRoute.saveLogin(159, key, false, true));
+            syntheticTor(false);
+            ms.clear();
+            AccountRoute.apply(158);
+            assertFalse(AccountRoute.loginReady(158));
+            assertEquals(0L, AccountRoute.class.getMethod("routeVersion", int.class).invoke(null, 158));
+            assertFalse(NativeBoundary.seen.get(158).contains(":1080"));
+            assertEquals(key, AccountRoute.choice(158));
+        } finally { syntheticTor(false); }
+    }
+
+
+    @Test public void verifiedTorLoginDoesNotRequireAProxyProcess() throws Exception {
+        load();
+        String key = bind(160, "AUTO", "");
+        call("suspend", 160, key);
+        ((Map<?,?>) ReflectionHelpers.getStaticField(AccountRoute.class, "pending")).clear();
+        try {
+            syntheticTor(true);
+            assertTrue(AccountRoute.beginLogin(160, true));
+            assertTrue(AccountRoute.loginReady(160));
+            assertNull(AccountRoute.lookup(key));
+            assertEquals(key, AccountRoute.choice(160));
+        } finally { syntheticTor(false); }
+    }
+
+
+    @Test public void directSubscriptionWarningPrecedesUrlAndScheduleAndCancelDoesNothing() throws Exception {
+        android.app.Activity activity = Robolectric.buildActivity(android.app.Activity.class).setup().get();
+        Class<?> type = Class.forName("org.telegram.ui.AirportPoolActivity");
+        for (boolean url : new boolean[]{true, false}) {
+            Method factory = url
+                    ? type.getDeclaredMethod("prompt", android.app.Activity.class, boolean.class, java.util.function.Consumer.class)
+                    : type.getDeclaredMethod("confirmUpdate", android.app.Activity.class, boolean.class, Runnable.class);
+            factory.setAccessible(true);
+            java.util.concurrent.atomic.AtomicBoolean accepted = new java.util.concurrent.atomic.AtomicBoolean();
+            Object action = url ? (java.util.function.Consumer<String>) v -> accepted.set(true) : (Runnable) () -> accepted.set(true);
+            android.app.AlertDialog dialog = (android.app.AlertDialog) factory.invoke(null, activity, true, action);
+            dialog.show();
+            android.widget.TextView message = dialog.findViewById(android.R.id.message);
+            assertNotNull(message);
+            String warning = message.getText().toString();
+            assertTrue(warning.contains("Tor") && warning.contains("IP"));
+            assertTrue(warning.contains("本机网络") || warning.contains("device network"));
+            dialog.getButton(-2).performClick();
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            assertFalse(accepted.get());
+        }
+        load();
+        bind(161, "AUTO", "");
+        String account = content(new AccountProxyActivity(161, false));
+        assertTrue(account.contains("DNS"));
+        assertTrue(account.contains("系统推送") || account.contains("system push"));
+        assertTrue(account.contains("外部下载") || account.contains("external downloads"));
+        assertTrue(account.contains("网页") || account.contains("websites"));
+    }
+
+    @Test public void ambiguousLabelsAreListedByPositionWithoutProbingOrEchoing() throws Exception {
+        call("replace", FIRST + "\n" + SECOND.replace("HK-B", "官网：香港专线")
+                + "\n" + THIRD.replace("JP-Tokyo", "剩余流量：东京专线"), "", "");
+        String text = content(poolPage());
+        assertTrue(text.contains("待确认 2") || text.contains("Needs review 2"));
+        assertTrue(text.contains("#2") && text.contains("#3"));
+        assertFalse(text.contains("香港专线"));
+        assertFalse(probed.contains("two.example"));
+        assertFalse(probed.contains("three.example"));
+    }
+
+
+    @Test public void oneAccountFailureCannotInvalidateAnotherSharingTheSameExit() throws Exception {
+        load();
+        String id = (String) call("nodeId", 0);
+        String a = bind(162, "AUTO", "");
+        activateForPool(162);
+        String b = bind(163, "NODE", id);
+        AccountRoute.signedIn(163);
+        org.telegram.messenger.UserConfig config = org.telegram.messenger.UserConfig.getInstance(163);
+        org.telegram.tgnet.TLRPC.TL_user user = new org.telegram.tgnet.TLRPC.TL_user();
+        user.id = 163;
+        activate(config, user);
+        try {
+            long generation = (long) call("callGeneration", 163);
+            assertTrue(generation > 0);
+            Method version = AccountRoute.class.getMethod("routeVersion", int.class);
+            long before = (long) version.invoke(null, 163);
+            long changed = (long) version.invoke(null, 162);
+            Map<String,?> live = ReflectionHelpers.getStaticField(Class.forName(API), "live");
+            call("checkConnection", 162, a, live.get(a), false, ConnectionsManager.ConnectionStateConnectingToProxy);
+            call("reconnect", 162, a);
+            call("checkConnection", 162, a, live.get(a), false, ConnectionsManager.ConnectionStateConnectingToProxy);
+            assertEquals(15025, AccountRoute.lookup(a).getPort());
+            assertEquals(15015, AccountRoute.lookup(b).getPort());
+            assertNotEquals(changed, version.invoke(null, 162));
+            assertEquals(before, version.invoke(null, 163));
+            assertEquals(generation, call("callGeneration", 163));
+        } finally { ReflectionHelpers.setField(config, "currentUser", null); }
+    }
+
+    @Test public void globalChangesOnlyInvalidateFollowersAndTorTakesPriority() throws Exception {
+        AccountRoute.select(164, AccountRoute.FOLLOW, false);
+        AccountRoute.select(165, AccountRoute.DIRECT, false);
+        Method version = AccountRoute.class.getMethod("routeVersion", int.class);
+        long first = (long) version.invoke(null, 164);
+        long direct = (long) version.invoke(null, 165);
+        syntheticTor(false);
+        prefs.edit().putBoolean("proxy_enabled", true).commit();
+        AccountRoute.apply(164);
+        AccountRoute.apply(165);
+        long global = (long) version.invoke(null, 164);
+        assertNotEquals(first, global);
+        assertEquals(direct, version.invoke(null, 165));
+        AccountRoute.apply(164);
+        assertEquals(global, version.invoke(null, 164));
+        try {
+            syntheticTor(true);
+            AccountRoute.apply(164);
+            AccountRoute.apply(165);
+            assertNotEquals(global, version.invoke(null, 164));
+            assertNotEquals(direct, version.invoke(null, 165));
+            ReflectionHelpers.setStaticField(Class.forName("it.belloworld.mercurygram.tor.MgTorClient"),
+                    "torOwnedPort", 0);
+            AccountRoute.apply(165);
+            assertEquals(0L, version.invoke(null, 165));
+        } finally { syntheticTor(false); }
+    }
+
+    // 用真实恢复线程池排队，保留进程回调与路由保护，只在离线引擎边界触发退出。
+    private static java.util.concurrent.CountDownLatch holdRecovery(boolean fillQueue) throws Exception {
+        java.util.concurrent.ThreadPoolExecutor executor = ReflectionHelpers.getStaticField(Class.forName(API), "recovery");
+        java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(2);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        for (int i = 0; i < 2; i++) executor.execute(() -> {
+            entered.countDown();
+            try { release.await(10, java.util.concurrent.TimeUnit.SECONDS); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        });
+        assertTrue(entered.await(3, java.util.concurrent.TimeUnit.SECONDS));
+        if (fillQueue) while (executor.getQueue().remainingCapacity() > 0) executor.execute(() -> {});
+        return release;
+    }
+
+    private static void exitEngine(String key) throws Exception {
+        Map<String,?> live = ReflectionHelpers.getStaticField(Class.forName(API), "live");
+        Object lease = ReflectionHelpers.getField(live.get(key), "lease");
+        Runnable exit = ReflectionHelpers.getField(lease, "exit");
+        ReflectionHelpers.setField(lease, "alive", false);
+        exit.run();
+    }
+
+    private static void assertRestored(int slot, String key) throws Exception {
+        Set<?> active = ReflectionHelpers.getStaticField(Class.forName(API), "restoring");
+        long end = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
+        while ((AccountRoute.lookup(key) == null || active.contains(slot + "/" + key)) && System.nanoTime() < end) Thread.sleep(10);
+        assertFalse(active.contains(slot + "/" + key));
+        assertEquals(key, AccountRoute.choice(slot));
+        assertNotNull(AccountRoute.lookup(key));
+        assertEquals(15015, AccountRoute.lookup(key).getPort());
+        assertTrue(NativeBoundary.seen.get(slot).contains("127.0.0.1:1"));
+        assertFalse(NativeBoundary.seen.get(slot).contains(":1080"));
+    }
+
+    @Test public void engineExitDuringAnOutstandingRecoveryIsNotLost() throws Exception {
+        load();
+        String key = bind(180, "AUTO", "");
+        java.util.concurrent.CountDownLatch release = holdRecovery(false);
+        try {
+            call("retry", 180, key);
+            Set<?> active = ReflectionHelpers.getStaticField(Class.forName(API), "restoring");
+            assertTrue(active.contains("180/" + key));
+            exitEngine(key);
+            assertNull(AccountRoute.lookup(key));
+        } finally { release.countDown(); }
+        assertRestored(180, key);
+    }
+
+    @Test public void startingEngineShowsConnectingAndKeepsTransportBlocked() throws Exception {
+        load();
+        String key = bind(130, "AUTO", "");
+        Object page = poolPage();
+        java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        onEngineOpen = () -> {
+            entered.countDown();
+            try { assertTrue(release.await(5, java.util.concurrent.TimeUnit.SECONDS)); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new AssertionError(e); }
+        };
+        try {
+            exitEngine(key);
+            assertTrue(entered.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            assertNull(AccountRoute.lookup(key));
+            assertEquals("connecting", call("routeState", 130, key));
+            String label = content(page);
+            assertTrue(label.contains("正在连接") || label.contains("Connecting"));
+            observeTarget("starting", 130, 1);
+        } finally {
+            onEngineOpen = null;
+            release.countDown();
+        }
+        assertRestored(130, key);
+        observeTarget("recovered", 130, 15015);
+    }
+
+    @Test public void fullRecoveryQueueDoesNotStrandAnAccountOrRestoreAStaleChoice() throws Exception {
+        load();
+        String key = bind(181, "AUTO", "");
+        String cancelled = bind(182, "AUTO", "");
+        java.util.concurrent.ThreadPoolExecutor executor = ReflectionHelpers.getStaticField(Class.forName(API), "recovery");
+        java.util.concurrent.RejectedExecutionHandler original = executor.getRejectedExecutionHandler();
+        Set<?> active = ReflectionHelpers.getStaticField(Class.forName(API), "restoring");
+        java.util.concurrent.CountDownLatch rejected = new java.util.concurrent.CountDownLatch(2);
+        Set<String> refused = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        java.util.concurrent.CountDownLatch release = holdRecovery(true);
+        try {
+            executor.setRejectedExecutionHandler((job, pool) -> {
+                for (String attempt : List.of("181/" + key, "182/" + cancelled)) {
+                    if (active.contains(attempt) && refused.add(attempt)) rejected.countDown();
+                }
+                original.rejectedExecution(job, pool);
+            });
+            exitEngine(key);
+            exitEngine(cancelled);
+            assertTrue(rejected.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            assertNull(AccountRoute.lookup(key));
+            observeTarget("rejected", 181, 1);
+            observeTarget("rejectedBeforeCancel", 182, 1);
+            AccountRoute.cancel(182);
+        } finally {
+            executor.setRejectedExecutionHandler(original);
+            release.countDown();
+        }
+        assertRestored(181, key);
+        observeTarget("rescheduled", 181, 15015);
+        assertTrue(AccountRoute.follows(182));
+        assertNull(AccountRoute.lookup(cancelled));
+    }
+
+    @Test public void repeatedEngineCrashesStopUntilManualRetest() throws Exception {
+        load();
+        String key = bind(183, "AUTO", "");
+        for (int i = 0; i < 3; i++) {
+            exitEngine(key);
+            assertRestored(183, key);
+        }
+        exitEngine(key);
+        Thread.sleep(1250);
+        assertNull(AccountRoute.lookup(key));
+        assertEquals(key, AccountRoute.choice(183));
+        assertFalse(NativeBoundary.seen.get(183).contains(":1080"));
+        call("retest");
+        assertRestored(183, key);
+    }
+
+
+    private final List<UserConfig> activatedForPool = new ArrayList<>();
+
+    private void activateForPool(int slot) {
+        AccountRoute.signedIn(slot);
+        UserConfig config = UserConfig.getInstance(slot);
+        org.telegram.tgnet.TLRPC.TL_user user = new org.telegram.tgnet.TLRPC.TL_user();
+        user.id = slot;
+        activatedForPool.add(config);
+        activate(config, user);
+        ReflectionHelpers.setField(ConnectionsManager.getInstance(slot), "connectionState",
+                ConnectionsManager.ConnectionStateConnected);
+    }
+
+    @org.junit.After public void clearActivatedForPool() {
+        for (UserConfig config : activatedForPool) {
+            int slot = ReflectionHelpers.getField(config, "currentAccount");
+            ReflectionHelpers.setField(ConnectionsManager.getInstance(slot), "connectionState",
+                    ConnectionsManager.ConnectionStateConnecting);
+            ReflectionHelpers.setField(config, "currentUser", null);
+        }
+    }
+
+    @Test public void loginNeverMovesToAnotherExit() throws Exception {
+        load();
+        String key = bind(190, "AUTO", "");
+        ms.put("one.example", -1);
+        call("retest");
+        call("retest");
+        assertNull(AccountRoute.lookup(key));
+        assertEquals(key, AccountRoute.choice(190));
+        assertFalse(NativeBoundary.seen.get(190).contains("127.0.0.1:15025"));
+        assertFalse(NativeBoundary.seen.get(190).contains(":1080"));
+    }
+
+    @Test public void fixedExitNeverMoves() throws Exception {
+        load();
+        String key = bind(191, "NODE", (String) call("nodeId", 0));
+        activateForPool(191);
+        ms.put("one.example", -1);
+        call("reconnect", 191, key);
+        call("reconnect", 191, key);
+        assertNull(AccountRoute.lookup(key));
+        assertFalse(NativeBoundary.seen.get(191).contains("127.0.0.1:15025"));
+        assertFalse(NativeBoundary.seen.get(191).contains(":1080"));
+        ms.put("one.example", 15);
+        call("retest");
+        assertEquals(15015, AccountRoute.lookup(key).getPort());
+    }
+
+    @Test public void consecutiveFailuresAndCooldownAreAccountScoped() throws Exception {
+        load();
+        String key = bind(192, "AUTO", "");
+        activateForPool(192);
+        ms.put("one.example", -1);
+        call("retest");
+        assertNull(AccountRoute.lookup(key));
+        observeTarget("firstFailure", 192, 1);
+        ms.put("one.example", 15);
+        call("retest");
+        assertEquals(15015, AccountRoute.lookup(key).getPort());
+        ms.put("one.example", -1);
+        call("retest");
+        assertNull(AccountRoute.lookup(key));
+        java.util.concurrent.atomic.AtomicBoolean switching = new java.util.concurrent.atomic.AtomicBoolean();
+        onEngineOpen = () -> {
+            try { assertEquals("switching", call("routeState", 192, key)); }
+            catch (Exception error) { throw new AssertionError(error); }
+            observeTarget("switching", 192, 1);
+            switching.set(true);
+        };
+        try { call("retest"); }
+        finally { onEngineOpen = null; }
+        assertTrue(switching.get());
+        assertEquals(15025, AccountRoute.lookup(key).getPort());
+        observeTarget("switched", 192, 15025);
+        ms.put("one.example", 15);
+        ms.put("two.example", -1);
+        call("retest");
+        call("retest");
+        assertNull(AccountRoute.lookup(key));
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(61));
+        call("retest");
+        assertEquals(15015, AccountRoute.lookup(key).getPort());
+        assertFalse(NativeBoundary.seen.get(192).contains("127.0.0.1:15035"));
+        assertFalse(NativeBoundary.seen.get(192).contains(":1080"));
+    }
+
+    @Test public void loginImportPreselectsWithoutConnecting() throws Exception {
+        call("load");
+        AccountProxyActivity login = new AccountProxyActivity(193, true);
+        java.util.function.Consumer<String> picked = key -> ReflectionHelpers.callInstanceMethod(login, "poolChosen",
+                ReflectionHelpers.ClassParameter.from(String.class, key));
+        Class<?> type = Class.forName("org.telegram.ui.AirportPoolActivity");
+        Object page;
+        try {
+            Method factory = type.getDeclaredMethod("forLogin", int.class, java.util.function.Consumer.class);
+            factory.setAccessible(true);
+            page = factory.invoke(null, 193, picked);
+        } catch (NoSuchMethodException beforeLoginEntry) {
+            page = type.getDeclaredConstructors()[0].newInstance(193, picked);
+        }
+        android.app.Dialog parent = new android.app.Dialog(Robolectric.buildActivity(android.app.Activity.class).setup().get());
+        ReflectionHelpers.setField(page, "parentDialog", parent);
+        parent.show();
+        android.os.Handler old = ApplicationLoader.applicationHandler;
+        ApplicationLoader.applicationHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        try {
+            Method execute = type.getDeclaredMethod("execute", String.class, String.class, android.net.Uri.class);
+            execute.setAccessible(true);
+            execute.invoke(page, "url", URL, null);
+            awaitPoolAction(page);
+            assertFalse(parent.isShowing());
+            assertTrue(content(login).contains("HK-A"));
+            assertTrue(content(login).contains("可用 3") || content(login).contains("3 available"));
+            assertTrue(NativeBoundary.seen.isEmpty());
+            assertTrue(login.prepareLogin());
+            assertEquals("127.0.0.1:15015", NativeBoundary.seen.get(193).get(0));
+        } finally {
+            parent.dismiss();
+            ApplicationLoader.applicationHandler = old;
+        }
+    }
+
+    private static void awaitPoolAction(Object page) throws Exception {
+        long end = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(4);
+        while (Boolean.TRUE.equals(ReflectionHelpers.getField(page, "busy")) && System.nanoTime() < end) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            Thread.sleep(10);
+        }
+        assertEquals(Boolean.FALSE, ReflectionHelpers.getField(page, "busy"));
+    }
+
+    @Test public void leavingPoolCancelsPendingProbes() throws Exception {
+        load();
+        Object page = poolPage();
+        java.util.concurrent.ThreadPoolExecutor checks = ReflectionHelpers.getStaticField(Class.forName(API), "checks");
+        java.util.concurrent.CountDownLatch held = new java.util.concurrent.CountDownLatch(3);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        android.os.Handler old = ApplicationLoader.applicationHandler;
+        ApplicationLoader.applicationHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        try {
+            for (int i = 0; i < 3; i++) checks.execute(() -> {
+                held.countDown();
+                try { release.await(5, java.util.concurrent.TimeUnit.SECONDS); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            });
+            assertTrue(held.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            probed.clear();
+            Method click = page.getClass().getDeclaredMethod("onClick", UItem.class, android.view.View.class,
+                    int.class, float.class, float.class);
+            click.setAccessible(true);
+            click.invoke(page, row(page, -9), null, 0, 0f, 0f);
+            long end = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+            while (checks.getQueue().isEmpty() && System.nanoTime() < end) Thread.sleep(10);
+            assertFalse(checks.getQueue().isEmpty());
+            ((org.telegram.ui.ActionBar.BaseFragment)page).onPause();
+            Thread.sleep(200);
+            release.countDown();
+            awaitPoolAction(page);
+            assertTrue(probed.isEmpty());
+        } finally { release.countDown(); ApplicationLoader.applicationHandler = old; }
+    }
+
+    @Test public void deviceOfflinePreservesMeasurementsAndRestartsOriginalFirst() throws Exception {
+        load();
+        String key = bind(194, "AUTO", "");
+        activateForPool(194);
+        android.net.ConnectivityManager manager = ApplicationLoader.applicationContext.getSystemService(android.net.ConnectivityManager.class);
+        android.net.NetworkInfo before = manager.getActiveNetworkInfo();
+        assertNotNull(before);
+        probed.clear();
+        try {
+            org.robolectric.Shadows.shadowOf(manager).setActiveNetworkInfo(null);
+            assertNull(manager.getActiveNetworkInfo());
+            ms.replaceAll((host, ms) -> -1);
+            call("retest");
+            call("retest");
+            assertTrue(probed.isEmpty());
+            assertTrue(content(poolPage()).contains("15 ms"));
+            assertEquals("offline", change(null, "scan", ""));
+            exitEngine(key);
+            Thread.sleep(350);
+            assertTrue(probed.isEmpty());
+            assertNull(AccountRoute.lookup(key));
+        } finally {
+            ms.put("one.example", 15);
+            ms.put("two.example", 1);
+            org.robolectric.Shadows.shadowOf(manager).setActiveNetworkInfo(before);
+        }
+        assertRestored(194, key);
+        assertFalse(NativeBoundary.seen.get(194).contains("127.0.0.1:15001"));
+    }
+
+
+    @Test public void filePickerRejectsReusedSlotAndAllowsFreshSelection() throws Exception {
+        load();
+        byte[] original = saved.clone();
+        UserConfig config = UserConfig.getInstance(130);
+        Object previous = ReflectionHelpers.getField(config, "currentUser");
+        org.telegram.tgnet.TLRPC.TL_user first = new org.telegram.tgnet.TLRPC.TL_user();
+        org.telegram.tgnet.TLRPC.TL_user second = new org.telegram.tgnet.TLRPC.TL_user();
+        first.id = 130;
+        second.id = 131;
+        android.os.Handler old = ApplicationLoader.applicationHandler;
+        ApplicationLoader.applicationHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        try {
+            ReflectionHelpers.setField(config, "currentUser", first);
+            org.telegram.ui.ActionBar.BaseFragment page = (org.telegram.ui.ActionBar.BaseFragment) poolPage();
+            Method begin = page.getClass().getDeclaredMethod("beginImport", int.class, call("snapshot").getClass());
+            begin.setAccessible(true);
+            android.net.Uri uri = android.net.Uri.parse("content://pool.invalid/synthetic.txt");
+            for (boolean reuse : new boolean[]{true, false}) {
+                java.io.ByteArrayInputStream stream = new java.io.ByteArrayInputStream(
+                        FIRST.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                org.robolectric.Shadows.shadowOf(ApplicationLoader.applicationContext.getContentResolver())
+                        .registerInputStream(uri, stream);
+                int unread = stream.available();
+                begin.invoke(page, row(page, -3).id, call("snapshot"));
+                assertEquals(Boolean.TRUE, ReflectionHelpers.getField(page, "picking"));
+                page.onPause();
+                if (reuse) ReflectionHelpers.setField(config, "currentUser", second);
+                page.onActivityResultFragment(27041, android.app.Activity.RESULT_OK, new android.content.Intent().setData(uri));
+                awaitPoolAction(page);
+                assertEquals(Boolean.FALSE, ReflectionHelpers.getField(page, "picking"));
+                assertNull(ReflectionHelpers.getField(page, "fileTarget"));
+                if (reuse) {
+                    assertTrue("换人后旧文件不能替换原池", Arrays.equals(original, saved));
+                    assertEquals("换人后不能读取旧文件", unread, stream.available());
+                } else {
+                    assertEquals(0, stream.available());
+                    Object pool = call("snapshot");
+                    assertFalse(pool.getClass().getField("remote").getBoolean(pool));
+                    assertEquals(1, ((List<?>) pool.getClass().getField("rows").get(pool)).size());
+                }
+                page.onResume();
+                awaitPoolAction(page);
+            }
+        } finally {
+            ReflectionHelpers.setField(config, "currentUser", previous);
+            ApplicationLoader.applicationHandler = old;
+        }
+    }
+
+    @Test public void oldScanCannotRevokeRebuiltOrNewlySharedExit() throws Exception {
+        load();
+        String key = bind(195, "AUTO", "");
+        activateForPool(195);
+        long before = (long) call("callGeneration", 195);
+        assertTrue(before > 0);
+        java.util.concurrent.ThreadPoolExecutor checks = ReflectionHelpers.getStaticField(Class.forName(API), "checks");
+        java.util.concurrent.ExecutorService network = ReflectionHelpers.getStaticField(Class.forName(API), "network");
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(checks.getCorePoolSize());
+        String shared;
+        long rebuilt, added;
+        java.util.concurrent.Future<?> scan;
+        try {
+            for (int i = 0; i < checks.getCorePoolSize(); i++) checks.execute(() -> {
+                entered.countDown();
+                try { release.await(); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            });
+            assertTrue(entered.await(3, java.util.concurrent.TimeUnit.SECONDS));
+            assertTrue(checks.getQueue().isEmpty());
+            scan = network.submit(() -> call("retest"));
+            for (int i = 0; i < 200 && checks.getQueue().isEmpty(); i++) Thread.sleep(5);
+            assertFalse(checks.getQueue().isEmpty());
+            // 等旧轮测速排队后再重建同一入口，并让另一个账号固定使用同一节点。
+            call("reconnect", 195, key);
+            shared = bind(196, "NODE", (String) call("nodeId", 0));
+            activateForPool(196);
+            rebuilt = (long) call("callGeneration", 195);
+            added = (long) call("callGeneration", 196);
+            assertTrue(rebuilt > 0 && rebuilt != before && added > 0);
+            probed.clear();
+            ms.put("one.example", -1);
+        } finally { release.countDown(); }
+        scan.get(5, java.util.concurrent.TimeUnit.SECONDS);
+        assertTrue(probed.contains("one.example"));
+        assertEquals(added, call("callGeneration", 196));
+        assertEquals(rebuilt, call("callGeneration", 195));
+        assertEquals(15015, AccountRoute.lookup(shared).getPort());
+        assertEquals(15015, AccountRoute.lookup(key).getPort());
+        // 新一轮第一次失败仍应停住，旧轮失败不能计入连续两次。
+        call("retest");
+        assertNull(AccountRoute.lookup(key));
+        assertNull(AccountRoute.lookup(shared));
+        assertFalse(NativeBoundary.seen.get(195).contains("127.0.0.1:15025"));
+        assertFalse(NativeBoundary.seen.get(195).contains(":1080"));
+        assertFalse(NativeBoundary.seen.get(196).contains(":1080"));
+    }
+
+    @Test public void oversizedStructureOffersPlainAdvice() throws Exception {
+        load();
+        Object page = poolPage();
+        Method execute = page.getClass().getDeclaredMethod("execute", String.class, String.class, android.net.Uri.class);
+        execute.setAccessible(true);
+        android.os.Handler old = ApplicationLoader.applicationHandler;
+        ApplicationLoader.applicationHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        android.content.res.Configuration config = android.content.res.Resources.getSystem().getConfiguration();
+        Locale prior = config.locale;
+        try {
+            execute.invoke(page, "text", FIRST + "\ntuic://fake", null);
+            awaitPoolAction(page);
+            assertTrue(content(page).contains("TUIC × 1"));
+            byte[] original = saved.clone();
+            String nested = "{\"outbounds\":[" + "[".repeat(80) + "null" + "]".repeat(80) + "]}";
+            execute.invoke(page, "text", nested, null);
+            awaitPoolAction(page);
+            assertArrayEquals(original, saved);
+            for (Locale locale : List.of(Locale.SIMPLIFIED_CHINESE, Locale.ENGLISH)) {
+                config.locale = locale;
+                String text = content(page);
+                assertTrue(text.contains(locale == Locale.ENGLISH ? "too complex" : "结构太复杂"));
+                assertTrue(text.contains(locale == Locale.ENGLISH ? "smaller" : "精简"));
+            }
+        } finally {
+            config.locale = prior;
+            ApplicationLoader.applicationHandler = old;
+        }
+    }
+
+    private void recoveryWithScreen(boolean awake, boolean locked) throws Exception {
+        load();
+        String key = bind(157, "AUTO", "");
+        activateForPool(157);
+        android.os.PowerManager power = ApplicationLoader.applicationContext.getSystemService(android.os.PowerManager.class);
+        android.app.KeyguardManager guard = ApplicationLoader.applicationContext.getSystemService(android.app.KeyguardManager.class);
+        boolean original = power.isInteractive(), originalLock = guard.isKeyguardLocked();
+        try {
+            org.robolectric.Shadows.shadowOf(power).setIsInteractive(awake);
+            org.robolectric.Shadows.shadowOf(guard).setKeyguardLocked(locked);
+            assertEquals(awake, power.isInteractive());
+            assertEquals(locked, guard.isKeyguardLocked());
+            Map<String,?> live = ReflectionHelpers.getStaticField(Class.forName(API), "live");
+            call("checkConnection", 157, key, live.get(key), false, ConnectionsManager.ConnectionStateConnectingToProxy);
+            assertNull(AccountRoute.lookup(key));
+            call("reconnect", 157, key);
+            assertEquals(15015, AccountRoute.lookup(key).getPort());
+            probed.clear();
+            try {
+                call("checkConnection", 157, key, live.get(key), false, ConnectionsManager.ConnectionStateConnectingToProxy);
+            } catch (java.io.IOException interrupted) {
+                throw new AssertionError("同地区线路恢复被中断", interrupted);
+            }
+            assertNotNull("第二次失败后没有恢复同地区线路", AccountRoute.lookup(key));
+            assertEquals(15025, AccountRoute.lookup(key).getPort());
+            assertEquals("connected", call("routeState", 157, key));
+            assertTrue(probed.size() == 1 && probed.contains("two.example"));
+            assertTrue(NativeBoundary.seen.get(157).stream().allMatch(target -> target.startsWith("127.0.0.1:")));
+        } finally {
+            org.robolectric.Shadows.shadowOf(power).setIsInteractive(original);
+            org.robolectric.Shadows.shadowOf(guard).setKeyguardLocked(originalLock);
+        }
+    }
+
+    @Test public void optScreenOffRecovery() throws Exception { recoveryWithScreen(false, false); }
+    @Test public void optLockedRecovery() throws Exception { recoveryWithScreen(true, true); }
+    @Test public void optAwakeRecovery() throws Exception { recoveryWithScreen(true, false); }
+
+    @Test public void optRoutineStaysSuspended() throws Exception {
+        load();
+        android.os.PowerManager power = ApplicationLoader.applicationContext.getSystemService(android.os.PowerManager.class);
+        boolean original = power.isInteractive();
+        probed.clear();
+        try {
+            org.robolectric.Shadows.shadowOf(power).setIsInteractive(false);
+            assertEquals("changed", change(null, "scan", ""));
+            Object ticket = Class.forName(API + "$ProbeTicket").getConstructor(int.class).newInstance(178);
+            assertEquals("changed", change(null, "scan", "", ticket));
+            assertTrue(probed.isEmpty());
+        } finally {
+            org.robolectric.Shadows.shadowOf(power).setIsInteractive(original);
+        }
+    }
+
+    @Test public void optStoppedRouteAllowsManualRetry() throws Exception {
+        load();
+        String key = bind(130, "AUTO", "");
+        activateForPool(130);
+        ms.put("one.example", -1);
+        ms.put("two.example", -1);
+        call("reconnect", 130, key);
+        call("reconnect", 130, key);
+        assertEquals("unavailable", call("routeState", 130, key));
+        assertNull(AccountRoute.lookup(key));
+        assertTrue(content(poolPage()).contains(AirportPoolActivity.stateLabel("unavailable")));
+        observeTarget("stopped", 130, 1);
+        ms.put("one.example", 15);
+        call("retest");
+        assertEquals(15015, AccountRoute.lookup(key).getPort());
+        assertEquals("connected", call("routeState", 130, key));
+    }
+
+    @Test public void optOfflineDuringRecoveryRetriesOriginal() throws Exception {
+        load();
+        String key = bind(159, "AUTO", "");
+        activateForPool(159);
+        ms.put("one.example", -1);
+        call("reconnect", 159, key);
+        android.net.ConnectivityManager network = ApplicationLoader.applicationContext.getSystemService(android.net.ConnectivityManager.class);
+        android.net.NetworkInfo before = network.getActiveNetworkInfo();
+        java.util.concurrent.atomic.AtomicInteger opened = new java.util.concurrent.atomic.AtomicInteger();
+        try {
+            onEngineOpen = () -> {
+                if (opened.incrementAndGet() == 2) {
+                    org.robolectric.Shadows.shadowOf(network).setActiveNetworkInfo(null);
+                    ms.put("two.example", -1);
+                }
+            };
+            call("reconnect", 159, key);
+            assertEquals(2, opened.get());
+            assertNull(AccountRoute.lookup(key));
+            assertEquals("offline", call("routeState", 159, key));
+            Thread.sleep(3300); // 等过 1 秒和 2 秒这两次检查，进入最长间隔。
+            assertEquals("offline", call("routeState", 159, key));
+            assertEquals(2, opened.get());
+        } finally {
+            onEngineOpen = null;
+            ms.put("one.example", 15);
+            org.robolectric.Shadows.shadowOf(network).setActiveNetworkInfo(before);
+        }
+        long start = System.nanoTime();
+        while (AccountRoute.lookup(key) == null && System.nanoTime() - start < 5_000_000_000L) Thread.sleep(10);
+        assertNotNull("联网后 5 秒内未恢复", AccountRoute.lookup(key));
+        assertTrue(System.nanoTime() - start < 5_000_000_000L);
+        assertRestored(159, key);
+    }
+
+    @Test public void optRecoveryHonorsManualReselection() throws Exception {
+        load();
+        String key = bind(161, "AUTO", "");
+        activateForPool(161);
+        ms.put("one.example", -1);
+        call("reconnect", 161, key);
+        String replacement = (String) call("prepare", 161, "NODE", call("nodeId", 2));
+        java.util.concurrent.atomic.AtomicInteger opened = new java.util.concurrent.atomic.AtomicInteger();
+        try {
+            onEngineOpen = () -> {
+                if (opened.incrementAndGet() == 2) AccountRoute.select(161, replacement, false);
+            };
+            call("reconnect", 161, key);
+        } catch (java.io.IOException stale) {
+            assertEquals("Obsolete", stale.getClass().getSimpleName());
+        } finally {
+            onEngineOpen = null;
+        }
+        assertEquals(2, opened.get());
+        assertTrue(replacement.equals(AccountRoute.choice(161)));
+        assertNull(AccountRoute.lookup(key));
+        assertNotNull(AccountRoute.lookup(replacement));
+        assertFalse(NativeBoundary.seen.get(161).contains("127.0.0.1:15025"));
+    }
+
+    @Test public void optBusyPool() throws Exception {
+        load();
+        AirportPoolActivity pool = (AirportPoolActivity) poolPage();
+        for (boolean busy : new boolean[]{false, true, false}) {
+            ReflectionHelpers.setField(pool, "busy", busy);
+            for (int id : new int[]{-1, -2, -3, -4, -5, -6, -7, -8, -9, -11, 1}) {
+                assertEquals("机场行可用性与处理状态不一致", !busy, row(pool, id).enabled);
+            }
+            assertTrue(row(pool, -10).enabled);
+            pool.onClick(row(pool, -10), null, 0, 0, 0);
+            assertTrue(content(pool).contains("sing-box JSON"));
+            pool.onClick(row(pool, -10), null, 0, 0, 0);
+            assertFalse(content(pool).contains("sing-box JSON"));
+        }
+    }
+
+    @Test public void optBusyLogin() throws Exception {
+        load();
+        AccountProxyActivity login = new AccountProxyActivity(168, true);
+        login.onClick(row(login, -4), null, 0, 0, 0);
+        for (boolean busy : new boolean[]{false, true, false}) {
+            ReflectionHelpers.setField(login, "choosingPool", busy);
+            for (int id : new int[]{-4, -5, -6, -1, -2, -3, -27040, -27041})
+                assertEquals("挑选中仍显示可操作", !busy, row(login, id).enabled);
+        }
+    }
+
+    @Test public void optEmptyHint() throws Exception {
+        call("load");
+        android.content.res.Configuration config = android.content.res.Resources.getSystem().getConfiguration();
+        Locale prior = config.locale;
+        try {
+            AccountProxyActivity login = new AccountProxyActivity(168, true);
+            login.onClick(row(login, -4), null, 0, 0, 0);
+            for (Locale locale : List.of(Locale.SIMPLIFIED_CHINESE, Locale.ENGLISH)) {
+                config.locale = locale;
+                String hint = locale == Locale.ENGLISH ? "Import a server list before choosing automatically." : "先导入机场，再自动选择";
+                assertTrue("空机场页缺少导入提示", content(poolPage()).contains(hint));
+                assertTrue("登录空池缺少导入提示", content(login).contains(hint));
+                assertTrue(rows(login).stream().noneMatch(item -> item.id == -27041));
+            }
+            load();
+            assertFalse(content(poolPage()).contains("Import a server list before choosing automatically."));
+            assertFalse(content(login).contains("Import a server list before choosing automatically."));
+            assertTrue(row(login, -27041).enabled);
+        } finally {
+            config.locale = prior;
+        }
+    }
+
+    @Test public void optLocalImportAndRegionRulesSurviveBusy() throws Exception {
+        call("replace", LIST, "", "");
+        AirportPoolActivity pool = (AirportPoolActivity) poolPage();
+        pool.onClick(row(pool, -8), null, 0, 0, 0);
+        assertTrue(row(pool, -8).checked);
+        for (boolean busy : new boolean[]{false, true, false}) {
+            ReflectionHelpers.setField(pool, "busy", busy);
+            assertFalse(row(pool, -4).enabled);
+            assertFalse(row(pool, -5).enabled);
+            assertTrue(row(pool, 1).object instanceof String);
+            assertEquals(!busy, row(pool, 1).enabled);
+            if (busy) {
+                pool.onClick(row(pool, -7), null, 0, 0, 0);
+                assertTrue(row(pool, -8).checked);
+            }
+        }
+    }
+}

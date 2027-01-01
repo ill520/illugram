@@ -1,0 +1,210 @@
+crate	version	repository	revision	directory
+adler2	2.0.1	https://github.com/oyvindln/adler2	89a031a0f42eeff31c70dc598b398cbf31f1680f	
+aead	0.5.2	https://github.com/RustCrypto/traits	1ae238c527c204dd9590e3abc406cfbb342d46ea	aead
+aes	0.8.4	https://github.com/RustCrypto/block-ciphers	f2dbee516b4d0cf4cb4f3045d09e35b5fd80087b	aes
+android_system_properties	0.1.6	https://github.com/nical/android_system_properties	f859a346ba256d92ef047e7a49d6a2f59972257b	
+anyhow	1.0.102	https://github.com/dtolnay/anyhow	5c657b32522023a9f7ef883fb08582fd8e656b1a	
+arrayvec	0.7.8	https://github.com/bluss/arrayvec	0cb664cf505844348538230479b0040b44f3faf1	
+askama	0.16.0	https://github.com/askama-rs/askama	229e8bbd1682a51b073e4eceed2186511c4d670a	askama
+askama_derive	0.16.0	https://github.com/askama-rs/askama	229e8bbd1682a51b073e4eceed2186511c4d670a	askama_derive
+askama_macros	0.16.0	https://github.com/askama-rs/askama	229e8bbd1682a51b073e4eceed2186511c4d670a	askama_macros
+askama_parser	0.16.0	https://github.com/askama-rs/askama	229e8bbd1682a51b073e4eceed2186511c4d670a	askama_parser
+async-trait	0.1.89	https://github.com/dtolnay/async-trait	a7e91e98a5d2de2ceae52d9459eed309939a98bf	
+autocfg	1.5.1	https://github.com/cuviper/autocfg	2799b09c24e6632f8e653c5cd8fc303e85a906ba	
+base64	0.22.1	https://github.com/marshallpierce/rust-base64	e14400697453bcc85997119b874bc03d9601d0af	
+base64ct	1.8.3	https://github.com/RustCrypto/formats	9adf88fe3e6e0fb9f8cf20b54747aff67a3eca6e	base64ct
+basic-toml	0.1.10	https://github.com/dtolnay/basic-toml	c54c9bd3ade1a609f5da6e31cf6ee72d6c7552fb	
+bitflags	2.13.1	https://github.com/bitflags/bitflags	f92a2921b41644b02ca5d50a6ace542e309e6a6f	
+bitstream-io	4.10.0	https://github.com/tuffy/bitstream-io	0ca4d892293fec631837dccc19b812816993e4c0	
+bitvec	1.1.1	https://github.com/bitvecto-rs/bitvec	f90d81cac0eb1dfa24be848405d64f3a321b2502	
+block-buffer	0.10.4	https://github.com/RustCrypto/utils	6d35952d3d3b124bc1049ad6fb406b42b1ce4bfe	block-buffer
+bnum	0.12.1	https://github.com/isaacholt100/bnum	06b76ff037d647b388c67f8d4a75e80feccee460	
+bytes	1.12.1	https://github.com/tokio-rs/bytes	76c0fbb54ed4336caf9d2311658a2f4a5627c21d	
+camino	1.2.5	https://github.com/camino-rs/camino	0b8668c4774a8058244cb98621e5a7f4f0bc49a3	
+cargo-platform	0.3.2	https://github.com/rust-lang/cargo	344c4567c634a25837e3c3476aac08af84cf9203	crates/cargo-platform
+cargo_metadata	0.23.1	https://github.com/oli-obk/cargo_metadata	c08e66cdf534313085ef810ce6f2e0df8a83fc50	
+cc	1.4.2	https://github.com/rust-lang/cc-rs	a91e05ec40f26d4637d4bff9e9764221d0a59dd8	
+cfg-if	1.0.4	https://github.com/rust-lang/cfg-if	3510ca6abea34cbbc702509a4e50ea9709925eda	
+chrono	0.4.45	https://github.com/chronotope/chrono	170338250e836976a211e64728ec956e45e78a39	
+cipher	0.4.4	https://github.com/RustCrypto/traits	0af93f6076a76757c65cb2ef6f6abd9756440478	cipher
+const-oid	0.9.6	https://github.com/RustCrypto/formats/tree/master/const-oid	4432bcc0b2b721865740517e609e166e01726ccc	const-oid
+convert_case	0.11.0	https://github.com/rutrum/convert-case	3ca58fcf557f6a42576c7b63e0780f4cf823c40a	
+cpufeatures	0.2.17	https://github.com/RustCrypto/utils	9d92d5e95ab4c07c5d8bfd024bf2a17e96d20feb	cpufeatures
+crc	3.4.0	https://github.com/mrhooray/crc-rs.git	2c8fd9615d620b5a5f8c9556b79a4ca173d6d401	
+crc-catalog	2.5.0	https://github.com/akhilles/crc-catalog.git	ed4ad631f22b05055c21a3a4127eb7cf6d75bb62	
+crc32fast	1.5.2	https://github.com/srijs/rust-crc32fast	7eb0b8a2c9b246d27dc4cb5a53d3fc3b43a4bb83	
+crypto-common	0.1.7	https://github.com/RustCrypto/traits	66a997ccf5776ce873da5a48e2885a9908e940f6	crypto-common
+crypto_box	0.9.1	https://github.com/RustCrypto/nacl-compat/tree/master/crypto_box	91078b60b1cacf674885c1dc86bd00b97adaf828	crypto_box
+crypto_secretbox	0.1.1	https://github.com/RustCrypto/nacl-compat/tree/master/crypto_secretbox	0324a1ed7ef3fdf5d53f35b6cae6f7ff2429e27a	crypto_secretbox
+curve25519-dalek	4.1.3	https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek	5312a0311ec40df95be953eacfa8a11b9a34bc54	curve25519-dalek
+curve25519-dalek-derive	0.1.1	https://github.com/dalek-cryptography/curve25519-dalek	72761ca6b4772af985f969db53faf7accbad9b36	curve25519-dalek-derive
+deluxe	0.5.0	https://github.com/jf2048/deluxe.git	550c8ea2831f7104bf3c457db1ea9513c2fa1c31	
+deluxe-core	0.5.0	https://github.com/jf2048/deluxe.git	550c8ea2831f7104bf3c457db1ea9513c2fa1c31	core
+deluxe-macros	0.5.0	https://github.com/jf2048/deluxe.git	550c8ea2831f7104bf3c457db1ea9513c2fa1c31	macros
+der	0.7.10	https://github.com/RustCrypto/formats/tree/master/der	b7a60edfc7cb0d657e6b3d7b4f7fb0ceeed2e4e6	der
+digest	0.10.7	https://github.com/RustCrypto/traits	344389411fd9718a0742435152e933a9e71461ee	digest
+displaydoc	0.2.7	https://github.com/yaahc/displaydoc	20016487354a96b22a7b97974483ae4f51a1bddc	
+ed25519	2.2.3	https://github.com/RustCrypto/signatures/tree/master/ed25519	07b095c32a3527ee47da5c4878bf203557b36e5e	ed25519
+ed25519-dalek	2.2.0	https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek	8016d6d9b9cdbaa681f24147e0b9377cc8cef934	ed25519-dalek
+equivalent	1.0.2	https://github.com/indexmap-rs/equivalent	44cdd44f8b8ebb5f9ae096c7550a5e74ffb7d6ae	
+errno	0.3.14	https://github.com/lambda-fairy/rust-errno	ffc03bfb9eb491013567115e6eea560948cd9e52	
+fastnum	0.7.4	https://github.com/neogenie/fastnum	ac474a1c993d9fc35f53233d6b04b8b46738f361	
+fastrand	2.5.0	https://github.com/smol-rs/fastrand	7a1cc2c69ebde6cb3442809213db3fe19a2cb0ba	
+fiat-crypto	0.2.9	https://github.com/mit-plv/fiat-crypto	b739724dcf585c4d85356a7772c7917db4b575f9	fiat-rust
+find-msvc-tools	0.1.10	https://github.com/rust-lang/cc-rs	b27570c6644e4f5a43ea4561878a80ea334c5a14	find-msvc-tools
+flate2	1.1.10	https://github.com/rust-lang/flate2-rs	ed93d4fc60eaf876c6aded741bf992d524551930	
+form_urlencoded	1.2.2	https://github.com/servo/rust-url	91377f48bf35011d042aa5abef9e7f2a0a625aaa	form_urlencoded
+fs-err	3.3.1	https://github.com/andrewhickman/fs-err	b125cccd5f356ee44996f48e9ff9c412e429b466	
+funty	2.0.0	https://github.com/myrrlyn/funty	25ca048375e389d703a0cefb377e32c4cc0a9dc5	
+futures	0.3.31	https://github.com/rust-lang/futures-rs	1e052816b09890925cfdfcbe8d390cdaae5e4c38	futures
+futures-channel	0.3.34	https://github.com/rust-lang/futures-rs	705e6b5c0f06535b1aac1cb1989a172b3d45be8c	futures-channel
+futures-core	0.3.34	https://github.com/rust-lang/futures-rs	705e6b5c0f06535b1aac1cb1989a172b3d45be8c	futures-core
+futures-executor	0.3.34	https://github.com/rust-lang/futures-rs	705e6b5c0f06535b1aac1cb1989a172b3d45be8c	futures-executor
+futures-io	0.3.34	https://github.com/rust-lang/futures-rs	705e6b5c0f06535b1aac1cb1989a172b3d45be8c	futures-io
+futures-macro	0.3.34	https://github.com/rust-lang/futures-rs	705e6b5c0f06535b1aac1cb1989a172b3d45be8c	futures-macro
+futures-sink	0.3.34	https://github.com/rust-lang/futures-rs	705e6b5c0f06535b1aac1cb1989a172b3d45be8c	futures-sink
+futures-task	0.3.34	https://github.com/rust-lang/futures-rs	705e6b5c0f06535b1aac1cb1989a172b3d45be8c	futures-task
+futures-util	0.3.34	https://github.com/rust-lang/futures-rs	705e6b5c0f06535b1aac1cb1989a172b3d45be8c	futures-util
+generic-array	0.14.7	https://github.com/fizyk20/generic-array.git	1397d2bb40c406901b7827161b73b34b056cbe3a	
+getrandom	0.2.17	https://github.com/rust-random/getrandom	b625985d852600a3eeb68556811e59e7c9a6a098	
+getrandom	0.3.4	https://github.com/rust-random/getrandom	38e4ad38309a85b56eef4fc759535ccfc322ba9a	
+getrandom	0.4.3	https://github.com/rust-random/getrandom	5e7cd5733536844a9856dc7259bd4696bbe5e3ae	
+glob	0.3.4	https://github.com/rust-lang/glob	cfa2a58f2e44373573f657ec25b3621e44714dee	
+goblin	0.8.2	https://github.com/m4b/goblin	8b9695fa490f30978a4052c9e2701a7bd7099642	
+hashbrown	0.17.1	https://github.com/rust-lang/hashbrown	c62a63a61b7caf2de8f9ecb7b06a66b0ab6bdf3d	
+heck	0.4.1	https://github.com/withoutboats/heck	76a8274f948fbe3551413dc09026b733aca71995	
+heck	0.5.0	https://github.com/withoutboats/heck	070693322aee7c5c7fbee7c9964bf8d7d3a29c96	
+hex	0.4.3	https://github.com/KokaKiwi/rust-hex	b2b4370b5bf021b98ee7adc92233e8de3f2de792	
+hmac	0.12.1	https://github.com/RustCrypto/MACs	46797e3b44973a30edb9d7f3a3ebb41810061d90	hmac
+iana-time-zone	0.1.65	https://github.com/strawlab/iana-time-zone	3726968181ae67d95c8de2f750a95b9c703ae4c8	
+icu_collections	2.2.0	https://github.com/unicode-org/icu4x	c9fac4e625ccb2c6a7aa35079fff9709db4385ac	components/collections
+icu_locale_core	2.2.0	https://github.com/unicode-org/icu4x	c9fac4e625ccb2c6a7aa35079fff9709db4385ac	components/locale_core
+icu_normalizer	2.2.0	https://github.com/unicode-org/icu4x	c9fac4e625ccb2c6a7aa35079fff9709db4385ac	components/normalizer
+icu_normalizer_data	2.2.0	https://github.com/unicode-org/icu4x	c9fac4e625ccb2c6a7aa35079fff9709db4385ac	provider/data/normalizer
+icu_properties	2.2.0	https://github.com/unicode-org/icu4x	c9fac4e625ccb2c6a7aa35079fff9709db4385ac	components/properties
+icu_properties_data	2.2.0	https://github.com/unicode-org/icu4x	c9fac4e625ccb2c6a7aa35079fff9709db4385ac	provider/data/properties
+icu_provider	2.2.0	https://github.com/unicode-org/icu4x	c9fac4e625ccb2c6a7aa35079fff9709db4385ac	provider/core
+idna	1.1.0	https://github.com/servo/rust-url/	91377f48bf35011d042aa5abef9e7f2a0a625aaa	idna
+idna_adapter	1.2.2	https://github.com/hsivonen/idna_adapter	1d9782f32c9e29218542b4a9411a82b35ec5c8cb	
+if_chain	1.0.3	https://github.com/lambda-fairy/if_chain	f2571a3b11bc1d4073c5f056bbe0965132e44470	
+indexmap	2.14.0	https://github.com/indexmap-rs/indexmap	bcd165baeb12bdf6e57a31d9869e9839e25679c6	
+inout	0.1.4	https://github.com/RustCrypto/utils	784ff3c76c907f80363ada7dc69c1d5831d4789f	inout
+itoa	1.0.18	https://github.com/dtolnay/itoa	af77385d0daf4d0e949e81f2588be2e44f69f086	
+js-sys	0.3.104	https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/js-sys	a579ee62b631fd1fa96c7740b52a2952b07c0219	crates/js-sys
+libc	0.2.189	https://github.com/rust-lang/libc	ef0906e20828777175f65caa7e681a0ce33c559a	
+libm	0.2.16	https://github.com/rust-lang/compiler-builtins	dfd2203a4d6110820ad7bb65cafe1bf331a03a3d	libm
+linux-raw-sys	0.12.1	https://github.com/sunfishcode/linux-raw-sys	0e2918cf3e366d9c923d4ca05f169b49d826db56	
+litemap	0.8.2	https://github.com/unicode-org/icu4x	c9fac4e625ccb2c6a7aa35079fff9709db4385ac	utils/litemap
+lock_api	0.4.14	https://github.com/Amanieu/parking_lot	d7828fff7b5d6327ae608e82db45f888b344449a	lock_api
+log	0.4.33	https://github.com/rust-lang/log	f405739f3a15a3f00680c793e1e1fa7e57d26ba4	
+memchr	2.8.3	https://github.com/BurntSushi/memchr	5fdb40c054e1fff359a2f7bdf7f87a13b34b465d	
+minimal-lexical	0.2.1	https://github.com/Alexhuszagh/minimal-lexical	e997c46656ebe83e696b866bd954da1fa3f64eef	
+miniz_oxide	0.9.1	https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide	4e582392df3a739d2b0dfd2c537dc33e8942be38	miniz_oxide
+mio	1.2.2	https://github.com/tokio-rs/mio	50ee78de7497f10b941772a94625b9b6b61facba	
+no_std_io2	0.9.4	https://github.com/wcampbell0x2a/no-std-io2	68dbe54373c7d884b7a8a2e02fb0b734dbd590cc	
+nom	7.1.3	https://github.com/Geal/nom	869f8972a4383b13cf89574fda28cb7dbfd56517	
+num-bigint	0.4.8	https://github.com/rust-num/num-bigint	65330056d6c00def4c6cda78c87453f4c2a76913	
+num-integer	0.1.47	https://github.com/rust-num/num-integer	765fd9b3eb9397471d41b9f613e530f6d9d6383f	
+num-traits	0.2.19	https://github.com/rust-num/num-traits	7ec3d41d39b28190ec1d42db38021107b3951f3a	
+once_cell	1.21.4	https://github.com/matklad/once_cell	80fe900b21f6d76c1a2ed74d3343e8a3a88c46d0	
+opaque-debug	0.3.1	https://github.com/RustCrypto/utils	dd4adddf8b716bb51eb8ccb8c73e47bff1e358aa	opaque-debug
+ordered-float	2.10.1	https://github.com/reem/rust-ordered-float	6e1992ca094d93c839554e9dfeb90850b9274b98	
+parking_lot	0.12.5	https://github.com/Amanieu/parking_lot	d7828fff7b5d6327ae608e82db45f888b344449a	
+parking_lot_core	0.9.12	https://github.com/Amanieu/parking_lot	d7828fff7b5d6327ae608e82db45f888b344449a	core
+password-hash	0.5.0	https://github.com/RustCrypto/traits/tree/master/password-hash	d80228437165f30bb20a2136d39e4c2de9cae5a5	password-hash
+pbkdf2	0.12.2	https://github.com/RustCrypto/password-hashes/tree/master/pbkdf2	5af3bb038e73a9e9a1b95c7074f93ec78c66606d	pbkdf2
+percent-encoding	2.3.2	https://github.com/servo/rust-url/	91377f48bf35011d042aa5abef9e7f2a0a625aaa	percent_encoding
+pin-project-lite	0.2.17	https://github.com/taiki-e/pin-project-lite	3bdf763446aa78f90e3bdac1ef583e014832ab4c	
+pkcs8	0.10.2	https://github.com/RustCrypto/formats/tree/master/pkcs8	7736dd21389b8820dfeb396e8c4c932de93d3ddf	pkcs8
+plain	0.2.3	https://github.com/randomites/plain		
+poly1305	0.8.0	https://github.com/RustCrypto/universal-hashes	47a72962e8898fc70ab79d4ab40949efe61a23d2	poly1305
+potential_utf	0.1.5	https://github.com/unicode-org/icu4x	c9fac4e625ccb2c6a7aa35079fff9709db4385ac	utils/potential_utf
+proc-macro-crate	1.3.1	https://github.com/bkchr/proc-macro-crate	39716a71aa947ea6c038505cab720f1843689e07	
+proc-macro-crate	3.5.0	https://github.com/bkchr/proc-macro-crate	8f3d8b04539f732e09c07907f138a248c8d0eed9	
+proc-macro2	1.0.107	https://github.com/dtolnay/proc-macro2	ed8a5497669cd63db33bf24646f261b012bbbc4a	
+quote	1.0.47	https://github.com/dtolnay/quote	723dcb47d3f0ddc896e17287c8a8d3f2ea2317d5	
+radium	0.7.0	https://github.com/bitvecto-rs/radium	3f27e0d827338aee919213fd071b99819a1b9fff	
+rand_core	0.6.4	https://github.com/rust-random/rand	89a1336b934c68ddce548127c6f8afd910b35a18	rand_core
+rustc-hash	2.1.3	https://github.com/rust-lang/rustc-hash	c13e7ccca705e6255387a2ebc6dca142d6881621	
+rustc_version	0.4.1	https://github.com/djc/rustc-version-rs	eeca449cca83e24150e46739e797aa82e9142809	
+rustix	1.1.4	https://github.com/bytecodealliance/rustix	c4caf5caaa7e93828a2e4a4cdba1dd0171e45717	
+rustversion	1.0.23	https://github.com/dtolnay/rustversion	3a7c76605450b9a7299c6502a421909de9126a59	
+salsa20	0.10.2	https://github.com/RustCrypto/stream-ciphers	d5a03c09eb1a0326809d766686f51fbbd86ddb8b	salsa20
+scopeguard	1.2.0	https://github.com/bluss/scopeguard	bb988222848d39b0b9037b29da3a3a1eb05ebf4b	
+scroll	0.12.0	https://github.com/m4b/scroll	eb3bc08c1cb21a8c1c85f1a81b09fc4bb0cdcae7	
+scroll_derive	0.12.1	https://github.com/m4b/scroll	f27f2e3da2581234aa7c06cda65978ed08b7896c	scroll_derive
+semver	1.0.28	https://github.com/dtolnay/semver	7625c7aa3f0e8ba21e099d1765bcebcb72aa8816	
+serde	1.0.229	https://github.com/serde-rs/serde	7fc3b4c30c94f73a96ebd1553f2b090d928fc3a8	serde
+serde-aux	4.7.0	https://github.com/iddm/serde-aux	e34b5f86b4d9d009daee9a8673939a27365416c0	
+serde-value	0.7.0	https://github.com/arcnmx/serde-value	47190f5a90c0fee90b6e819284801fe7be1df8c3	
+serde_core	1.0.229	https://github.com/serde-rs/serde	7fc3b4c30c94f73a96ebd1553f2b090d928fc3a8	serde_core
+serde_derive	1.0.229	https://github.com/serde-rs/serde	7fc3b4c30c94f73a96ebd1553f2b090d928fc3a8	serde_derive
+serde_json	1.0.151	https://github.com/serde-rs/json	de8500740cdcabffb9734f503e4889def823cf10	
+serde_spanned	1.1.1	https://github.com/toml-rs/toml	9db8aad6eafbc62f6b9d1950117649cc41eaf695	crates/serde_spanned
+sha1	0.10.7	https://github.com/RustCrypto/hashes	0b32162344ab2bbc3749889370927ae49137d4ae	sha1
+sha2	0.10.9	https://github.com/RustCrypto/hashes	82c36a428f8d6f05f3bfccdedb243e9d1f85359d	sha2
+sha2-asm	0.6.4	https://github.com/RustCrypto/asm-hashes	8e805227e0ccee2de96c35809d9e5b2f1cb5f5f6	sha2
+shlex	2.0.1	https://github.com/comex/rust-shlex	e82b1411beb7c92871c2c078c9ab415bbcf207ef	
+signature	2.2.0	https://github.com/RustCrypto/traits/tree/master/signature	5adcd4819b380b4aaec2b57c6bf3f2239a109060	signature
+simd-adler32	0.3.10	https://github.com/mcountryman/simd-adler32	d93164f98d7fe2daf883f2e1bec82778dd26199a	
+siphasher	1.0.3	https://github.com/jedisct1/rust-siphash	451f67d73a772cba325728109bbfa247750ed076	
+slab	0.4.12	https://github.com/tokio-rs/slab	a1e4346070a48c936d808de75191dee5d01e433c	
+smallvec	1.15.2	https://github.com/servo/rust-smallvec	c469051a1ba05ef1a03dd69e14b4a5aa329e6f10	
+smawk	0.3.3	https://github.com/mgeisler/smawk	930fe5044e330bd45bdf5bee16a95b6732edcd33	
+spki	0.7.3	https://github.com/RustCrypto/formats/tree/master/spki	15ea461dc3484d48710deed932e4d3d9052c1f9b	spki
+stable_deref_trait	1.2.1	https://github.com/storyyeller/stable_deref_trait	30002b4228f7cdee309217b6bf6eee099dda0b00	
+static_assertions	1.1.0	https://github.com/nvzqz/static-assertions-rs	18bc65a094d890fe1faa5d3ccb70f12b89eabf56	
+strsim	0.10.0	https://github.com/dguo/strsim-rs	72784f07f22cab2c93512a6eebca272467b1789e	
+subtle	2.6.1	https://github.com/dalek-cryptography/subtle	5457b5448b021d1da101ababbb854e6657233943	
+syn	2.0.119	https://github.com/dtolnay/syn	3295f9e9841785ac88a5e558c884854d5fb7d67f	
+syn	3.0.3	https://github.com/dtolnay/syn	23dbaab4b0c43f56cd803894054cf366661e53b0	
+synstructure	0.13.2	https://github.com/mystor/synstructure	91ead072fa43c55f35880bd7f75a2b0eab72a04e	
+tap	1.0.1	https://github.com/myrrlyn/tap	f5315f0f5ca90ce6399daac76c1fe3ba645a4e4e	
+tempfile	3.27.0	https://github.com/Stebalien/tempfile	5c8fa12eb584931b4f1bccfde87eb72fbfa7dc61	
+textwrap	0.16.2	https://github.com/mgeisler/textwrap	4770e55af425a0cffb9ad8496599d2a1a4f5ed14	
+thiserror	2.0.17	https://github.com/dtolnay/thiserror	72ae716e6d6a7f7fdabdc394018c745b4d39ca45	
+thiserror-impl	2.0.17	https://github.com/dtolnay/thiserror	72ae716e6d6a7f7fdabdc394018c745b4d39ca45	impl
+tinystr	0.8.3	https://github.com/unicode-org/icu4x	c9fac4e625ccb2c6a7aa35079fff9709db4385ac	utils/tinystr
+toml	1.1.4+spec-1.1.0	https://github.com/toml-rs/toml	beee9fe5a93347722335e1b99a693f3216986132	crates/toml
+toml_datetime	0.6.11	https://github.com/toml-rs/toml	288161b00edc28c2102d3da449c69efbbc77a3a9	crates/toml_datetime
+toml_datetime	1.1.1+spec-1.1.0	https://github.com/toml-rs/toml	9db8aad6eafbc62f6b9d1950117649cc41eaf695	crates/toml_datetime
+toml_edit	0.19.15	https://github.com/toml-rs/toml	39eea9e3417badf01b276f3b960c57fd34cb1b35	crates/toml_edit
+toml_edit	0.25.13+spec-1.1.0	https://github.com/toml-rs/toml	eb251609a333580bf005cae27df853bb63dffdbe	crates/toml_edit
+toml_parser	1.1.3+spec-1.1.0	https://github.com/toml-rs/toml	4ec099fed591a172f82007cb2f9d605985bbecee	crates/toml_parser
+toml_writer	1.1.2+spec-1.1.0	https://github.com/toml-rs/toml	eb251609a333580bf005cae27df853bb63dffdbe	crates/toml_writer
+ton_core	0.1.4	https://github.com/ston-fi/ton-rs	05b5d175d71e3721b6b7cd8d5e46c280c679ffcf	crates/ton_core
+ton_macros	0.1.2	https://github.com/ston-fi/ton-rs	bfc45e32d3768eb07d2d01ba43f0b68be1749505	crates/ton_macros
+typenum	1.20.1	https://github.com/paholg/typenum	0db9a0f731981f29266b63586c29fa07e4477b1a	
+unicode-ident	1.0.24	https://github.com/dtolnay/unicode-ident	5b54a632702b5744a1c40ea01c127c0ac0498172	
+unicode-segmentation	1.13.3	https://github.com/unicode-rs/unicode-segmentation	66a032fd8d667bc47ac5b640b151dff3f5356d07	
+uniffi	0.32.0	https://github.com/mozilla/uniffi-rs	5c7b73906358e1a7acdc1bdc7bf5cd86fb27e44c	uniffi
+uniffi_bindgen	0.32.0	https://github.com/mozilla/uniffi-rs	5c7b73906358e1a7acdc1bdc7bf5cd86fb27e44c	uniffi_bindgen
+uniffi_core	0.32.0	https://github.com/mozilla/uniffi-rs	5c7b73906358e1a7acdc1bdc7bf5cd86fb27e44c	uniffi_core
+uniffi_internal_macros	0.32.0	https://github.com/mozilla/uniffi-rs	5c7b73906358e1a7acdc1bdc7bf5cd86fb27e44c	uniffi_internal_macros
+uniffi_macros	0.32.0	https://github.com/mozilla/uniffi-rs	5c7b73906358e1a7acdc1bdc7bf5cd86fb27e44c	uniffi_macros
+uniffi_meta	0.32.0	https://github.com/mozilla/uniffi-rs	5c7b73906358e1a7acdc1bdc7bf5cd86fb27e44c	uniffi_meta
+uniffi_pipeline	0.32.0	https://github.com/mozilla/uniffi-rs	5c7b73906358e1a7acdc1bdc7bf5cd86fb27e44c	uniffi_pipeline
+uniffi_udl	0.32.0	https://github.com/mozilla/uniffi-rs	5c7b73906358e1a7acdc1bdc7bf5cd86fb27e44c	uniffi_udl
+universal-hash	0.5.1	https://github.com/RustCrypto/traits	742af86f821d7f79e76962d302c819b14622a485	universal-hash
+url	2.5.7	https://github.com/servo/rust-url	2387efa12d3d294d488bb77ab580a21b88868fd2	url
+utf8_iter	1.0.4	https://github.com/hsivonen/utf8_iter	6b604ea2365bd535fb66eb4bfe92a9e00e333090	
+version_check	0.9.5	https://github.com/SergioBenitez/version_check	d77ef9f27cc336719b2d839d09ee6635dd22f758	
+wasm-bindgen	0.2.127	https://github.com/wasm-bindgen/wasm-bindgen	a579ee62b631fd1fa96c7740b52a2952b07c0219	
+wasm-bindgen-macro	0.2.127	https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/macro	a579ee62b631fd1fa96c7740b52a2952b07c0219	crates/macro
+wasm-bindgen-macro-support	0.2.127	https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/macro-support	a579ee62b631fd1fa96c7740b52a2952b07c0219	crates/macro-support
+wasm-bindgen-shared	0.2.127	https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/shared	a579ee62b631fd1fa96c7740b52a2952b07c0219	crates/shared
+weedle2	5.0.0	https://github.com/mozilla/uniffi-rs	d5332be35ef497255f7ce49debfd917f6a1009c7	weedle2
+winnow	0.5.40	https://github.com/winnow-rs/winnow	7613e84fe15f9f460f5c759e81d21fac31d0cde0	
+winnow	1.0.4	https://github.com/winnow-rs/winnow	7539ec0fc27144bfdcf9a68b0dbbec48bd0d5bae	
+writeable	0.6.3	https://github.com/unicode-org/icu4x	e8d5b7561cf6cc4bee35286f5d5e569100dfa79d	utils/writeable
+wyz	0.5.1	https://github.com/myrrlyn/wyz	83f076970d745dc1706b46126d5700aa072af031	
+yoke	0.8.3	https://github.com/unicode-org/icu4x	a954ec29392c0225453404cb1f6a77f0ded27089	utils/yoke
+yoke-derive	0.8.2	https://github.com/unicode-org/icu4x	c9fac4e625ccb2c6a7aa35079fff9709db4385ac	utils/yoke/derive
+zerofrom	0.1.8	https://github.com/unicode-org/icu4x	e9575f7e4b5aeddfeeb87ada5d3e715950e8233e	utils/zerofrom
+zerofrom-derive	0.1.7	https://github.com/unicode-org/icu4x	c9fac4e625ccb2c6a7aa35079fff9709db4385ac	utils/zerofrom/derive
+zeroize	1.9.0	https://github.com/RustCrypto/utils	0b715735a660a8566ccd240bf42489fe2ed98efb	zeroize
+zeroize_derive	1.5.0	https://github.com/RustCrypto/utils	1ea42bb68f560a2909c856b20aa3c62901f6305c	zeroize_derive
+zerotrie	0.2.4	https://github.com/unicode-org/icu4x	c9fac4e625ccb2c6a7aa35079fff9709db4385ac	utils/zerotrie
+zerovec	0.11.6	https://github.com/unicode-org/icu4x	c9fac4e625ccb2c6a7aa35079fff9709db4385ac	utils/zerovec
+zerovec-derive	0.11.3	https://github.com/unicode-org/icu4x	c9fac4e625ccb2c6a7aa35079fff9709db4385ac	utils/zerovec/derive
+zmij	1.0.23	https://github.com/dtolnay/zmij	7b7cc48b58028e8af7be87e94c0c1c8936f1a57c	

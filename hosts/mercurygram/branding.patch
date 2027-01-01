@@ -1,0 +1,76 @@
+diff --git a/TMessagesProj_App/src/main/res/drawable-v24/ic_launcher_background.xml b/TMessagesProj_App/src/main/res/drawable-v24/ic_launcher_background.xml
+new file mode 100644
+index 0000000..45e9da2
+--- /dev/null
++++ b/TMessagesProj_App/src/main/res/drawable-v24/ic_launcher_background.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
++<!-- Fluxgram 2026-12-26. Original artwork from preview/res/drawable/flux.xml. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="108dp" android:height="108dp"
++    android:viewportWidth="108" android:viewportHeight="108">
++    <path android:fillColor="#1484CE" android:pathData="M0,0H108V108H0Z"/>
++</vector>
+diff --git a/TMessagesProj_App/src/main/res/drawable/ic_launcher_foreground.xml b/TMessagesProj_App/src/main/res/drawable/ic_launcher_foreground.xml
+new file mode 100644
+index 0000000..595ffef
+--- /dev/null
++++ b/TMessagesProj_App/src/main/res/drawable/ic_launcher_foreground.xml
+@@ -0,0 +1,13 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
++<!-- Fluxgram 2026-12-26. Original artwork from preview/res/drawable/flux.xml. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="108dp" android:height="108dp"
++    android:viewportWidth="108" android:viewportHeight="108">
++    <group android:pivotX="36" android:pivotY="36"
++        android:scaleX="1.16" android:scaleY="1.16"
++        android:translateX="18" android:translateY="17.42">
++        <path android:fillColor="#FFFFFF" android:pathData="M17,21Q17,17 21,17H55V25H26V33H46V41H26V48L17,56Z"/>
++        <path android:fillColor="#88F1EE" android:pathData="M37,48H55V56H29Z"/>
++    </group>
++</vector>
+diff --git a/TMessagesProj_App/src/main/res/mipmap-anydpi-v24/ic_launcher.xml b/TMessagesProj_App/src/main/res/mipmap-anydpi-v24/ic_launcher.xml
+new file mode 100644
+index 0000000..eabb2bc
+--- /dev/null
++++ b/TMessagesProj_App/src/main/res/mipmap-anydpi-v24/ic_launcher.xml
+@@ -0,0 +1,9 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
++<!-- Fluxgram 2026-12-26. Original artwork from preview/res/drawable/flux.xml. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="72dp" android:height="72dp"
++    android:viewportWidth="72" android:viewportHeight="72">
++    <path android:fillColor="#1484CE" android:pathData="M17,2H55Q70,2 70,17V55Q70,70 55,70H17Q2,70 2,55V17Q2,2 17,2"/>
++    <path android:fillColor="#FFFFFF" android:pathData="M17,21Q17,17 21,17H55V25H26V33H46V41H26V48L17,56Z"/>
++    <path android:fillColor="#88F1EE" android:pathData="M37,48H55V56H29Z"/>
++</vector>
+diff --git a/TMessagesProj_App/src/main/res/mipmap-anydpi-v24/ic_launcher_round.xml b/TMessagesProj_App/src/main/res/mipmap-anydpi-v24/ic_launcher_round.xml
+new file mode 100644
+index 0000000..5c64756
+--- /dev/null
++++ b/TMessagesProj_App/src/main/res/mipmap-anydpi-v24/ic_launcher_round.xml
+@@ -0,0 +1,9 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
++<!-- Fluxgram 2026-12-26. Original artwork from preview/res/drawable/flux.xml. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="72dp" android:height="72dp"
++    android:viewportWidth="72" android:viewportHeight="72">
++    <path android:fillColor="#1484CE" android:pathData="M36,2A34,34 0,1 1,36 70A34,34 0,1 1,36 2Z"/>
++    <path android:fillColor="#FFFFFF" android:pathData="M17,21Q17,17 21,17H55V25H26V33H46V41H26V48L17,56Z"/>
++    <path android:fillColor="#88F1EE" android:pathData="M37,48H55V56H29Z"/>
++</vector>
+diff --git a/TMessagesProj_App/src/main/res/values/fluxgram_brand.xml b/TMessagesProj_App/src/main/res/values/fluxgram_brand.xml
+new file mode 100644
+index 0000000..7e7b8b6
+--- /dev/null
++++ b/TMessagesProj_App/src/main/res/values/fluxgram_brand.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
++<!-- Fluxgram 2026-12-26. Original artwork from preview/res/drawable/flux.xml. -->
++<resources>
++    <string name="AppName" translatable="false">illgram</string>
++    <string name="AppNameBeta" translatable="false">illgram</string>
++</resources>

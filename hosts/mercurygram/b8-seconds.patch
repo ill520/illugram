@@ -1,0 +1,48 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
+@@ -5995,4 +5995,7 @@
+             messageObjectToSet = null;
+             groupedMessagesToSet = null;
++        } else if (currentMessageObject != null && illgramShowSeconds != org.telegram.ui.IllgramFeatures.on("seconds")) {
++            // RecyclerView can reattach a cached bubble without rebinding it.
++            setMessageContent(currentMessageObject, currentMessagesGroup, pinnedBottom, pinnedTop, firstInChat, lastInChatList);
+         }
+         if (checkBox != null) {
+@@ -6287,4 +6290,9 @@
+         boolean groupChanged = groupedMessages != currentMessagesGroup;
+         boolean pollChanged = false;
++        final boolean showSecondPrecision = org.telegram.ui.IllgramFeatures.on("seconds");
++        if (illgramShowSeconds != showSecondPrecision) {
++            illgramShowSeconds = showSecondPrecision;
++            messageChanged = true;
++        }
+
+         if (!messageIdChanged && currentMessageObject != null) {
+@@ -15658,5 +15666,5 @@
+                 return LocaleController.formatPmEditedDate(editDate);
+             }
+-            return getString(R.string.EditedMessage) + " " + LocaleController.getInstance().getFormatterDay().format((long) (message.messageOwner.date) * 1000);
++            return getString(R.string.EditedMessage) + " " + illgramSentTime(current, message);
+         } else if (current.isSaved && current.messageOwner.fwd_from != null && (current.messageOwner.fwd_from.date != 0 || current.messageOwner.fwd_from.saved_date != 0)
+                 // A widget keeps its time alone in Saved Messages: the pill over its corner stays short.
+@@ -15668,4 +15676,18 @@
+             return LocaleController.formatSeenDate(date);
+         }
+-        return LocaleController.getInstance().getFormatterDay().format((long) (message.messageOwner.date) * 1000);
++        return illgramSentTime(current, message);
++    }
++
++    // illgram 2026-12-30. Limit the Forkgram LocaleController seconds option to sent times.
++    // forkgram/TelegramAndroid d4edc5d235bdbbfdd5533eb846faf00dd4f6309d, GPL-2.0-or-later.
++    private boolean illgramShowSeconds;
++
++    private static String illgramSentTime(MessageObject current, MessageObject message) {
++        int date = message.messageOwner.date;
++        if (date > 0 && date < 0x7ffffffe && !current.scheduled && !message.scheduled
++                && !current.messageOwner.video_processing_pending && !message.messageOwner.video_processing_pending
++                && org.telegram.ui.IllgramFeatures.on("seconds")) {
++            return LocaleController.getInstance().getFormatterDayWithSeconds().format(date * 1000L);
++        }
++        return LocaleController.getInstance().getFormatterDay().format(date * 1000L);
+     }

@@ -1,0 +1,100 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+@@ -33397,6 +33397,12 @@
+             if (options.isEmpty() && optionsView == null) {
+                 return false;
+             }
+
++            // 两项必须已经分别通过权限及自选菜单过滤；不把隐藏的详情重新加回来。
++            if (options.contains(IllgramMenuOptions.DETAILS)) {
++                IllgramMenuOptions.groupInfo(icons, items, options, OPTION_EDIT_HISTORY,
++                        org.fluxgram.ui.UiText.pick("消息信息", "Message info"));
++            }
++
+             if (scrimPopupWindow != null) {
+                 closeMenu();
+@@ -35704,4 +35710,30 @@
+     }
+
++    private void illgramMessageInfo(MessageObject message) {
++        // 复用详情等待菜单退场、核对当前账号和原消息的逻辑。选择后再次检查，不能沿用弹出时的权限。
++        illgramWhenDetailReady(message, () -> {
++            if (!IllgramMenuOptions.detailsVisible() || !mgGhost.canShowHistory(message)) {
++                BulletinFactory.of(this).createErrorBulletin(org.fluxgram.ui.UiText.pick(
++                        "消息信息已变化，请重新长按消息", "Message info changed. Hold the message again.")).show();
++                return;
++            }
++            final int[] selected = {-1};
++            AlertDialog picker = new AlertDialog.Builder(getParentActivity(), getResourceProvider())
++                    .setTitle(org.fluxgram.ui.UiText.pick("消息信息", "Message info"))
++                    .setItems(new CharSequence[]{org.fluxgram.ui.UiText.pick("消息详情", "Message details"),
++                            org.fluxgram.ui.UiText.pick("本机编辑记录", "Local edit history")}, (d, which) -> selected[0] = which)
++                    .setNegativeButton(LocaleController.getString(R.string.Cancel), null).create();
++            showDialog(picker, closed -> AndroidUtilities.runOnUIThread(() -> {
++                if (selected[0] != 0 && selected[0] != 1) return;
++                illgramWhenDetailReady(message, () -> {
++                    if (selected[0] == 0 && IllgramMenuOptions.detailsVisible()) illgramShowDetails(message);
++                    else if (selected[0] == 1 && mgGhost.canShowHistory(message)) mgGhost.showHistory(message);
++                    else BulletinFactory.of(this).createErrorBulletin(org.fluxgram.ui.UiText.pick(
++                            "此项已不可用，请重新长按消息", "Option unavailable. Hold the message again.")).show();
++                });
++            }));
++        });
++    }
++
+     // 选择器独占本次转发，取消时不会改动原生多选、转发栏或其他选择器。
+     private static final class IllgramForward {
+@@ -35877,4 +35909,8 @@
+
+     private void illgramDetails(MessageObject m) {
++        illgramWhenDetailReady(m, () -> illgramShowDetails(m));
++    }
++
++    private void illgramWhenDetailReady(MessageObject m, Runnable ready) {
+         Activity owner = getParentActivity();
+         int account = currentAccount, id = m.messageOwner == null ? 0 : m.getId();
+@@ -35894,5 +35930,5 @@
+                 return;
+             }
+-            illgramShowDetails(m);
++            ready.run();
+         };
+         // 宿主先清空菜单引用，再播放关闭动画。监听视图脱离窗口，不覆盖宿主的关闭回调。
+@@ -36045,4 +36081,7 @@
+                 break;
+             }
++            case IllgramMenuOptions.INFO:
++                illgramMessageInfo(selectedObject);
++                break;
+             case IllgramMenuOptions.DETAILS:
+                 illgramDetails(selectedObject);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/IllgramMenuOptions.java b/TMessagesProj/src/main/java/org/telegram/ui/IllgramMenuOptions.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/IllgramMenuOptions.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/IllgramMenuOptions.java
+@@ -58,3 +58,25 @@
+         return new IllgramMenuOptions(IllgramFeatures.value("menu_order", 0),
+                 IllgramFeatures.value("menu_hidden", 0));
++    }
++
++    static final int INFO = 708825;
++
++    static boolean detailsVisible() {
++        // 保存的顺序和隐藏位始终按原始十个动作编号寻址。
++        for (int i = 0; i < IDS.length; i++) {
++            if (IDS[i] == DETAILS) return (load().hidden & (1 << i)) == 0;
++        }
++        return false;
++    }
++
++    static void groupInfo(ArrayList<Integer> icons, ArrayList<CharSequence> labels,
++                          ArrayList<Integer> options, int history, CharSequence title) {
++        int details = options.indexOf(DETAILS);
++        int edits = options.indexOf(history);
++        if (details < 0 || edits < 0 || icons.size() != options.size() || labels.size() != options.size()) return;
++        options.set(details, INFO);
++        labels.set(details, title);
++        options.remove(edits);
++        labels.remove(edits);
++        icons.remove(edits);
+     }

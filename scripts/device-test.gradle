@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.StandardOpenOption
+import java.security.GeneralSecurityException
+import java.security.cert.CertificateFactory
+import javax.security.auth.x500.X500Principal
+
+// 真机测试包使用独立的 .beta 标识。ILLUGRAM_RELEASE=1 时去掉后缀和测试标记，其余加固设置相同。
+// 两种包都先用本机调试签名，正式签名由 release-sign.py 完成。
+gradle.beforeProject { project ->
+    if (project.path == ':TMessagesProj') {
+        project.pluginManager.withPlugin('com.android.library') {
+            project.extensions.getByName('androidComponents').finalizeDsl { android ->
+                def test = android.buildTypes.getByName('debug')
+                // The upstream private debug flags start file logging, a leak detector
+                // and a debug receiver. None are needed on a physical test device.
+                test.buildConfigField 'boolean', 'DEBUG_VERSION', 'false'
+                test.buildConfigField 'boolean', 'DEBUG_PRIVATE_VERSION', 'false'
+            }
+        }
+    }
+    if (project.path == ':TMessagesProj_App') {
+        project.pluginManager.withPlugin('com.android.application') {
+            project.extensions.getByName('androidComponents').finalizeDsl { android ->
+                def test = android.buildTypes.getByName('debug')
+                if (android.defaultConfig.applicationId != 'org.illugram.client' ||
+                        test.applicationIdSuffix != '.beta' || test.signingConfig?.name != 'debug') {
+                    throw new GradleException('Expected the separate illgram ARM64 test package and local test signature.')
+                }
+                def release = System.getenv('ILLUGRAM_RELEASE') == '1'
+                if (release) test.applicationIdSuffix = null
+                test.debuggable = false
+                test.jniDebuggable = false
+                def profiles = project.gradle.startParameter.initScripts.findAll { it.name == 'device-test.gradle' }
+                if (profiles.size() != 1) throw new GradleException('Pass device-test.gradle exactly once using -I.')
+                def overlay = new File(profiles.first().parentFile, release ? 'device-test/AndroidManifest-release.xml' : 'device-test/AndroidManifest.xml')
+                if (!overlay.isFile()) throw new GradleException('Missing device-test manifest overlay.')
+                def variant = android.sourceSets.maybeCreate('afatFdArm64Debug')
+                variant.manifest.srcFile overlay
+                // Only a short-lived public leaf is allowed in the test-only asset directory.
+                def path = System.getenv('ILLGRAM_TEST_ASSETS')
+                if (path && release) throw new GradleException('正式包不能加入测试证书。')
+                if (path) {
+                    def dir = new File(path).toPath().toAbsolutePath().normalize()
+                    def file = dir.resolve('illgram-test-public.der')
+                    if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS) ||
+                            dir.toFile().listFiles()?.size() != 1 ||
+                            !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+                        throw new GradleException('测试目录只能包含一份公开证书，目录和文件均不能是符号链接。')
+                    }
+                    byte[] encoded = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS).withCloseable {
+                        it.readNBytes(4097)
+                    }
+                    if (!encoded.length || encoded.length > 4096) {
+                        throw new GradleException('公开证书不能为空或超过 4096 字节。')
+                    }
+                    // Match the short-lived, self-signed server leaf from isolated_commands.py.
+                    try {
+                        def leaf = CertificateFactory.getInstance('X.509')
+                                .generateCertificate(new ByteArrayInputStream(encoded))
+                        leaf.checkValidity()
+                        if (!java.util.Arrays.equals(leaf.encoded, encoded) ||
+                                leaf.basicConstraints >= 0 || !leaf.criticalExtensionOIDs?.contains('2.5.29.19') ||
+                                leaf.hasUnsupportedCriticalExtension() ||
+                                leaf.subjectAlternativeNames?.toList() != [[7, '127.0.0.1']] ||
+                                leaf.extendedKeyUsage != ['1.3.6.1.5.5.7.3.1'] ||
+                                leaf.keyUsage != null ||
+                                leaf.subjectX500Principal != new X500Principal('CN=illgram isolated test') ||
+                                leaf.issuerX500Principal != leaf.subjectX500Principal ||
+                                leaf.notAfter.time - leaf.notBefore.time > 3L * 24 * 60 * 60 * 1000) {
+                            throw new GradleException('请使用隔离测试脚本生成仅供本机回环 HTTPS 服务使用的三天期公开终端证书。')
+                        }
+                        leaf.verify(leaf.publicKey)
+                    } catch (GeneralSecurityException invalid) {
+                        throw new GradleException('公开测试证书无效或已过期，请重新生成。', invalid)
+                    }
+                    // Do not add the user-supplied directory to the asset source set.
+                    // Stage only the bytes already checked above, even if other files arrive later.
+                    def staging = project.layout.buildDirectory.dir("generated/illgram-public").get().asFile
+                    Files.createDirectories(staging.toPath())
+                    def isolated = Files.createTempDirectory(staging.toPath(), "leaf-")
+                    def target = isolated.resolve('illgram-test-public.der')
+                    boolean created = false
+                    try {
+                        Files.newOutputStream(target, StandardOpenOption.CREATE_NEW).withCloseable { output ->
+                            created = true
+                            output.write(encoded)
+                        }
+                        // A registered asset remains a Gradle input, including on configuration-cache reuse.
+                        variant.assets.srcDir isolated.toFile()
+                    } catch (Exception failure) {
+                        try {
+                            if (created) Files.deleteIfExists(target)
+                            Files.deleteIfExists(isolated)
+                        } catch (IOException cleanup) {
+                            failure.addSuppressed(cleanup)
+                        }
+                        throw failure
+                    }
+                }
+            }
+        }
+    }
+}

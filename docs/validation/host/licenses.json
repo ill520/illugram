@@ -1,0 +1,1131 @@
+{
+  "apk_comparison": {
+    "assets_native_notices": {
+      "META-INF/androidx/annotation/annotation/LICENSE.txt": "809fa1ed21450f59827d1e9aec720bbc4b687434fa22283c6cb5dd82a47ab9c0",
+      "assets/PhoneFormats.dat": "de584c08cb295cc1beaad44c7c07488995407e64af11a27a3d2bcfee3c57b6d0",
+      "assets/arctic.attheme": "6a8037a2dc3f8c74332da133530779ad7d2798af5c1b44f723fbcc561ea4a39b",
+      "assets/bluebubbles.attheme": "27fc5e382b4f6fddec467a2cbc749421f7aae9177888b7d5592abf33ce664123",
+      "assets/countries.txt": "27fd3c3ba3f3f892bfe1e3cb0c59fbbcc5da34ee8bbe1042b509486d77308694",
+      "assets/currencies.json": "7258a6a49c61530e51dc56888f3e9376428684934d4e02cf557fb820678adab3",
+      "assets/darkblue.attheme": "6e6c0f994f6ed84501367088ca4c62136d3b03ee7f5eb74b3b2a2e7a155d981f",
+      "assets/day.attheme": "889713b6dfdc03494ed9cf27277fea904bc93193972f1b569a7907331898bcfc",
+      "assets/emoji.pack": "b0a0b406cf61eb3599be75268f2f6e1df1ba29f67196c06eec49b2c14351dc24",
+      "assets/emoji/compound/0_-1_0.png": "0ba43a087a17f3a7f405324c0b6b86083462d98be920b2684d48b88e2945eb97",
+      "assets/emoji/compound/0_-1_1.png": "676deafbd6bba6f33de0b7e1d06f79170851c4b9d81b9dc17cf80bacf1a3bef2",
+      "assets/emoji/compound/0_0_0.png": "ac2cffd6e613e35083786bf09e150d373f6ae0128996faeee83321a8afc96ede",
+      "assets/emoji/compound/0_0_1.png": "99ddbfca830166c9d2d15284604757a803a70c2290a1cabefcc742a5c9b8a8f0",
+      "assets/emoji/compound/0_1_0.png": "0c8856c35cac9ae225b394334db3c0bdf3af6c2d314d0b6f651d928e41e4cb40",
+      "assets/emoji/compound/0_1_1.png": "33066655eac4b8855043f5b55f3c3513d6eb647d98f52f616e834a9e1daefb90",
+      "assets/emoji/compound/0_2_0.png": "d16a213fb9234ece296a4fcae8b83064b85af221c0724d1db0e8fd2e3de545f3",
+      "assets/emoji/compound/0_2_1.png": "be07c3cee40c07d5cbced1126da7eaa59c0d127cd0cb11ac29c9d10d6dc4d432",
+      "assets/emoji/compound/0_3_0.png": "40e9118499bef72b3247dd969b4036b2a76ab4cf84836fd37def09c5ba5d404b",
+      "assets/emoji/compound/0_3_1.png": "c7eb6b08cb964c7570312b1b2f321d1585da131317ddcd8a6467e471a882ba3b",
+      "assets/emoji/compound/0_4_0.png": "87794e9c12a51d7579c4e3eaae1fe47f93be5547bc29eea0ef23317bf03d8f83",
+      "assets/emoji/compound/0_4_1.png": "344c6d1e2ab3901f0706badd09811c4a149f12475228822e29d604404db4f1b9",
+      "assets/flecks.png": "8d3fe3e8488b6cf26f9c3a149a9ca35e646edc1c1d5fc0ceb713f67481d4f38d",
+      "assets/fluxgram/isoparser/LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "assets/fluxgram/isoparser/LICENSE-h264-MIT": "165f40833dcced2624fbc178a4f6542cb05201663da351f090e30d31ea36e746",
+      "assets/fluxgram/isoparser/NOTICE": "cfa09c1fe3fffed4e55ffe698fd5e665a32551125c1c1aece4a4c86e1ecd8382",
+      "assets/fluxgram/maplibre/LICENSE.md": "db3cc41e2c79f394a1dddd890c55c263426175029a898d5167820498ddebf152",
+      "assets/fluxgram/netgram/LICENSE": "eb4106181f8f2fca7bc32dfb2b450f65e094c24884a8b79f5d3e456d320e76e2",
+      "assets/fluxgram/notices/ATTRIBUTION.md": "140a0fd3e827e222739f9829f1c40ba7b0b59c4a26dad378853422297cf19908",
+      "assets/fluxgram/notices/Apache-2.0.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "assets/fluxgram/notices/Gradle.txt": "76b57a088de86ba69b38f4572e1cdacf6f5ba546de21c47080632c4923452d2b",
+      "assets/fluxgram/notices/MPL-2.0.txt": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5",
+      "assets/fluxgram/notices/NDK.txt": "beb1d0e0a177268fff88fff8f6e2016ff3f0a4712770a1e5fe107865312f4376",
+      "assets/fluxgram/notices/Native.txt": "30c163f81b1a4f34cf11ef622f5675fba16dd1dee4bde2b7f8bdd57e68d8ec82",
+      "assets/fluxgram/notices/Rust-stdlib.txt": "ea3d2b32adca28358f42fe886decbfe3559b51c009db7060519df7079b2fc2e8",
+      "assets/fluxgram/notices/Rust.txt": "3cf87fe7a1f30415771035a2e30f85471735cd16e3b6900c4ad31f0d3ee978c8",
+      "assets/fluxgram/notices/SOURCES.md": "8b2e553e77c99f36179beb6329aef4200a263d29a23ad3fa09cea920b3693b5b",
+      "assets/fluxgram/notices/Supplement.md": "dbebc130b86d02dbf53ee7b987fe733b21693027a03faa88c046d5e627f2d150",
+      "assets/fluxgram/notices/emoji/Noto-AUTHORS.txt": "451de3fcfd07574e43cb5131f7a6cc688372fa8b1d4f52c26d1a3f7ce03aff32",
+      "assets/fluxgram/notices/emoji/Noto-OFL.txt": "79d348cb5161481f603dcda564fb129a9b2c11d7012dcad820af045fed75c020",
+      "assets/fluxgram/notices/emoji/Noto-graphics-LICENSE.txt": "611ceab36dae96644ca84e8ace6873821790192bf6f73b0d0624a21b24b4b332",
+      "assets/fluxgram/notices/emoji/Noto-region-flags-LICENSE.txt": "1f93b559ef41064b9aaf5c68ce66f8343cf75ad81540db0f1f24d9f49380e00f",
+      "assets/fluxgram/notices/emoji/Twemoji-LICENSE-GRAPHICS.txt": "55bfbc1759943f7d19acfc68e35644b7fbe10cd8d39ab3551ce5ecff5dda9979",
+      "assets/fluxgram/notices/jlatexmath/BaKoMa-LICENCE.txt": "38bc44083061022dd535abf9b54d8665ecac80da6f99d07c6c6abfacb57adb25",
+      "assets/fluxgram/notices/jlatexmath/COPYING.txt": "df84246204e3c54cd24aebbc23714235f5fc41d754d53b65444a2afbf070130f",
+      "assets/fluxgram/notices/jlatexmath/FONT-CREDITS.txt": "a7c9f658d0cd2ac09f8fd187a6aa1c96783f36b29081c1b7d674ade50ebd03ce",
+      "assets/fluxgram/notices/jlatexmath/Knuth_License.txt": "114ed78a55eb34a43a6de79ca6b03fcd64e94915ba9dbf5a1bc6db5156c89dd4",
+      "assets/fluxgram/notices/jlatexmath/LICENSE.txt": "131c9faef196b36cb042ab2341e71c6c958e769e3a01ed7f5fb97b17532e2df2",
+      "assets/fluxgram/notices/jlatexmath/OFL.txt": "b23d4d92b12e43d1901fab58835f6bd0c0449ea0c879e63410eef2c9a45ff301",
+      "assets/fluxgram/notices/web/DOMPurify-ATTRIBUTION.txt": "bbd2d50db2a36642396a0378007e5289d3641bac1ffa80997cbcdd1a9f030e5e",
+      "assets/fluxgram/notices/web/DOMPurify-LICENSE.txt": "b188c12988c1abfb31ba5729212b88122d78f528a5ad781d487998a534976cd5",
+      "assets/fluxgram/notices/web/Readability-LICENSE.txt": "a5b1e8181751ce05b85b7bfaa832b785e87086250a5148e679d17ca9bdcfa958",
+      "assets/fluxgram/tg-digest/LICENSE": "716e010f8958dc5ceb3863a773a4e7638c1723acd0870f355d7c2df6310c63c5",
+      "assets/fonts/currency_symbols.txt": "0051171d5f80c4bc72a2501c0b2f3c1683090c179e58843537c1f7e456c43068",
+      "assets/fonts/gram.ttf": "d7f4772e698115b15dbb157741892e30bf7f5ab14777324baeeca7a9071cdf60",
+      "assets/fonts/mw_bold.ttf": "6b4918689d3f5d2b82b5727e86a56f79909359cfc948ec0bfa5628fd5c30bd05",
+      "assets/fonts/mw_bolditalic.ttf": "b4271e53ee50f4182f22f4759117ca24eb24aa1b547eec277f9246b49d615ee4",
+      "assets/fonts/num.otf": "afa8e4eb576575c47b90ffd5065ffd91d583ee5c7ae81d4f3033fceb140378bf",
+      "assets/fonts/rcondensedbold.ttf": "95fba758c813b14b70649a846ec51462b817567f7761fb2f3d4208fca025d573",
+      "assets/fonts/rextrabold.ttf": "2256f38d3a72ae0ec0306c8ed051595c9c8675de10f3727da054b68e0e499414",
+      "assets/fonts/ritalic.ttf": "5a3a0ccd2dac34116c5ed9e2e3ad3ec43ef44f3c0f2d6d55ae784bec4a5df15d",
+      "assets/fonts/rmedium.ttf": "c4a17ec40f13be4a229e34893e3e04f19dd190f48b4908e0649402cb2229e9cb",
+      "assets/fonts/rmediumitalic.ttf": "e03f99f5a301d93f64c75ec7e5c16793701850f7e0a494b388ac05d168a3d241",
+      "assets/fonts/rmono.ttf": "ab153dea6beb96c27886dcb0414cb7bd48718564358c78fd96cdeb49bc6511a8",
+      "assets/fonts/rmono_var.ttf": "ffe6db2a820fad13df78365b4d471a5adb5d7530f409d462aa105a109586eb94",
+      "assets/grammars.dat": "45f9933f568884796c17fe57ac832ceb7d9dd072af7cb3291089a331693a9808",
+      "assets/localization_ar.bin": "d56d42eed14a27044da81dac5a20fccf99ca5cd716d3b1d77ae80898aadf86fe",
+      "assets/localization_de.bin": "294ecc686a99896a203b871320a294de4101b1c560abb54d363b2b9e13cf2dc4",
+      "assets/localization_en.bin": "748f8393fc80539b3c516531184f1678f17c76a9350d06a95e4bac7bc16e97d9",
+      "assets/localization_es.bin": "04d986fa8f148fe530ec16164ef2580dd824cc0582b4b4326359b18c665def10",
+      "assets/localization_it.bin": "b79548d3a0677393ca736a7f6838bde91344a89388af6bbc8572365697076965",
+      "assets/localization_ko.bin": "e2657a0f8d75dc529eb617704e429f1ca8bb48d385e1ec0dc8a00ff84dfe3a66",
+      "assets/localization_nl.bin": "3a82d5f462df23376124a55b552aa86cc761ccf5e85795ecf2e5e02c44740478",
+      "assets/localization_pt_br.bin": "71db050a9fcc0d82d69f9fafd1d5ce5411c363da9c64725e7c0624a50d742e17",
+      "assets/localization_ru.bin": "7b6c9ddd43e19b624982588aaf0e815d52b36b95ff0f894ae828f5cc00c013d9",
+      "assets/localization_uk.bin": "2894cb768891822f13bb04483ddc9d94d3192cb80df77889aa42e5d183f95032",
+      "assets/lottie_meta.bin": "01751b139332f83a58911b494773bdbca7319eb7cc8f7cf635b6a03bc78232bb",
+      "assets/models/coin_border.png": "3d639506eb4effc5fa4d6c7ed0404a3dbf0347970b1b3b89ae284c57b233ff55",
+      "assets/models/coin_inner.binobj": "581e763bd8e9d0aff778c4037b8c100867997fffc7ee9a8f43f31717a3eca847",
+      "assets/models/coin_logo.binobj": "9fe28e264f843e3fdb9c008480da64eaf8fbe2346d4bd11bd82d89854cce0cc6",
+      "assets/models/coin_outer.binobj": "e2701407d85ac99e586cdf5c5c3e79dfd352825b79ab544096fda73c3f94d224",
+      "assets/models/coin_stars.binobj": "ffc391d18657ac6a0e130d409f8bae54298f8ef3ff80cca745b1e9c781eb4305",
+      "assets/models/deal_border.png": "910c5304b6a4a38c3f374dc9c12a317b10ac8404e07b81532b262cbfc74d5982",
+      "assets/models/deal_logo.binobj": "d925a1988b4a8cf22c342436df3347e4c940950eea663931d9436d14f12cff45",
+      "assets/models/diamond_ios/anchors.bin": "0d5766f648aaa79cc21f25ae3b22582314ef0b607bfcd878aee556b62c22fadf",
+      "assets/models/diamond_ios/camera.bin": "8eefc0dc33a4b52dbbd1c92d7f8d314a845684b49e5fef05ad925b5a719c50d4",
+      "assets/models/diamond_ios/facetProjection.bin": "0654c1573d43f24503c05a1ab657bc82035aef07f5c4d43f0c2385de2b0e5a3b",
+      "assets/models/diamond_ios/frames.bin": "66cc376f8e59fcc9f21629f42f7de23d7ecddc67e6d301553b09da8886476c84",
+      "assets/models/diamond_ios/main.bin": "b870d53f6a27b6e8b1532d172e331b4a0b94a2d043642bd020fa28805d9b7f19",
+      "assets/models/diamond_ios/planes.bin": "c044bfadbb603e4903333b926b5c584f3d3d986381f90451b95e401df00b7085",
+      "assets/models/diamond_ios/small.bin": "fc0d15c14d6cc100aa8f6ffcdcf10bac2f95e560e3ca0a02569f99683f7b3c63",
+      "assets/models/diamond_ios/vertices.bin": "a6a664c247f2beb952a29dec1ef7a2278b1057ad91c50a32453373f02f8fb36d",
+      "assets/models/diamond_ios/widths.bin": "10f8690db5df0be462b30fcdc228f78b4bad333f1b6cb6000a950707d9cff135",
+      "assets/models/star.binobj": "80c4525cddb9157882427a695c68a5f60a989d99d64673a27e9c84b21d499da0",
+      "assets/monet_dark.attheme": "9c58a4894f537e78a4f02443dc1ffee63f6e3f562f3fe3613605134d6babb4b4",
+      "assets/monet_light.attheme": "8ab8761f4d5e532bc39225146826e6060f80aaf890179985c60da8cb8ec0d3d8",
+      "assets/night.attheme": "e73df71118515abdcc146462a0769e9e4bc9a8fd85e04dd78ffc61039e430185",
+      "assets/org/scilab/forge/jlatexmath/DefaultTeXFont.xml": "1fe3b543068cb7ba9a75abd79c31bb0782219321f339596807a50e28d2cf6802",
+      "assets/org/scilab/forge/jlatexmath/GlueSettings.xml": "205ed4264b76ed94d8de7e9914fef60fece51b3c69fff58eeef05a8dc97a9ff0",
+      "assets/org/scilab/forge/jlatexmath/TeXFormulaSettings.xml": "5cb010c26125d09cd34344bb61a47b1a21ae44ca5005a0680f56d57bbeaf5ef0",
+      "assets/org/scilab/forge/jlatexmath/TeXSymbols.xml": "07ccb72b9f57f7f650ed1cafa35dae9a0eb997bd2add72396f1a5ffd277b9542",
+      "assets/org/scilab/forge/jlatexmath/fonts/base/jlm_amsfonts.map.xml": "fbc82f94c3371ab3ff7bf75ce91097d0f9994e30f238b77736723b73844490ad",
+      "assets/org/scilab/forge/jlatexmath/fonts/base/jlm_amssymb.map.xml": "d01e7918b2eff842268ab1e1fe1409e9fb4a07c87ec0c2edad42756dcbf2ccbb",
+      "assets/org/scilab/forge/jlatexmath/fonts/base/jlm_base.map.xml": "d6886734b41f293c785220d2a44357551d2b968d7f68fb17888a41e4121dc353",
+      "assets/org/scilab/forge/jlatexmath/fonts/base/jlm_cmex10.ttf": "7e0dc7d0d581bdad4963559c6ae38cbd00dde790b1f2d8bb6b6a174929ec1fa1",
+      "assets/org/scilab/forge/jlatexmath/fonts/base/jlm_cmex10.xml": "a93353a0e4b5a55922afc38633c27e562c5e74816078f029d736b406352c78b8",
+      "assets/org/scilab/forge/jlatexmath/fonts/base/jlm_cmmi10.ttf": "c04ef06ca0dc13c1a5e07e854fb6a7e7c4ec26b0ed17f07d2a02f150ee6670c5",
+      "assets/org/scilab/forge/jlatexmath/fonts/base/jlm_cmmi10.xml": "98e74bff17aef8bbf154ed3511adf5eb731d1e41599d5ac8922c84e1b1843493",
+      "assets/org/scilab/forge/jlatexmath/fonts/base/jlm_cmmi10_unchanged.xml": "17804d1cc52facca454ef1ab6b0bc244fdbaaaee1f86b80c1eee27c4b8229428",
+      "assets/org/scilab/forge/jlatexmath/fonts/base/jlm_cmmib10.ttf": "a65286262b5f2496c6368595dd6543b6a5372fbf7b72a112f2665b0141670430",
+      "assets/org/scilab/forge/jlatexmath/fonts/base/jlm_cmmib10.xml": "481550e9d3335a51414d5f9e5ff06a214250199f073e2b69eb94e1a032c2ca3c",
+      "assets/org/scilab/forge/jlatexmath/fonts/base/jlm_cmmib10_unchanged.xml": "b2b97eea3865e6276560b8cfd090b6555b26d1262a9a1e3ff49a19cdbcde1457",
+      "assets/org/scilab/forge/jlatexmath/fonts/base/jlm_moustache.xml": "3126d50dde95e27c4e32b48a67dd26702a8b329620a70cd6cf532a608e4ab310",
+      "assets/org/scilab/forge/jlatexmath/fonts/euler/jlm_eufb10.ttf": "003e05e504673fe0025f1797af594910453bb2b42d2db71f0f391ba5f4fac5f1",
+      "assets/org/scilab/forge/jlatexmath/fonts/euler/jlm_eufb10.xml": "76e4590c66e99df6175708d9fdcfa9fdadcd9b172291675cee359bf003197346",
+      "assets/org/scilab/forge/jlatexmath/fonts/euler/jlm_eufm10.ttf": "c435c63aac16e3da2bc2b319792507141bbe6d2385289eee63c8a614f85bde6a",
+      "assets/org/scilab/forge/jlatexmath/fonts/euler/jlm_eufm10.xml": "f8bc1e1691a24ae010aedf652c8185f2aef5723a8841b45e8d40527ae90b3407",
+      "assets/org/scilab/forge/jlatexmath/fonts/latin/jlm_cmr10.ttf": "92dadcf2eede19e44771bcf4b9dd69d946d0f16247405ccfe97ffe6412a94e47",
+      "assets/org/scilab/forge/jlatexmath/fonts/latin/jlm_cmr10.xml": "d94e6c87dfb189d805a43bb430e284941df355d1d5d703651a532c302583b716",
+      "assets/org/scilab/forge/jlatexmath/fonts/latin/jlm_jlmbi10.ttf": "16ef0d86680a1c4735c6708597bb5fc0a0622344750d0575000896e206733e20",
+      "assets/org/scilab/forge/jlatexmath/fonts/latin/jlm_jlmbi10.xml": "199af45463b27b411479def6c2b5b0e1a0a8a3b9381b640a74291bd43453f74f",
+      "assets/org/scilab/forge/jlatexmath/fonts/latin/jlm_jlmbx10.ttf": "3610a480522aaa82ac67b777564cdf45168f910c89defe4407ec81226f2dce11",
+      "assets/org/scilab/forge/jlatexmath/fonts/latin/jlm_jlmbx10.xml": "10fd282d2a9e55ea6de7685c10143797a821b41fd16020453c15b3d5284679a0",
+      "assets/org/scilab/forge/jlatexmath/fonts/latin/jlm_jlmi10.ttf": "8c7041996fe2d83ebbdedacccbddec733a37f34ca38c03d200577c5a3e3b9617",
+      "assets/org/scilab/forge/jlatexmath/fonts/latin/jlm_jlmi10.xml": "ffc354d86e034f2ebc94ba743738b467227096a24c704ee9b618b7bca8431c02",
+      "assets/org/scilab/forge/jlatexmath/fonts/latin/jlm_jlmr10.ttf": "b70dffcc3b97866851205e908ddf81b676de3b684b3781a8217a6210cbe9a541",
+      "assets/org/scilab/forge/jlatexmath/fonts/latin/jlm_jlmr10.xml": "a1dbc76d868b6a645758445708a81532c7f3cfd7c35e85de0f0c0e317827b497",
+      "assets/org/scilab/forge/jlatexmath/fonts/latin/jlm_jlmr10_unchanged.xml": "20a5af414a6abc369ffc129fc4f716bb95b9d8ae6ed20f869ed657d82708fdc2",
+      "assets/org/scilab/forge/jlatexmath/fonts/latin/jlm_jlmsb10.ttf": "f6e060a8b25bf199aca24b82ee285651e7be0fac4542a61472061633ddd975a0",
+      "assets/org/scilab/forge/jlatexmath/fonts/latin/jlm_jlmsb10.xml": "190eb887f8c358f310c8a0fed54450be6ea5a1847acadb67a575760c2af6b601",
+      "assets/org/scilab/forge/jlatexmath/fonts/latin/jlm_jlmsbi10.ttf": "b2b358e41bcaba0d0412c4b11f95541b73721110c2e9aa3fa4d5081c8a5cef64",
+      "assets/org/scilab/forge/jlatexmath/fonts/latin/jlm_jlmsbi10.xml": "c6806ef7a9b1b75000e0d69d46064e9fb23bb3fb260ba239eaaa0db5437f3dc1",
+      "assets/org/scilab/forge/jlatexmath/fonts/latin/jlm_jlmsi10.ttf": "1ccfae53f1a3189c79957f59c1a7db7cc2727a475387389e2a5d6ac7585514a7",
+      "assets/org/scilab/forge/jlatexmath/fonts/latin/jlm_jlmsi10.xml": "43d829b70076bb77c7fd6a0708dad4520ce40a15e7c4628a69d3ae143318bdc6",
+      "assets/org/scilab/forge/jlatexmath/fonts/latin/jlm_jlmss10.ttf": "d174631a8ef7a163baf4c0ef90126e021a62141fb00c6372b529eba1fc3bfab6",
+      "assets/org/scilab/forge/jlatexmath/fonts/latin/jlm_jlmss10.xml": "ed7ce47d2f73195684d0826ba48d64a47bbf37596f110bf6ca4fd5fda6d9b003",
+      "assets/org/scilab/forge/jlatexmath/fonts/latin/jlm_jlmtt10.ttf": "85a1063af711ae8f959d35a2a6fdeb117dd92d9e3896c4fe862c3353c0a94526",
+      "assets/org/scilab/forge/jlatexmath/fonts/latin/jlm_jlmtt10.xml": "0a6162efeea56428351a228dbbdf4e3f7a5a2845fcc2167f7e8742d4b4d57b70",
+      "assets/org/scilab/forge/jlatexmath/fonts/maths/jlm_cmbsy10.ttf": "560f2761813eef92740e546fa61ab1f625ec0ec18e889f1d55af56f3196e08d6",
+      "assets/org/scilab/forge/jlatexmath/fonts/maths/jlm_cmbsy10.xml": "c1526fbc130bcbcb32aff53fd4ce80ad459a1183fdb23e66fa647a98d69604f7",
+      "assets/org/scilab/forge/jlatexmath/fonts/maths/jlm_cmsy10.ttf": "903ad24abc1f4ea999b17577cc2d0501b15bf47409025f1a8ced8358b1512a0f",
+      "assets/org/scilab/forge/jlatexmath/fonts/maths/jlm_cmsy10.xml": "5342536af1d5767e44874e63e4b1ca556a501c5ec093417e8a8f58bed6a33183",
+      "assets/org/scilab/forge/jlatexmath/fonts/maths/jlm_msam10.ttf": "42425dd49db79d9667af33af34615acf7f04489f3eafe621e53ae14144f70422",
+      "assets/org/scilab/forge/jlatexmath/fonts/maths/jlm_msam10.xml": "b95ccfef660efd53e831bb33712d0b0219c28b3d39a2e22cd2b12123b8a3e9aa",
+      "assets/org/scilab/forge/jlatexmath/fonts/maths/jlm_msbm10.ttf": "764036516a800f4c9c68400d364509543c694fd4d559c8fad44fa9e7fb0acc5a",
+      "assets/org/scilab/forge/jlatexmath/fonts/maths/jlm_msbm10.xml": "d204d0f376e246322645eae9cf660874ae17285615ac755e1a3cedb6d5a145f9",
+      "assets/org/scilab/forge/jlatexmath/fonts/maths/jlm_rsfs10.ttf": "2231d17748b7022b6c97fe43608380bf8336db2f345ac561ea41c3ba0c63e2d0",
+      "assets/org/scilab/forge/jlatexmath/fonts/maths/jlm_rsfs10.xml": "42e5a103b126f0feb55550298a73d48109e42c552bf7a006dc27fe1ff4589eec",
+      "assets/org/scilab/forge/jlatexmath/fonts/maths/jlm_special.map.xml": "94a836c6f424b4b2d63c1d9d7c0a483829a362f121c801b919a4bf0890ef51c3",
+      "assets/org/scilab/forge/jlatexmath/fonts/maths/jlm_special.ttf": "26b88e86d115f718e1eeb1bc4b604ca59ad81d1954eebbf3201d4925fc553dec",
+      "assets/org/scilab/forge/jlatexmath/fonts/maths/jlm_special.xml": "4f623b1f14f0e89b9def20aaa8d160123dab2e9fbec3229f5291bd9301bf3143",
+      "assets/org/scilab/forge/jlatexmath/fonts/maths/jlm_stmary10.ttf": "2149a623ea771da2575e141a4e64f031c8e8666239c32d7937a71821e892700f",
+      "assets/org/scilab/forge/jlatexmath/fonts/maths/jlm_stmary10.xml": "0fad8950cd080d276d312851045f8f43b3be49eec5ab1531c6a2d193a5e61759",
+      "assets/org/scilab/forge/jlatexmath/fonts/maths/jlm_stmaryrd.map.xml": "c309e42b456e943372ceedd97dd7a5d45433cdf5bb295ffb592d3487b0e1645a",
+      "assets/secureid_ocr_nn.dat": "068ff713ea9ada7dcca202106d90022de4fbbb762a2a004c39642e802b2063fe",
+      "assets/shaders/diamond/copyFragment.glsl": "24f59babbf279b6d900fb24b53271dbf2cfb5879773153f7e997a4f3b8ad5e32",
+      "assets/shaders/diamond/diamondFragment.glsl": "9e4e0433095664fbfc8524166fea33f4909b39fbb3ace6db26c27261edbcc7e8",
+      "assets/shaders/diamond/diamondVertex.glsl": "2d0ee6ef40e1ec05cf8e2cb188049c5ff47b59c70dc0cf1b169d3b7775edc01f",
+      "assets/shaders/diamond/fullscreenVertex.glsl": "895a1d58cdc23c4aa5ec11defd4e05297552d8ab78c9e28773cd3f8bda189c6b",
+      "assets/shaders/diamond/sparkleFragment.glsl": "8b7930daa34346996f3c215894f29ba40fc68e9ef089d63ba2d8457c564ba01a",
+      "assets/shaders/diamond/sparkleVertex.glsl": "0f913008df9fc53238186c33c45f717025dcb46504aee0729febffecb64a8c5c",
+      "assets/shaders/fragment3.glsl": "4ef5728a57654b211ef8cab4e94529c021febaceec98f1ecbfd2c6c51eeeeed5",
+      "assets/shaders/fragment4.glsl": "5f897eda680ae4ff0e37c3f830197bd2a1234c2591c959a462344903af92b1f3",
+      "assets/shaders/vertex2.glsl": "f5f970f90d67cd112ca4e1139a5a987925859ec380b0ddf83a268f27b73158ba",
+      "assets/shapes.dat": "ffabf2335eddc76a0ed7dc798f2e8e5fb67b988cd6bc61a751092328dac87657",
+      "assets/string_resource_ids.bin": "93673d76e9b304321b562326bb38412e075157d1be7edb13de6b2a0b4140533f",
+      "assets/wallet_card_2d/face_0_0.webp": "320025db107e4705c849fda6714dc71a17933a69105dadcac28c6c60a190c84c",
+      "assets/wallet_card_2d/face_0_1.webp": "38a3db05b4d66531b1eba1670d256ed87de77a128201a9ae5477f7e40895954a",
+      "assets/wallet_card_2d/face_0_2.webp": "1913cdec4c6289555d1d4c73db62e61f74c321d3c310e4e4f1020d098023ac5d",
+      "assets/wallet_card_2d/face_0_3.webp": "ae3c63666dc12d15b74dce162ebd2ab724b7011cded6c7e5e2f47c0cfb2f8ed5",
+      "assets/wallet_card_2d/face_0_4.webp": "f62c516ab063af57f436ed636530636c3dc0b36f8ff8f2957f279f2c2d756700",
+      "assets/wallet_card_2d/face_0_5.webp": "f7f4f426c56da56964cdeef31ae0ca22b7f8398145b56779888f701b16743717",
+      "assets/wallet_card_2d/face_0_6.webp": "9c608dd5c24b9a451785d6a320c28623092ebc71e90299b8d1427d6b93b57c3b",
+      "assets/wallet_card_2d/face_0_7.webp": "bca83cd43bee96119aba22fa35a5a4e9377228ebda205b1281182624332cb8e3",
+      "assets/wallet_card_2d/face_1_0.webp": "c884a5dab07289ea564069788a972fbaabcdf409d994c8bb81750768a5aa06b0",
+      "assets/wallet_card_2d/face_1_1.webp": "be1de42bf545a68acc873001e3f7f66076ac9ea05966a82a1aeab5def09e5dde",
+      "assets/wallet_card_2d/face_1_2.webp": "8969a1d53608b1ebb207bcb62ea5a2774e5aa12621dcede6d82d2d2ef79a7c8d",
+      "assets/wallet_card_2d/face_1_3.webp": "f383025b9b125ac2544a76361686a0672ca629b3b7cbfdfacfd760b6f515a0d2",
+      "assets/wallet_card_2d/face_1_4.webp": "70396640153bafc0d6ef353b4bd51a30899f7809d242ac2a0a6af4758962523f",
+      "assets/wallet_card_2d/face_1_5.webp": "74f793e7b55fde5f250e3311db1721b8b42d07c71f4441d5f9aa466a73bf042a",
+      "assets/wallet_card_2d/face_1_6.webp": "c42f295a115ae97a7009746dba6f32be10791aa0c1864c355b995209ef17c0c2",
+      "assets/wallet_card_2d/face_1_7.webp": "870b1e0cdc6c05e8e41db7f365ce5927b83b4917d061aa47efae33491aa5ca5a",
+      "assets/wallet_card_2d/finish_dark.webp": "8a09a94a352a7e35ac214a02c23a876019c5a25b5290c4de8b10c4329c974de3",
+      "assets/wallet_card_2d/finish_light.webp": "628eeef285bffed13244f5aece11d630468c1bce3e1e629bd1ecb3c02d71f830",
+      "assets/wallet_card_2d/grain.webp": "668fb44692db11d63ab40bf4d796db3ab001db26de97b9357f7fa4f4b94d8aa9",
+      "assets/wallet_card_2d/groove_across.webp": "fffc33856f6e8f82ff447d2d3ea771940c4d1e4faaaf2f947038668aeb1eadeb",
+      "assets/wallet_card_2d/groove_along.webp": "57605b4f40cee82ac1aa25e8980c96be149aff3050b88a8d2e654fc0c2e8423c",
+      "assets/wallet_card_2d/icon_info_dark_0.webp": "a3fa99f1d4208f651ead37fcd458fa4f36cf13044c245bddbfea193d201bfe79",
+      "assets/wallet_card_2d/icon_info_dark_1.webp": "ebdd63f942d170d2d0c1c4d1fa1872f9f369fe1b54f4dc3a70d8610d1c35a355",
+      "assets/wallet_card_2d/icon_info_dark_2.webp": "7b368f12e855b6a47f297f50e4d9eeccbc121dd1bc897e94f4cf9cc2dfe29c3a",
+      "assets/wallet_card_2d/icon_info_dark_3.webp": "91bd547f5f6597f3516d79b41f4da16c5ad9a3d7ca6b4e69a2f8e8212c08a877",
+      "assets/wallet_card_2d/icon_info_dark_4.webp": "4b1b3df16fcf84648a2b93870fc55e06010ec884e6752871ff6432592ef9dbf2",
+      "assets/wallet_card_2d/icon_info_dark_5.webp": "445b1b0e5c12b6e35e84b576cb8dc15df8498e26d45406a1360e95f2536d6c7a",
+      "assets/wallet_card_2d/icon_info_dark_6.webp": "d7d471a24c8230730c2840c30d54d58935d17e702490c167990e16b63f46bf0e",
+      "assets/wallet_card_2d/icon_info_dark_7.webp": "bff4772e526a567d7a68ae1e446aaefc82130fa2f48c25218bbc8aaf25c0abad",
+      "assets/wallet_card_2d/icon_info_light_0.webp": "5d3bd9f974b612dd809a7885db87b823914bee935c2bc6bc558b76d3136d1f2b",
+      "assets/wallet_card_2d/icon_info_light_1.webp": "eb1ca19c3d130fba5582a72eab83122ddab428dbbc9b1812a992160a6a125e48",
+      "assets/wallet_card_2d/icon_info_light_2.webp": "d03a112d37fc6fe3e90d9f1a2d1dde89ce32ec9eff43ae45055ed929560bcf2a",
+      "assets/wallet_card_2d/icon_info_light_3.webp": "43953230b99fd0e4385bd9c55bbfb41e29f1e458fd11c7445b670af28b8ef8c4",
+      "assets/wallet_card_2d/icon_info_light_4.webp": "71bd4c58451bf17514263cde2044c66f6c66c9d564720f61bf6d634274a50fbb",
+      "assets/wallet_card_2d/icon_info_light_5.webp": "853e889a6a699f98efd0a9d37215acf39621466fc27fc7f78ecae7e1ff27bb50",
+      "assets/wallet_card_2d/icon_info_light_6.webp": "612b3bd4e535a212c1565866a49a71f41e1a5ae55986ad02925736640f5db132",
+      "assets/wallet_card_2d/icon_info_light_7.webp": "9c62014217aff83421e2121f6d26e22f31a6651c4542e1bd1a1ecb6b6b374334",
+      "assets/wallet_card_2d/icon_info_mask.webp": "fdb88145fe2632dde324545009224055eeb83bf3f4874d70e0582e5cc865d389",
+      "assets/wallet_card_2d/icon_qr_dark_0.webp": "a234571a3a386cd93a231a8e08e3fa136f5ee2c4fdc6dfba1ae7c63d48cbcad0",
+      "assets/wallet_card_2d/icon_qr_dark_1.webp": "5a4531dcc124ce67bef9e8275f38d7259aefa4c42dd897853f5d7ef1fe70da58",
+      "assets/wallet_card_2d/icon_qr_dark_2.webp": "73790b3819bad12bfb1043f65f3ff032e57d71bdbec6e429ec64b8ec75ff6e9f",
+      "assets/wallet_card_2d/icon_qr_dark_3.webp": "f5199069a0d737924ea1c438669f0d7b05015311fa34c028616502ddb8547a21",
+      "assets/wallet_card_2d/icon_qr_dark_4.webp": "a7f44382a8aa7f24d5a22720bb975a12839ed59898d8255068041972b9f63a67",
+      "assets/wallet_card_2d/icon_qr_dark_5.webp": "c090b4b95bcbccf3c870002a8012a76cee1fe8f1e1863612b76a3821bdb9b37c",
+      "assets/wallet_card_2d/icon_qr_dark_6.webp": "26d1db17685e393acbb443105847525a77ca6299a2703077ca29a3de1325fbb8",
+      "assets/wallet_card_2d/icon_qr_dark_7.webp": "0b0188d4954eb8580c31691e3a9a467ad08521cc9c41042184909e28ddf43fb5",
+      "assets/wallet_card_2d/icon_qr_light_0.webp": "d0600f1d2fbd57a48b5d6ec9ac1a091138c2f241502dcf8e980af9e2dd032a51",
+      "assets/wallet_card_2d/icon_qr_light_1.webp": "4c2ce916bde1664f278fdd9dfb263dbf610d0a4ca246c4c379eaf6525cb746d9",
+      "assets/wallet_card_2d/icon_qr_light_2.webp": "5e058117c0794a1d0cbb524a789e9f7c7d178c114c6445084c1b3c7210fe2542",
+      "assets/wallet_card_2d/icon_qr_light_3.webp": "49e7da0665a7982c2384954f84735da768a27c87cd8e66de060b4ef1b4a4cfde",
+      "assets/wallet_card_2d/icon_qr_light_4.webp": "703204a591356d1345498abdb956056d43b5b360feece5c8750e1a0c2c2cebc2",
+      "assets/wallet_card_2d/icon_qr_light_5.webp": "097ab6c07f963fa93bbf70d3cf8370786d79cc51a28d4f62f0964132f402db16",
+      "assets/wallet_card_2d/icon_qr_light_6.webp": "08a55d7b1d69ca063ec7973b92b2b8e38f4144df17bb29a8fb6f5a75d5f050dc",
+      "assets/wallet_card_2d/icon_qr_light_7.webp": "69759d7f231d586394573ea7be027d284cfc7916901c31df520ccdc0f885a540",
+      "assets/wallet_card_2d/icon_qr_mask.webp": "3191cc4f588eecb0b73172ec4cd47e4051e8017216f7dd57706c5d4b17620749",
+      "assets/wallet_card_2d/qr_brush_dark.webp": "f509a185c845791dac75ab7199ae7fdf46b7b098fe3a43c4ac0dde57e30ccd76",
+      "assets/wallet_card_2d/qr_brush_light.webp": "c3d3b114d285c6a564993d5a513d457c17116895325b2f1f77f6953bae5d5f6e",
+      "assets/youtube_embed.html": "64759a92e22868f3a7bc37381908520aff9bae31ef2c5e3cf998ac2f9c0d6c05",
+      "lib/arm64-v8a/libmaplibre.so": "afc899b956c15b17b88f238d893914349114235f27457265b3acaa5a0c50b8fb",
+      "lib/arm64-v8a/libtmessages.49.so": "06ac01a27f2f9a941d29dc7764b7cdfbcacaf906a8ddeb58495f02d6427112bf",
+      "okhttp3/internal/publicsuffix/NOTICE": "8a9c58fbded5ea3474315e4a9824ca8b1486098a1a03e897e0b19419d5e1876a"
+    },
+    "main_assets_differ": [],
+    "main_assets_not_found": [
+      "assets/WidgetSandbox/WidgetJS/renderer-bundle.js",
+      "assets/WidgetSandbox/WidgetJS/sandbox-bundle.js",
+      "assets/WidgetSandbox/WidgetJS/validator-bundle.js",
+      "assets/WidgetSandbox/manifest.txt"
+    ],
+    "sha256": "a42c2b64b04be77b347be0420f89b12cbe5c00a1572edf0801726a945623ce26"
+  },
+  "cross_checks": {
+    "assets/WidgetSandbox/WidgetJS/renderer-bundle.js": {
+      "expected_in_apk": false,
+      "host_sha256": "4aabfd55e7b90bf7cbaa674ef09213a4ec374de83940487658053fda4c4e7d3c",
+      "included_checkout": false,
+      "source": "TMessagesProj/jni/twidget/widget-sandbox/packages/android/widget-sandbox/src/main/assets/WidgetJS/renderer-bundle.js"
+    },
+    "assets/WidgetSandbox/WidgetJS/sandbox-bundle.js": {
+      "expected_in_apk": false,
+      "host_sha256": "7bd958ecde00e29c42d4628c233a639cac606fcd583b43a79fdd092920c27971",
+      "included_checkout": false,
+      "source": "TMessagesProj/jni/twidget/widget-sandbox/packages/android/widget-sandbox/src/main/assets/WidgetJS/sandbox-bundle.js"
+    },
+    "assets/WidgetSandbox/WidgetJS/validator-bundle.js": {
+      "expected_in_apk": false,
+      "host_sha256": "4353298568de0dc879144e6400ce36f6dc0df1364a791eda18ef9ed8c9e4ae85",
+      "included_checkout": false,
+      "source": "TMessagesProj/jni/twidget/widget-sandbox/packages/android/widget-sandbox/src/main/assets/WidgetJS/validator-bundle.js"
+    },
+    "assets/grammars.dat": {
+      "matches_asset": false,
+      "source": "TMessagesProj/jni/third_party/libprisma/libprisma/grammars.dat",
+      "source_sha256": "a49d8280da86f5cd462052b0a6f5ff55fe8f67085495e91f151ac21a0638f583"
+    }
+  },
+  "host": "de8f1c5249ce884b834ccd611c411c0e8afc3dbf",
+  "main_assets_sha256": {
+    "assets/PhoneFormats.dat": "de584c08cb295cc1beaad44c7c07488995407e64af11a27a3d2bcfee3c57b6d0",
+    "assets/WidgetSandbox/WidgetJS/renderer-bundle.js": "4aabfd55e7b90bf7cbaa674ef09213a4ec374de83940487658053fda4c4e7d3c",
+    "assets/WidgetSandbox/WidgetJS/sandbox-bundle.js": "7bd958ecde00e29c42d4628c233a639cac606fcd583b43a79fdd092920c27971",
+    "assets/WidgetSandbox/WidgetJS/validator-bundle.js": "4353298568de0dc879144e6400ce36f6dc0df1364a791eda18ef9ed8c9e4ae85",
+    "assets/WidgetSandbox/manifest.txt": "b8510f1187982f25d43d3d5cfab58f21ebf43500f01d4467c3046a9a06eca76c",
+    "assets/arctic.attheme": "6a8037a2dc3f8c74332da133530779ad7d2798af5c1b44f723fbcc561ea4a39b",
+    "assets/bluebubbles.attheme": "27fc5e382b4f6fddec467a2cbc749421f7aae9177888b7d5592abf33ce664123",
+    "assets/countries.txt": "27fd3c3ba3f3f892bfe1e3cb0c59fbbcc5da34ee8bbe1042b509486d77308694",
+    "assets/currencies.json": "7258a6a49c61530e51dc56888f3e9376428684934d4e02cf557fb820678adab3",
+    "assets/darkblue.attheme": "6e6c0f994f6ed84501367088ca4c62136d3b03ee7f5eb74b3b2a2e7a155d981f",
+    "assets/day.attheme": "889713b6dfdc03494ed9cf27277fea904bc93193972f1b569a7907331898bcfc",
+    "assets/emoji.pack": "b0a0b406cf61eb3599be75268f2f6e1df1ba29f67196c06eec49b2c14351dc24",
+    "assets/emoji/compound/0_-1_0.png": "0ba43a087a17f3a7f405324c0b6b86083462d98be920b2684d48b88e2945eb97",
+    "assets/emoji/compound/0_-1_1.png": "676deafbd6bba6f33de0b7e1d06f79170851c4b9d81b9dc17cf80bacf1a3bef2",
+    "assets/emoji/compound/0_0_0.png": "ac2cffd6e613e35083786bf09e150d373f6ae0128996faeee83321a8afc96ede",
+    "assets/emoji/compound/0_0_1.png": "99ddbfca830166c9d2d15284604757a803a70c2290a1cabefcc742a5c9b8a8f0",
+    "assets/emoji/compound/0_1_0.png": "0c8856c35cac9ae225b394334db3c0bdf3af6c2d314d0b6f651d928e41e4cb40",
+    "assets/emoji/compound/0_1_1.png": "33066655eac4b8855043f5b55f3c3513d6eb647d98f52f616e834a9e1daefb90",
+    "assets/emoji/compound/0_2_0.png": "d16a213fb9234ece296a4fcae8b83064b85af221c0724d1db0e8fd2e3de545f3",
+    "assets/emoji/compound/0_2_1.png": "be07c3cee40c07d5cbced1126da7eaa59c0d127cd0cb11ac29c9d10d6dc4d432",
+    "assets/emoji/compound/0_3_0.png": "40e9118499bef72b3247dd969b4036b2a76ab4cf84836fd37def09c5ba5d404b",
+    "assets/emoji/compound/0_3_1.png": "c7eb6b08cb964c7570312b1b2f321d1585da131317ddcd8a6467e471a882ba3b",
+    "assets/emoji/compound/0_4_0.png": "87794e9c12a51d7579c4e3eaae1fe47f93be5547bc29eea0ef23317bf03d8f83",
+    "assets/emoji/compound/0_4_1.png": "344c6d1e2ab3901f0706badd09811c4a149f12475228822e29d604404db4f1b9",
+    "assets/flecks.png": "8d3fe3e8488b6cf26f9c3a149a9ca35e646edc1c1d5fc0ceb713f67481d4f38d",
+    "assets/fonts/currency_symbols.txt": "0051171d5f80c4bc72a2501c0b2f3c1683090c179e58843537c1f7e456c43068",
+    "assets/fonts/gram.ttf": "d7f4772e698115b15dbb157741892e30bf7f5ab14777324baeeca7a9071cdf60",
+    "assets/fonts/mw_bold.ttf": "6b4918689d3f5d2b82b5727e86a56f79909359cfc948ec0bfa5628fd5c30bd05",
+    "assets/fonts/mw_bolditalic.ttf": "b4271e53ee50f4182f22f4759117ca24eb24aa1b547eec277f9246b49d615ee4",
+    "assets/fonts/num.otf": "afa8e4eb576575c47b90ffd5065ffd91d583ee5c7ae81d4f3033fceb140378bf",
+    "assets/fonts/rcondensedbold.ttf": "95fba758c813b14b70649a846ec51462b817567f7761fb2f3d4208fca025d573",
+    "assets/fonts/rextrabold.ttf": "2256f38d3a72ae0ec0306c8ed051595c9c8675de10f3727da054b68e0e499414",
+    "assets/fonts/ritalic.ttf": "5a3a0ccd2dac34116c5ed9e2e3ad3ec43ef44f3c0f2d6d55ae784bec4a5df15d",
+    "assets/fonts/rmedium.ttf": "c4a17ec40f13be4a229e34893e3e04f19dd190f48b4908e0649402cb2229e9cb",
+    "assets/fonts/rmediumitalic.ttf": "e03f99f5a301d93f64c75ec7e5c16793701850f7e0a494b388ac05d168a3d241",
+    "assets/fonts/rmono.ttf": "ab153dea6beb96c27886dcb0414cb7bd48718564358c78fd96cdeb49bc6511a8",
+    "assets/fonts/rmono_var.ttf": "ffe6db2a820fad13df78365b4d471a5adb5d7530f409d462aa105a109586eb94",
+    "assets/grammars.dat": "45f9933f568884796c17fe57ac832ceb7d9dd072af7cb3291089a331693a9808",
+    "assets/models/coin_border.png": "3d639506eb4effc5fa4d6c7ed0404a3dbf0347970b1b3b89ae284c57b233ff55",
+    "assets/models/coin_inner.binobj": "581e763bd8e9d0aff778c4037b8c100867997fffc7ee9a8f43f31717a3eca847",
+    "assets/models/coin_logo.binobj": "9fe28e264f843e3fdb9c008480da64eaf8fbe2346d4bd11bd82d89854cce0cc6",
+    "assets/models/coin_outer.binobj": "e2701407d85ac99e586cdf5c5c3e79dfd352825b79ab544096fda73c3f94d224",
+    "assets/models/coin_stars.binobj": "ffc391d18657ac6a0e130d409f8bae54298f8ef3ff80cca745b1e9c781eb4305",
+    "assets/models/deal_border.png": "910c5304b6a4a38c3f374dc9c12a317b10ac8404e07b81532b262cbfc74d5982",
+    "assets/models/deal_logo.binobj": "d925a1988b4a8cf22c342436df3347e4c940950eea663931d9436d14f12cff45",
+    "assets/models/diamond_ios/anchors.bin": "0d5766f648aaa79cc21f25ae3b22582314ef0b607bfcd878aee556b62c22fadf",
+    "assets/models/diamond_ios/camera.bin": "8eefc0dc33a4b52dbbd1c92d7f8d314a845684b49e5fef05ad925b5a719c50d4",
+    "assets/models/diamond_ios/facetProjection.bin": "0654c1573d43f24503c05a1ab657bc82035aef07f5c4d43f0c2385de2b0e5a3b",
+    "assets/models/diamond_ios/frames.bin": "66cc376f8e59fcc9f21629f42f7de23d7ecddc67e6d301553b09da8886476c84",
+    "assets/models/diamond_ios/main.bin": "b870d53f6a27b6e8b1532d172e331b4a0b94a2d043642bd020fa28805d9b7f19",
+    "assets/models/diamond_ios/planes.bin": "c044bfadbb603e4903333b926b5c584f3d3d986381f90451b95e401df00b7085",
+    "assets/models/diamond_ios/small.bin": "fc0d15c14d6cc100aa8f6ffcdcf10bac2f95e560e3ca0a02569f99683f7b3c63",
+    "assets/models/diamond_ios/vertices.bin": "a6a664c247f2beb952a29dec1ef7a2278b1057ad91c50a32453373f02f8fb36d",
+    "assets/models/diamond_ios/widths.bin": "10f8690db5df0be462b30fcdc228f78b4bad333f1b6cb6000a950707d9cff135",
+    "assets/models/star.binobj": "80c4525cddb9157882427a695c68a5f60a989d99d64673a27e9c84b21d499da0",
+    "assets/monet_dark.attheme": "9c58a4894f537e78a4f02443dc1ffee63f6e3f562f3fe3613605134d6babb4b4",
+    "assets/monet_light.attheme": "8ab8761f4d5e532bc39225146826e6060f80aaf890179985c60da8cb8ec0d3d8",
+    "assets/night.attheme": "e73df71118515abdcc146462a0769e9e4bc9a8fd85e04dd78ffc61039e430185",
+    "assets/org/scilab/forge/jlatexmath/DefaultTeXFont.xml": "1fe3b543068cb7ba9a75abd79c31bb0782219321f339596807a50e28d2cf6802",
+    "assets/secureid_ocr_nn.dat": "068ff713ea9ada7dcca202106d90022de4fbbb762a2a004c39642e802b2063fe",
+    "assets/shaders/diamond/copyFragment.glsl": "24f59babbf279b6d900fb24b53271dbf2cfb5879773153f7e997a4f3b8ad5e32",
+    "assets/shaders/diamond/diamondFragment.glsl": "9e4e0433095664fbfc8524166fea33f4909b39fbb3ace6db26c27261edbcc7e8",
+    "assets/shaders/diamond/diamondVertex.glsl": "2d0ee6ef40e1ec05cf8e2cb188049c5ff47b59c70dc0cf1b169d3b7775edc01f",
+    "assets/shaders/diamond/fullscreenVertex.glsl": "895a1d58cdc23c4aa5ec11defd4e05297552d8ab78c9e28773cd3f8bda189c6b",
+    "assets/shaders/diamond/sparkleFragment.glsl": "8b7930daa34346996f3c215894f29ba40fc68e9ef089d63ba2d8457c564ba01a",
+    "assets/shaders/diamond/sparkleVertex.glsl": "0f913008df9fc53238186c33c45f717025dcb46504aee0729febffecb64a8c5c",
+    "assets/shaders/fragment3.glsl": "4ef5728a57654b211ef8cab4e94529c021febaceec98f1ecbfd2c6c51eeeeed5",
+    "assets/shaders/fragment4.glsl": "5f897eda680ae4ff0e37c3f830197bd2a1234c2591c959a462344903af92b1f3",
+    "assets/shaders/vertex2.glsl": "f5f970f90d67cd112ca4e1139a5a987925859ec380b0ddf83a268f27b73158ba",
+    "assets/shapes.dat": "ffabf2335eddc76a0ed7dc798f2e8e5fb67b988cd6bc61a751092328dac87657",
+    "assets/wallet_card_2d/face_0_0.webp": "320025db107e4705c849fda6714dc71a17933a69105dadcac28c6c60a190c84c",
+    "assets/wallet_card_2d/face_0_1.webp": "38a3db05b4d66531b1eba1670d256ed87de77a128201a9ae5477f7e40895954a",
+    "assets/wallet_card_2d/face_0_2.webp": "1913cdec4c6289555d1d4c73db62e61f74c321d3c310e4e4f1020d098023ac5d",
+    "assets/wallet_card_2d/face_0_3.webp": "ae3c63666dc12d15b74dce162ebd2ab724b7011cded6c7e5e2f47c0cfb2f8ed5",
+    "assets/wallet_card_2d/face_0_4.webp": "f62c516ab063af57f436ed636530636c3dc0b36f8ff8f2957f279f2c2d756700",
+    "assets/wallet_card_2d/face_0_5.webp": "f7f4f426c56da56964cdeef31ae0ca22b7f8398145b56779888f701b16743717",
+    "assets/wallet_card_2d/face_0_6.webp": "9c608dd5c24b9a451785d6a320c28623092ebc71e90299b8d1427d6b93b57c3b",
+    "assets/wallet_card_2d/face_0_7.webp": "bca83cd43bee96119aba22fa35a5a4e9377228ebda205b1281182624332cb8e3",
+    "assets/wallet_card_2d/face_1_0.webp": "c884a5dab07289ea564069788a972fbaabcdf409d994c8bb81750768a5aa06b0",
+    "assets/wallet_card_2d/face_1_1.webp": "be1de42bf545a68acc873001e3f7f66076ac9ea05966a82a1aeab5def09e5dde",
+    "assets/wallet_card_2d/face_1_2.webp": "8969a1d53608b1ebb207bcb62ea5a2774e5aa12621dcede6d82d2d2ef79a7c8d",
+    "assets/wallet_card_2d/face_1_3.webp": "f383025b9b125ac2544a76361686a0672ca629b3b7cbfdfacfd760b6f515a0d2",
+    "assets/wallet_card_2d/face_1_4.webp": "70396640153bafc0d6ef353b4bd51a30899f7809d242ac2a0a6af4758962523f",
+    "assets/wallet_card_2d/face_1_5.webp": "74f793e7b55fde5f250e3311db1721b8b42d07c71f4441d5f9aa466a73bf042a",
+    "assets/wallet_card_2d/face_1_6.webp": "c42f295a115ae97a7009746dba6f32be10791aa0c1864c355b995209ef17c0c2",
+    "assets/wallet_card_2d/face_1_7.webp": "870b1e0cdc6c05e8e41db7f365ce5927b83b4917d061aa47efae33491aa5ca5a",
+    "assets/wallet_card_2d/finish_dark.webp": "8a09a94a352a7e35ac214a02c23a876019c5a25b5290c4de8b10c4329c974de3",
+    "assets/wallet_card_2d/finish_light.webp": "628eeef285bffed13244f5aece11d630468c1bce3e1e629bd1ecb3c02d71f830",
+    "assets/wallet_card_2d/grain.webp": "668fb44692db11d63ab40bf4d796db3ab001db26de97b9357f7fa4f4b94d8aa9",
+    "assets/wallet_card_2d/groove_across.webp": "fffc33856f6e8f82ff447d2d3ea771940c4d1e4faaaf2f947038668aeb1eadeb",
+    "assets/wallet_card_2d/groove_along.webp": "57605b4f40cee82ac1aa25e8980c96be149aff3050b88a8d2e654fc0c2e8423c",
+    "assets/wallet_card_2d/icon_info_dark_0.webp": "a3fa99f1d4208f651ead37fcd458fa4f36cf13044c245bddbfea193d201bfe79",
+    "assets/wallet_card_2d/icon_info_dark_1.webp": "ebdd63f942d170d2d0c1c4d1fa1872f9f369fe1b54f4dc3a70d8610d1c35a355",
+    "assets/wallet_card_2d/icon_info_dark_2.webp": "7b368f12e855b6a47f297f50e4d9eeccbc121dd1bc897e94f4cf9cc2dfe29c3a",
+    "assets/wallet_card_2d/icon_info_dark_3.webp": "91bd547f5f6597f3516d79b41f4da16c5ad9a3d7ca6b4e69a2f8e8212c08a877",
+    "assets/wallet_card_2d/icon_info_dark_4.webp": "4b1b3df16fcf84648a2b93870fc55e06010ec884e6752871ff6432592ef9dbf2",
+    "assets/wallet_card_2d/icon_info_dark_5.webp": "445b1b0e5c12b6e35e84b576cb8dc15df8498e26d45406a1360e95f2536d6c7a",
+    "assets/wallet_card_2d/icon_info_dark_6.webp": "d7d471a24c8230730c2840c30d54d58935d17e702490c167990e16b63f46bf0e",
+    "assets/wallet_card_2d/icon_info_dark_7.webp": "bff4772e526a567d7a68ae1e446aaefc82130fa2f48c25218bbc8aaf25c0abad",
+    "assets/wallet_card_2d/icon_info_light_0.webp": "5d3bd9f974b612dd809a7885db87b823914bee935c2bc6bc558b76d3136d1f2b",
+    "assets/wallet_card_2d/icon_info_light_1.webp": "eb1ca19c3d130fba5582a72eab83122ddab428dbbc9b1812a992160a6a125e48",
+    "assets/wallet_card_2d/icon_info_light_2.webp": "d03a112d37fc6fe3e90d9f1a2d1dde89ce32ec9eff43ae45055ed929560bcf2a",
+    "assets/wallet_card_2d/icon_info_light_3.webp": "43953230b99fd0e4385bd9c55bbfb41e29f1e458fd11c7445b670af28b8ef8c4",
+    "assets/wallet_card_2d/icon_info_light_4.webp": "71bd4c58451bf17514263cde2044c66f6c66c9d564720f61bf6d634274a50fbb",
+    "assets/wallet_card_2d/icon_info_light_5.webp": "853e889a6a699f98efd0a9d37215acf39621466fc27fc7f78ecae7e1ff27bb50",
+    "assets/wallet_card_2d/icon_info_light_6.webp": "612b3bd4e535a212c1565866a49a71f41e1a5ae55986ad02925736640f5db132",
+    "assets/wallet_card_2d/icon_info_light_7.webp": "9c62014217aff83421e2121f6d26e22f31a6651c4542e1bd1a1ecb6b6b374334",
+    "assets/wallet_card_2d/icon_info_mask.webp": "fdb88145fe2632dde324545009224055eeb83bf3f4874d70e0582e5cc865d389",
+    "assets/wallet_card_2d/icon_qr_dark_0.webp": "a234571a3a386cd93a231a8e08e3fa136f5ee2c4fdc6dfba1ae7c63d48cbcad0",
+    "assets/wallet_card_2d/icon_qr_dark_1.webp": "5a4531dcc124ce67bef9e8275f38d7259aefa4c42dd897853f5d7ef1fe70da58",
+    "assets/wallet_card_2d/icon_qr_dark_2.webp": "73790b3819bad12bfb1043f65f3ff032e57d71bdbec6e429ec64b8ec75ff6e9f",
+    "assets/wallet_card_2d/icon_qr_dark_3.webp": "f5199069a0d737924ea1c438669f0d7b05015311fa34c028616502ddb8547a21",
+    "assets/wallet_card_2d/icon_qr_dark_4.webp": "a7f44382a8aa7f24d5a22720bb975a12839ed59898d8255068041972b9f63a67",
+    "assets/wallet_card_2d/icon_qr_dark_5.webp": "c090b4b95bcbccf3c870002a8012a76cee1fe8f1e1863612b76a3821bdb9b37c",
+    "assets/wallet_card_2d/icon_qr_dark_6.webp": "26d1db17685e393acbb443105847525a77ca6299a2703077ca29a3de1325fbb8",
+    "assets/wallet_card_2d/icon_qr_dark_7.webp": "0b0188d4954eb8580c31691e3a9a467ad08521cc9c41042184909e28ddf43fb5",
+    "assets/wallet_card_2d/icon_qr_light_0.webp": "d0600f1d2fbd57a48b5d6ec9ac1a091138c2f241502dcf8e980af9e2dd032a51",
+    "assets/wallet_card_2d/icon_qr_light_1.webp": "4c2ce916bde1664f278fdd9dfb263dbf610d0a4ca246c4c379eaf6525cb746d9",
+    "assets/wallet_card_2d/icon_qr_light_2.webp": "5e058117c0794a1d0cbb524a789e9f7c7d178c114c6445084c1b3c7210fe2542",
+    "assets/wallet_card_2d/icon_qr_light_3.webp": "49e7da0665a7982c2384954f84735da768a27c87cd8e66de060b4ef1b4a4cfde",
+    "assets/wallet_card_2d/icon_qr_light_4.webp": "703204a591356d1345498abdb956056d43b5b360feece5c8750e1a0c2c2cebc2",
+    "assets/wallet_card_2d/icon_qr_light_5.webp": "097ab6c07f963fa93bbf70d3cf8370786d79cc51a28d4f62f0964132f402db16",
+    "assets/wallet_card_2d/icon_qr_light_6.webp": "08a55d7b1d69ca063ec7973b92b2b8e38f4144df17bb29a8fb6f5a75d5f050dc",
+    "assets/wallet_card_2d/icon_qr_light_7.webp": "69759d7f231d586394573ea7be027d284cfc7916901c31df520ccdc0f885a540",
+    "assets/wallet_card_2d/icon_qr_mask.webp": "3191cc4f588eecb0b73172ec4cd47e4051e8017216f7dd57706c5d4b17620749",
+    "assets/wallet_card_2d/qr_brush_dark.webp": "f509a185c845791dac75ab7199ae7fdf46b7b098fe3a43c4ac0dde57e30ccd76",
+    "assets/wallet_card_2d/qr_brush_light.webp": "c3d3b114d285c6a564993d5a513d457c17116895325b2f1f77f6953bae5d5f6e",
+    "assets/youtube_embed.html": "64759a92e22868f3a7bc37381908520aff9bae31ef2c5e3cf998ac2f9c0d6c05"
+  },
+  "pinned_submodules": {
+    "TMessagesProj/jni/mtproto-engine": {
+      "commit": "0ba93d87ea300178ad8d2c0f6acdf636163d0000",
+      "root_notice_names": [
+        "LICENSE"
+      ],
+      "selected_binary_filenames": {},
+      "tracked_blobs": 278,
+      "upstream_gitlink": "0ba93d87ea300178ad8d2c0f6acdf636163d0000"
+    },
+    "TMessagesProj/jni/td": {
+      "commit": "022d60202e446ad1287b9fb68e687c8a0760788b",
+      "root_notice_names": [
+        "LICENSE_1_0.txt"
+      ],
+      "selected_binary_filenames": {},
+      "tracked_blobs": 1662,
+      "upstream_gitlink": "022d60202e446ad1287b9fb68e687c8a0760788b"
+    },
+    "TMessagesProj/jni/tgcalls": {
+      "commit": "acbf59f0b6108af3afff0d64c7125ac25a27884a",
+      "root_notice_names": [
+        "LICENSE"
+      ],
+      "selected_binary_filenames": {},
+      "tracked_blobs": 866,
+      "upstream_gitlink": "acbf59f0b6108af3afff0d64c7125ac25a27884a"
+    },
+    "TMessagesProj/jni/third_party/absl": {
+      "commit": "d9b93ccc244c39cb02fc9a3413dbeeed0ac95e70",
+      "root_notice_names": [
+        "LICENSE"
+      ],
+      "selected_binary_filenames": {},
+      "tracked_blobs": 1612,
+      "upstream_gitlink": "d9b93ccc244c39cb02fc9a3413dbeeed0ac95e70"
+    },
+    "TMessagesProj/jni/third_party/boost-regex": {
+      "commit": "4cbcd3078e6ae10d05124379623a1bf03fcb9350",
+      "root_notice_names": [],
+      "selected_binary_filenames": {},
+      "tracked_blobs": 395,
+      "upstream_gitlink": "4cbcd3078e6ae10d05124379623a1bf03fcb9350"
+    },
+    "TMessagesProj/jni/third_party/boringssl": {
+      "commit": "3dc4b63808921e914a3fb1fa61869abc3938781b",
+      "root_notice_names": [
+        "LICENSE"
+      ],
+      "selected_binary_filenames": {
+        "util/ar/testdata/linux/bar.cc.o": {
+          "bytes": 1616,
+          "git_blob": "92e83a9a1108df10391db6c58497cd9bf06cdd2d"
+        },
+        "util/ar/testdata/linux/foo.c.o": {
+          "bytes": 1464,
+          "git_blob": "6423c1d49bc09ac51932452bb8e306243fc83141"
+        },
+        "util/ar/testdata/linux/libsample.a": {
+          "bytes": 3328,
+          "git_blob": "cae6ae70c97f94667fb80becb0f420eccfa5d79b"
+        },
+        "util/ar/testdata/mac/bar.cc.o": {
+          "bytes": 860,
+          "git_blob": "9c60798532a0f424ed427f2820c245e97dc03252"
+        },
+        "util/ar/testdata/mac/foo.c.o": {
+          "bytes": 684,
+          "git_blob": "0f96a0a018b82f5ee5e0208921ff90105bfc7487"
+        },
+        "util/ar/testdata/mac/libsample.a": {
+          "bytes": 1864,
+          "git_blob": "b7d8eb5ce0ff38cd7f9f1c5758ef4904865c4889"
+        },
+        "util/ar/testdata/windows/sample.lib": {
+          "bytes": 5710,
+          "git_blob": "efeebb24e5427b0bccc5d1ad7755d3dd964f15ea"
+        },
+        "util/fipstools/inject_hash/testdata/empty.o": {
+          "bytes": 632,
+          "git_blob": "bb3bea8e12677efc6f2f6cb4257a68dff017f44a"
+        },
+        "util/fipstools/inject_hash/testdata/test.o": {
+          "bytes": 1208,
+          "git_blob": "73bd80d9a023d7d9fc512b6bec9ec4982b3db882"
+        }
+      },
+      "tracked_blobs": 8716,
+      "upstream_gitlink": "3dc4b63808921e914a3fb1fa61869abc3938781b"
+    },
+    "TMessagesProj/jni/third_party/dav1d": {
+      "commit": "6c7bee685677fd997a431302be4fea8ea4017606",
+      "root_notice_names": [
+        "COPYING"
+      ],
+      "selected_binary_filenames": {},
+      "tracked_blobs": 367,
+      "upstream_gitlink": "6c7bee685677fd997a431302be4fea8ea4017606"
+    },
+    "TMessagesProj/jni/third_party/ffmpeg": {
+      "commit": "74e4393595cf2b5857f0da925c4e0dd74ea306e5",
+      "root_notice_names": [
+        "COPYING.GPLv2",
+        "COPYING.GPLv3",
+        "COPYING.LGPLv2.1",
+        "COPYING.LGPLv3",
+        "LICENSE.md"
+      ],
+      "selected_binary_filenames": {},
+      "tracked_blobs": 11051,
+      "upstream_gitlink": "74e4393595cf2b5857f0da925c4e0dd74ea306e5"
+    },
+    "TMessagesProj/jni/third_party/libprisma": {
+      "commit": "94640c63c20eacdf70e37e23198d9ab53c802ebd",
+      "root_notice_names": [
+        "LICENSE"
+      ],
+      "selected_binary_filenames": {
+        "libprisma/grammars.dat": {
+          "bytes": 634492,
+          "git_blob": "e10af1ef615e592d0cdc3cdbfdbef201f330f7b4"
+        }
+      },
+      "tracked_blobs": 34,
+      "upstream_gitlink": "94640c63c20eacdf70e37e23198d9ab53c802ebd"
+    },
+    "TMessagesProj/jni/third_party/libsrtp": {
+      "commit": "cd5d177bf1fde755ddb4c7f0d9ff7693f8b49e5e",
+      "root_notice_names": [
+        "LICENSE"
+      ],
+      "selected_binary_filenames": {},
+      "tracked_blobs": 75,
+      "upstream_gitlink": "cd5d177bf1fde755ddb4c7f0d9ff7693f8b49e5e"
+    },
+    "TMessagesProj/jni/third_party/libvpx": {
+      "commit": "6df3ec34557879fff673706f4a1d9fbd0f3a6f0e",
+      "root_notice_names": [
+        "LICENSE"
+      ],
+      "selected_binary_filenames": {},
+      "tracked_blobs": 1258,
+      "upstream_gitlink": "6df3ec34557879fff673706f4a1d9fbd0f3a6f0e"
+    },
+    "TMessagesProj/jni/third_party/libyuv": {
+      "commit": "1e2e3a35993609da1d89ac170b907719d555f4b3",
+      "root_notice_names": [
+        "LICENSE"
+      ],
+      "selected_binary_filenames": {},
+      "tracked_blobs": 199,
+      "upstream_gitlink": "1e2e3a35993609da1d89ac170b907719d555f4b3"
+    },
+    "TMessagesProj/jni/third_party/openh264": {
+      "commit": "1bca62311e447fd9c39fc93de2c4b96cd5ce971c",
+      "root_notice_names": [
+        "LICENSE"
+      ],
+      "selected_binary_filenames": {},
+      "tracked_blobs": 742,
+      "upstream_gitlink": "1bca62311e447fd9c39fc93de2c4b96cd5ce971c"
+    },
+    "TMessagesProj/jni/third_party/sframe": {
+      "commit": "6a37f061f4eda0c6594c91ecf99b5ff498c8c124",
+      "root_notice_names": [
+        "LICENSE"
+      ],
+      "selected_binary_filenames": {},
+      "tracked_blobs": 39,
+      "upstream_gitlink": "6a37f061f4eda0c6594c91ecf99b5ff498c8c124"
+    },
+    "TMessagesProj/jni/third_party/sqlite": {
+      "commit": "57520227c95396ce39ba6ecaac8d475b78dd3964",
+      "root_notice_names": [
+        "LICENSE.md"
+      ],
+      "selected_binary_filenames": {},
+      "tracked_blobs": 2290,
+      "upstream_gitlink": "57520227c95396ce39ba6ecaac8d475b78dd3964"
+    },
+    "TMessagesProj/jni/third_party/xiph/ogg": {
+      "commit": "be05b13e98b048f0b5a0f5fa8ce514d56db5f822",
+      "root_notice_names": [
+        "COPYING"
+      ],
+      "selected_binary_filenames": {},
+      "tracked_blobs": 125,
+      "upstream_gitlink": "be05b13e98b048f0b5a0f5fa8ce514d56db5f822"
+    },
+    "TMessagesProj/jni/third_party/xiph/opus": {
+      "commit": "22244de5a79bd1d6d623c32e72bf1954b56235be",
+      "root_notice_names": [
+        "COPYING",
+        "LICENSE_PLEASE_READ.txt"
+      ],
+      "selected_binary_filenames": {},
+      "tracked_blobs": 755,
+      "upstream_gitlink": "22244de5a79bd1d6d623c32e72bf1954b56235be"
+    },
+    "TMessagesProj/jni/third_party/xiph/opusfile": {
+      "commit": "a55c164e9891a9326188b7d4d216ec9a88373739",
+      "root_notice_names": [
+        "COPYING"
+      ],
+      "selected_binary_filenames": {},
+      "tracked_blobs": 50,
+      "upstream_gitlink": "a55c164e9891a9326188b7d4d216ec9a88373739"
+    },
+    "TMessagesProj/jni/tinyasr": {
+      "commit": "70dc7786290e6481693242ab9f296b6e446576e1",
+      "root_notice_names": [
+        "LICENSE"
+      ],
+      "selected_binary_filenames": {
+        "models/ar.tzf.gz": {
+          "bytes": 31288207,
+          "git_blob": "e5b5af55e1ffcb6a8810ac80c3f84070c519e02d"
+        },
+        "models/bg-sr-hr-bs-sl-mk.tzf.gz": {
+          "bytes": 36792926,
+          "git_blob": "b9ac452fb4267758da0232cb4420d6fa2fa7e804"
+        },
+        "models/en-es-it-pt.tzf.gz": {
+          "bytes": 32201841,
+          "git_blob": "fa7fd4dd5521159511303a93b307cef17dfbd7b7"
+        },
+        "models/en-fa.tzf.gz": {
+          "bytes": 30111631,
+          "git_blob": "7e05ada18689b74815f301c02157c898bbd855a5"
+        },
+        "models/en-km.tzf.gz": {
+          "bytes": 30127841,
+          "git_blob": "d27d2c9df9ecf6fdb60a7a4f5a08e22a402c2264"
+        },
+        "models/en-ru-uk.tzf.gz": {
+          "bytes": 33400935,
+          "git_blob": "b3c9fc7d8f0270eaeae847dfb85d43e81450308f"
+        },
+        "models/fr-de.tzf.gz": {
+          "bytes": 32274593,
+          "git_blob": "12ade73014b8d33d2b7b12fa23b8e8fd5e9180e0"
+        },
+        "models/hi-mr-ur.tzf.gz": {
+          "bytes": 31845599,
+          "git_blob": "27176a4e7ca0cb5f1b4fe709a5c60c257c372aeb"
+        },
+        "models/id-ms.tzf.gz": {
+          "bytes": 31307751,
+          "git_blob": "e62b09365ba24bfeb475a8704dd6c37104669bf6"
+        },
+        "models/pl-cs-sk.tzf.gz": {
+          "bytes": 31813790,
+          "git_blob": "793fdfaa21522e330f0e2d62b8bd8154be4d40df"
+        },
+        "models/silero_vad.onnx.gz": {
+          "bytes": 1936861,
+          "git_blob": "a7c248644718ed29544de783889463a292995045"
+        },
+        "models/tinylid.bin.gz": {
+          "bytes": 3873157,
+          "git_blob": "bd9fb15e1a00b41bc23e5e8994e2f63b3ab2c83a"
+        },
+        "models/tinypar.tpar.gz": {
+          "bytes": 714848,
+          "git_blob": "32979b5bb15f2d83da7d5de3a78cd2c402d41011"
+        },
+        "models/tr-az.tzf.gz": {
+          "bytes": 31313514,
+          "git_blob": "1aaa2c366bd33dc6d269f126d5704a2b4aecc2c7"
+        },
+        "models/uz.tzf.gz": {
+          "bytes": 34192850,
+          "git_blob": "c401f86636f691edb358866ac1deafed68cc812f"
+        },
+        "models/zh.tzf.gz": {
+          "bytes": 37248441,
+          "git_blob": "ba43ae0609a817720c61a403bf7f7dd3039740b4"
+        },
+        "web/tinyasr-mt-relaxed.wasm": {
+          "bytes": 795882,
+          "git_blob": "4535d965cf2a7f1e9951691d22a439a7b7c393c9"
+        },
+        "web/tinyasr-mt.wasm": {
+          "bytes": 795542,
+          "git_blob": "35f85009e5b7c97c357ae04c312e4af20040d455"
+        },
+        "web/tinyasr-relaxed.wasm": {
+          "bytes": 752804,
+          "git_blob": "aebe464853be8b91e84238cf4e150814b06c1b79"
+        },
+        "web/tinyasr.wasm": {
+          "bytes": 753167,
+          "git_blob": "e0b8fd4665303ccaed9a05a0543deab472315b8f"
+        },
+        "web/tinylid.wasm": {
+          "bytes": 94406,
+          "git_blob": "3369c1c634eb0c7731bdc7e7343a117d0bcd553c"
+        }
+      },
+      "tracked_blobs": 47,
+      "upstream_gitlink": "70dc7786290e6481693242ab9f296b6e446576e1"
+    },
+    "TMessagesProj/jni/tinylid": {
+      "commit": "64739ceb84a49d2b57bf2b017ac5a70cb6659a4f",
+      "root_notice_names": [
+        "LICENSE"
+      ],
+      "selected_binary_filenames": {
+        "tinylid.bin.gz": {
+          "bytes": 3873157,
+          "git_blob": "bd9fb15e1a00b41bc23e5e8994e2f63b3ab2c83a"
+        }
+      },
+      "tracked_blobs": 12,
+      "upstream_gitlink": "5fea3f090665ecec763589a5b1c5af43595e3e6d"
+    },
+    "TMessagesProj/jni/tlottie": {
+      "commit": "59164037c284f877c75b9b791d2cdd098b4352a9",
+      "root_notice_names": [
+        "LICENSE"
+      ],
+      "selected_binary_filenames": {
+        "examples/android/gradle/wrapper/gradle-wrapper.jar": {
+          "bytes": 43453,
+          "git_blob": "e6441136f3d4ba8a0da8d277868979cfbc8ad796"
+        },
+        "examples/web/rlottie.wasm": {
+          "bytes": 394366,
+          "git_blob": "6245732421487ce7c4d79ed6da31105ea5eb65a8"
+        },
+        "examples/web/thorvg.wasm": {
+          "bytes": 905616,
+          "git_blob": "331bd5a2d7c41c13c9565a7eea0383c940e0d783"
+        },
+        "examples/web/tlottie.nosimd.wasm": {
+          "bytes": 607609,
+          "git_blob": "5e11dd792aa0c398947b494b5d4b9796117172c6"
+        },
+        "examples/web/tlottie.wasm": {
+          "bytes": 623969,
+          "git_blob": "dbee6ae85af809b02302106320094f87f2b58099"
+        }
+      },
+      "tracked_blobs": 105,
+      "upstream_gitlink": "59164037c284f877c75b9b791d2cdd098b4352a9"
+    },
+    "TMessagesProj/jni/voip/webrtc": {
+      "commit": "f52456fd658c01de0551d23a44ebfffe0f35c128",
+      "root_notice_names": [
+        "LICENSE",
+        "license_template.txt"
+      ],
+      "selected_binary_filenames": {
+        "data/audio_processing/android/output_data_fixed.pb": {
+          "bytes": 188,
+          "git_blob": "2f45fd367eb54e09bbea9b397603fbc053990f9f"
+        },
+        "data/audio_processing/android/output_data_float.pb": {
+          "bytes": 1244,
+          "git_blob": "1bf18c2a2a6e506d5914d2554fba27dd83034492"
+        },
+        "data/voice_engine/stereo_rtp_files/rtpplay.exe": {
+          "bytes": 87040,
+          "git_blob": "6f938c8fb220f73406e23295817e71c5fde58d4f"
+        },
+        "examples/androidapp/third_party/autobanh/lib/autobanh.jar": {
+          "bytes": 45472,
+          "git_blob": "5a10b7f3f185b0db8e60f4db2ed175923c12228c"
+        },
+        "test/fuzzers/corpora/sctp-packet-corpus/cookie-ack-sack.bin": {
+          "bytes": 32,
+          "git_blob": "4374f5aad510d05fd1e15bc81583390209ff86c5"
+        },
+        "test/fuzzers/corpora/sctp-packet-corpus/cookie-echo-data-data-data.bin": {
+          "bytes": 396,
+          "git_blob": "1f1d0be301649315553af7c06bd533d9b5acb971"
+        },
+        "test/fuzzers/corpora/sctp-packet-corpus/cookie-echo-data-data.bin": {
+          "bytes": 288,
+          "git_blob": "21a0c22837219c534135a764534290b997824cc6"
+        },
+        "test/fuzzers/corpora/sctp-packet-corpus/cookie-echo-data.bin": {
+          "bytes": 288,
+          "git_blob": "fc8600106e8eea1c15a291266ada8d1618a104a1"
+        },
+        "test/fuzzers/corpora/sctp-packet-corpus/data-fragment1.bin": {
+          "bytes": 1212,
+          "git_blob": "bec7b289e701e59a141dcb510ed0aa85c08a1fef"
+        },
+        "test/fuzzers/corpora/sctp-packet-corpus/forward-tsn.bin": {
+          "bytes": 20,
+          "git_blob": "ab98a0a4a7ff822d5bfb5c3c4a03e86df617a148"
+        },
+        "test/fuzzers/corpora/sctp-packet-corpus/heartbeat-ack.bin": {
+          "bytes": 56,
+          "git_blob": "59200abe5ebc03ab1b4756157d3afe750e233801"
+        },
+        "test/fuzzers/corpora/sctp-packet-corpus/heartbeat.bin": {
+          "bytes": 56,
+          "git_blob": "cef8cfe929af08f503019487efe129dd709d15c4"
+        },
+        "test/fuzzers/corpora/sctp-packet-corpus/init-ack.bin": {
+          "bytes": 364,
+          "git_blob": "80438434d0c2ddb9000c98e112fe2cf50d36f982"
+        },
+        "test/fuzzers/corpora/sctp-packet-corpus/init.bin": {
+          "bytes": 104,
+          "git_blob": "3fb4977d58a0cd44f08a64c0aa09deefc9e60c5c"
+        },
+        "test/fuzzers/corpora/sctp-packet-corpus/re-config.bin": {
+          "bytes": 34,
+          "git_blob": "74c74f337795872fb631c4b5801623aac2a7d599"
+        },
+        "test/fuzzers/corpora/sctp-packet-corpus/sack-data.bin": {
+          "bytes": 672,
+          "git_blob": "fe4de63863ebf5fac885ee9651854bd012dc99e6"
+        },
+        "test/fuzzers/corpora/sctp-packet-corpus/sack-gap-ack-1.bin": {
+          "bytes": 32,
+          "git_blob": "08494c151515d38d89e04f3eeec0071ffa9d3052"
+        }
+      },
+      "tracked_blobs": 7673,
+      "upstream_gitlink": "f52456fd658c01de0551d23a44ebfffe0f35c128"
+    },
+    "TMessagesProj/jni/wallet-engine": {
+      "commit": "5c65e47cb8d68727c20d89382d0bc51292486b9a",
+      "root_notice_names": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ],
+      "selected_binary_filenames": {
+        "examples/android/gradle/wrapper/gradle-wrapper.jar": {
+          "bytes": 45457,
+          "git_blob": "8bdaf60c75ab801e22807dde59e12a8735a34077"
+        }
+      },
+      "tracked_blobs": 745,
+      "upstream_gitlink": "5c65e47cb8d68727c20d89382d0bc51292486b9a"
+    },
+    "TMessagesProj/jni/whisper": {
+      "commit": "f24588a272ae8e23280d9c220536437164e6ed28",
+      "root_notice_names": [
+        "LICENSE"
+      ],
+      "selected_binary_filenames": {
+        "bindings/java/gradle/wrapper/gradle-wrapper.jar": {
+          "bytes": 61608,
+          "git_blob": "ccebba7710deaf9f98673a68957ea02138b60d0a"
+        },
+        "examples/whisper.android.java/gradle/wrapper/gradle-wrapper.jar": {
+          "bytes": 54329,
+          "git_blob": "f6b961fd5a86aa5fbfe90f707c3138408be7c718"
+        },
+        "examples/whisper.android/gradle/wrapper/gradle-wrapper.jar": {
+          "bytes": 59203,
+          "git_blob": "e708b1c023ec8b20f512888fe07c5bd3ff77bb8f"
+        },
+        "models/for-tests-ggml-base.bin": {
+          "bytes": 575451,
+          "git_blob": "93cd25b9ea3dc6387bc5aa4bae0be70962ca2588"
+        },
+        "models/for-tests-ggml-base.en.bin": {
+          "bytes": 586836,
+          "git_blob": "8d9635c4b450392a35db038aee147198f6bcce97"
+        },
+        "models/for-tests-ggml-large.bin": {
+          "bytes": 575451,
+          "git_blob": "6f73b5bf401199e0fd5116d3ed16e40ac15eda8d"
+        },
+        "models/for-tests-ggml-medium.bin": {
+          "bytes": 575451,
+          "git_blob": "6ca087929c5827f653424efef88c8dd02279036c"
+        },
+        "models/for-tests-ggml-medium.en.bin": {
+          "bytes": 586836,
+          "git_blob": "281ebdbb41c2d9b30ad55cab57724bdfbc7c8e81"
+        },
+        "models/for-tests-ggml-small.bin": {
+          "bytes": 575451,
+          "git_blob": "e9439e99f87b825d10bcf9e08c4ad4fc905b06fc"
+        },
+        "models/for-tests-ggml-small.en.bin": {
+          "bytes": 586836,
+          "git_blob": "8b301de0a63748c6dda6a9fe7443544362a4ac0b"
+        },
+        "models/for-tests-ggml-tiny.bin": {
+          "bytes": 575451,
+          "git_blob": "1351aeba9b17d782f15baf46716c34dcfba0a30c"
+        },
+        "models/for-tests-ggml-tiny.en.bin": {
+          "bytes": 586836,
+          "git_blob": "30868e1c8e3a6e56c88c5fed48aa5e5192a88c2b"
+        },
+        "models/for-tests-silero-v6.2.0-ggml.bin": {
+          "bytes": 885098,
+          "git_blob": "e08fad67d940cf952de1c858c6e151dfaf3b53e9"
+        }
+      },
+      "tracked_blobs": 1791,
+      "upstream_gitlink": "f24588a272ae8e23280d9c220536437164e6ed28"
+    },
+    "TMessagesProj_Modules/jlatexmath": {
+      "commit": "7f5bf74af829081093b01155dbdd85acd2ee7c90",
+      "root_notice_names": [
+        "COPYING",
+        "LICENSE"
+      ],
+      "selected_binary_filenames": {
+        "gradle/wrapper/gradle-wrapper.jar": {
+          "bytes": 55616,
+          "git_blob": "5c2d1cf016b3885f6930543d57b744ea8c220a1a"
+        }
+      },
+      "tracked_blobs": 451,
+      "upstream_gitlink": "7f5bf74af829081093b01155dbdd85acd2ee7c90"
+    },
+    "TMessagesProj_Modules/media": {
+      "commit": "393837e1b6f2591d0fa943c176fefeb5952955ad",
+      "root_notice_names": [
+        "LICENSE"
+      ],
+      "selected_binary_filenames": {
+        "gradle/wrapper/gradle-wrapper.jar": {
+          "bytes": 59821,
+          "git_blob": "41d9927a4d4fb3f96a785543079b8df6723c946b"
+        },
+        "libraries/decoder_midi/src/main/assets/sonivox_wave_data.dat": {
+          "bytes": 429371,
+          "git_blob": "9f6ce5412899d54359c7914808a8658168b4aa39"
+        },
+        "libraries/test_data/src/test/assets/media/dvbsi/ait_no_url_base.bin": {
+          "bytes": 39,
+          "git_blob": "b1215d5d94465de6d64c514deb54254d3a86b421"
+        },
+        "libraries/test_data/src/test/assets/media/dvbsi/ait_no_url_path.bin": {
+          "bytes": 50,
+          "git_blob": "4fedaf6c767c511646eb79a3e11126a0e6bbeb85"
+        },
+        "libraries/test_data/src/test/assets/media/dvbsi/ait_typical.bin": {
+          "bytes": 105,
+          "git_blob": "0ab2d3f1fe915ec29a4eb4d6aa9aa164f7069517"
+        }
+      },
+      "tracked_blobs": 6799,
+      "upstream_gitlink": "393837e1b6f2591d0fa943c176fefeb5952955ad"
+    }
+  },
+  "reduced": true,
+  "scope": "Pinned Git trees, selected working files and cached Maven artifacts. Not clearance.",
+  "selected_cache_only": {
+    "com.google.zxing:core:3.5.4": [
+      {
+        "file": "core-3.5.4.pom",
+        "pom_licenses": [],
+        "sha256": "502c7368ae869f15428c020a2432eec9dde7436454f3edd1816e0d4b3d0609bf"
+      },
+      {
+        "file": "core-3.5.4.jar",
+        "libraries": {},
+        "notice_names": [],
+        "sha256": "71de5d89341b5fcf5dd89da7f44e84d825d0e084cdf3ec77c9abe26b0f0ceb13"
+      }
+    ],
+    "com.google.zxing:zxing-parent:3.5.4": [
+      {
+        "file": "zxing-parent-3.5.4.pom",
+        "pom_licenses": [
+          {
+            "name": "The Apache Software License, Version 2.0",
+            "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+          }
+        ],
+        "sha256": "9133f322d86101c5c478c08ea3d6734dc376423937ddab1aa2a06aae24fc85c9"
+      }
+    ],
+    "com.neovisionaries:nv-websocket-client:2.14": [
+      {
+        "file": "nv-websocket-client-2.14.jar",
+        "libraries": {},
+        "notice_names": [],
+        "sha256": "eed0fb6f5ef5db17d087039f1e829cfe827363b2863265258a96f0ed323313b7"
+      },
+      {
+        "file": "nv-websocket-client-2.14.pom",
+        "pom_licenses": [
+          {
+            "name": "The Apache Software License, Version 2.0",
+            "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+          }
+        ],
+        "sha256": "571b4b81691210af47d34b57ed4c3f2df0797e42f5e4a56d79035f475970d009"
+      }
+    ],
+    "com.stripe:stripe-android:2.0.2": [
+      {
+        "file": "stripe-android-2.0.2.pom",
+        "pom_licenses": [
+          {
+            "name": "The MIT License",
+            "url": "https://raw.githubusercontent.com/stripe/stripe-android/master/LICENSE"
+          }
+        ],
+        "sha256": "b858af2eef24e2227f83f569fc351cd5f69ab77599e6111026aa8a2c4b4281f9"
+      },
+      {
+        "file": "stripe-android-2.0.2.aar",
+        "libraries": {},
+        "notice_names": [],
+        "sha256": "1affcb48131775fa5b31b8df02e49e4bb6ca1dd6d5c379ee5700d28cd8cd4bba"
+      }
+    ],
+    "org.maplibre.gl:android-sdk-opengl:13.8.0": [
+      {
+        "file": "android-sdk-opengl-13.8.0.aar",
+        "libraries": {
+          "jni/arm64-v8a/libmaplibre.so": {
+            "load_segments": [
+              {
+                "align": 16384,
+                "index": 1,
+                "offset": 0,
+                "ok": true,
+                "vaddr": 0
+              },
+              {
+                "align": 16384,
+                "index": 2,
+                "offset": 10795360,
+                "ok": true,
+                "vaddr": 10811744
+              },
+              {
+                "align": 16384,
+                "index": 3,
+                "offset": 11055016,
+                "ok": true,
+                "vaddr": 11087784
+              }
+            ],
+            "sha256": "afc899b956c15b17b88f238d893914349114235f27457265b3acaa5a0c50b8fb"
+          },
+          "jni/armeabi-v7a/libmaplibre.so": {
+            "sha256": "a7274c1b404430935fcc29e9aad65506bd9f2cc10260a06171bc36eb04212c98"
+          },
+          "jni/x86/libmaplibre.so": {
+            "sha256": "89124561d9f46f617467aa36d25114d1db0bdc7ed3e6b22293534db9126269d8"
+          },
+          "jni/x86_64/libmaplibre.so": {
+            "load_segments": [
+              {
+                "align": 16384,
+                "index": 1,
+                "offset": 0,
+                "ok": true,
+                "vaddr": 0
+              },
+              {
+                "align": 16384,
+                "index": 2,
+                "offset": 11177744,
+                "ok": true,
+                "vaddr": 11194128
+              },
+              {
+                "align": 16384,
+                "index": 3,
+                "offset": 11437136,
+                "ok": true,
+                "vaddr": 11469904
+              }
+            ],
+            "sha256": "144932d9a6749e33136f22f9bf3a98fbdcfa603307e5c904fe842693d5e3a7a8"
+          }
+        },
+        "notice_names": [],
+        "sha256": "847e0bc7149254965064440f617c5a9c317dbd899870c8a77fb628ef3190d041"
+      },
+      {
+        "file": "android-sdk-opengl-13.8.0.pom",
+        "pom_licenses": [
+          {
+            "name": "BSD",
+            "url": "https://opensource.org/licenses/BSD-2-Clause"
+          }
+        ],
+        "sha256": "d385aefb11bd875efadd0323390e9d7277934d12607ea936ede443217441c8eb"
+      }
+    ],
+    "org.nanohttpd:nanohttpd:2.3.1": [
+      {
+        "file": "nanohttpd-2.3.1.jar",
+        "libraries": {},
+        "notice_names": [
+          "LICENSE.txt"
+        ],
+        "sha256": "de864c47818157141a24c9acb36df0c47d7bf15b7ff48c90610f3eb4e5df0e58"
+      },
+      {
+        "file": "nanohttpd-2.3.1.pom",
+        "pom_licenses": [],
+        "sha256": "567769c8e846fa98d24e656ac54f2a992226fa21086979f29b6ea44cdb8d91e3"
+      }
+    ],
+    "org.unifiedpush.android:connector:3.3.6": [
+      {
+        "file": "connector-3.3.6.pom",
+        "pom_licenses": [
+          {
+            "name": "The Apache License, Version 2.0",
+            "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+          }
+        ],
+        "sha256": "3ced633da5ab0d36510347ce1ae05db97c433596963d6bd3eeafb7c356cfa7d8"
+      },
+      {
+        "file": "connector-3.3.6.aar",
+        "libraries": {},
+        "notice_names": [],
+        "sha256": "37bbdeb4516714b88d6109856dc9a17c70968457d861e8d28573addd25ab29ee"
+      }
+    ]
+  },
+  "working_file_sha256": {
+    "TMessagesProj/build.gradle": "1ca0576977f72c00e387c161c1b35775faff4bde86d82a926ba560968deea09b",
+    "TMessagesProj/jni/CMakeLists.txt": "21365e69eb7a6c7a4d3a44b251833b8e7ab6981e51dcef38f600ec03ee0b3bd1",
+    "TMessagesProj/jni/rust-bundle/Cargo.lock": "89b6e1ba35ba78df3e574265318844061bc8c412fb45b1a58fbfdb917e810582",
+    "TMessagesProj/jni/rust-bundle/Cargo.toml": "9e488e5fb4ab8ba21ca0b177176b35a8e0056aaa3c6b64f2a5f3853be04ae3ab",
+    "TMessagesProj/jni/tinyasr/models/tinylid.bin.gz": "bdbe2aa4284e50a3e925e9d691288dfc1a5e30ae17a4239683029a191ba773c5",
+    "TMessagesProj/jni/tinylid/tinylid.bin.gz": "bdbe2aa4284e50a3e925e9d691288dfc1a5e30ae17a4239683029a191ba773c5",
+    "TMessagesProj/jni/twidget/rust/Cargo.lock": "6c6957955ce43ea9fea1662c1fe28dd8b06058f9ad0aea15a6f6ea2b2694a72b",
+    "TMessagesProj/jni/twidget/rust/Cargo.toml": "554122f79db7c12c14f740ec593db4786dcf28278e685e72755813a28f50df4c",
+    "TMessagesProj_App/build.gradle": "4cfa08f5cb89b00a94847b13876d6b55df5f37b5a33caa6ff794b25b90417ac3",
+    "build.gradle": "cc33e96d1de6e76c41f1e4d7d4865847dae0e43cfaf0895f3e4df92c581846f8"
+  }
+}

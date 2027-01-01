@@ -1,0 +1,796 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ContactsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ContactsActivity.java
+index c973e29..cc96d4b 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ContactsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ContactsActivity.java
+@@ -13,9 +13,7 @@ import static org.telegram.messenger.AndroidUtilities.lerp;
+ import static org.telegram.messenger.LocaleController.getString;
+ 
+ import android.Manifest;
+-import android.annotation.TargetApi;
+ import android.app.Activity;
+-import android.app.Dialog;
+ import android.content.Context;
+ import android.content.Intent;
+ import android.content.SharedPreferences;
+@@ -25,8 +23,6 @@ import android.graphics.drawable.Drawable;
+ import android.net.Uri;
+ import android.os.Build;
+ import android.os.Bundle;
+-import android.os.SystemClock;
+-import android.provider.Settings;
+ import android.text.Editable;
+ import android.text.InputType;
+ import android.text.TextWatcher;
+@@ -51,7 +47,6 @@ import androidx.recyclerview.widget.LinearLayoutManager;
+ import androidx.recyclerview.widget.RecyclerView;
+ 
+ import org.telegram.messenger.AndroidUtilities;
+-import org.telegram.messenger.ApplicationLoader;
+ import org.telegram.messenger.BuildVars;
+ import org.telegram.messenger.ChatObject;
+ import org.telegram.messenger.ContactsController;
+@@ -89,6 +84,7 @@ import org.telegram.ui.Cells.UserCell;
+ import org.telegram.ui.Components.AlertsCreator;
+ import org.telegram.ui.Components.Bulletin;
+ import org.telegram.ui.Components.BulletinFactory;
++import org.telegram.ui.Components.PermissionRequest;
+ import org.telegram.ui.Components.ContactsEmptyView;
+ import org.telegram.ui.Components.CubicBezierInterpolator;
+ import org.telegram.ui.Components.EditTextBoldCursor;
+@@ -152,8 +148,10 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
+     private ContactsActivityDelegate delegate;
+     private String initialSearchString;
+ 
+-    private AlertDialog permissionDialog;
+-    private boolean askAboutContacts = true;
++    private SimpleActionBarMenuItem syncItem;
++    private Object syncRequest;
++    private Runnable pendingContactResult;
++    private long contactPermissionDeclinedBy;
+ 
+     private boolean disableSections;
+ 
+@@ -163,11 +161,10 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
+ 
+     private String searchQuery;
+ 
+-    private boolean checkPermission = true;
+-    private long permissionRequestTime;
+-
+     private final static int search_button = 0;
+     private final static int sort_button = 1;
++    private final static int sync_contacts_button = 2;
++    private final static int contact_options = 3;
+ 
+     private final static int delete = 100;
+ 
+@@ -188,7 +185,6 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
+         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.updateInterfaces);
+         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.encryptedChatCreated);
+         NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.closeChats);
+-        checkPermission = UserConfig.getInstance(currentAccount).syncContacts;
+         if (arguments != null) {
+             onlyUsers = arguments.getBoolean("onlyUsers", false);
+             destroyAfterSelect = arguments.getBoolean("destroyAfterSelect", false);
+@@ -225,6 +221,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
+ 
+     @Override
+     public void onFragmentDestroy() {
++        clearContactRequest();
+         super.onFragmentDestroy();
+         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.contactsDidLoad);
+         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.updateInterfaces);
+@@ -278,6 +275,8 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
+                     }
+                 } else if (id == delete) {
+                     performSelectedContactsDelete();
++                } else if (id == sync_contacts_button) {
++                    requestContactSync();
+                 } else if (id == sort_button) {
+                     toggleSort();
+                 }
+@@ -341,6 +340,13 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
+         if (!createSecretChat && !returnAsResult) {
+             sortItem = menu.addItem(sort_button, sortByName ? R.drawable.msg_contacts_time : R.drawable.msg_contacts_name);
+             sortItem.setContentDescription(getString(R.string.AccDescrContactSorting));
++            if (needPhonebook && !onlyUsers) {
++                syncItem = menu.addItem(contact_options, R.drawable.ic_ab_other);
++                syncItem.setContentDescription(org.fluxgram.ui.UiText.pick("联系人选项", "Contact options"));
++                syncItem.addSubItem(sync_contacts_button, R.drawable.msg_contacts, org.fluxgram.ui.UiText.pick("同步手机通讯录", "Sync phone contacts"));
++                syncItem.addSubItem(sort_button, R.drawable.msg_contacts_name, org.fluxgram.ui.UiText.pick("更改排序方式", "Change sort order"));
++                updateSyncItem();
++            }
+         }
+ 
+         listView = new RecyclerListView(context);
+@@ -1067,112 +1073,114 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
+     @Override
+     public void onResume() {
+         super.onResume();
++        updateSyncItem();
++        resumeContactResult();
+         if (listViewAdapter != null) {
+             listViewAdapter.notifyDataSetChanged();
+         }
+     }
+ 
+     @Override
+-    public void onBecomeFullyVisible() {
+-        super.onBecomeFullyVisible();
+-        if (checkPermission && Build.VERSION.SDK_INT >= 23) {
+-            Activity activity = getParentActivity();
+-            if (activity != null) {
+-                checkPermission = false;
+-                if (activity.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED/* ||
+-                    activity.checkSelfPermission(Manifest.permission.WRITE_CONTACTS) != PackageManager.PERMISSION_GRANTED*/) {
+-                    if (activity.shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS)/* ||
+-                        activity.shouldShowRequestPermissionRationale(Manifest.permission.WRITE_CONTACTS)*/) {
+-                        AlertDialog.Builder builder = AlertsCreator.createContactsPermissionDialog(activity, param -> {
+-                            askAboutContacts = param != 0;
+-                            if (param == 0) {
+-                                return;
+-                            }
+-                            askForPermissons(false);
+-                        });
+-                        showDialog(permissionDialog = builder.create());
+-                    } else {
+-                        askForPermissons(true);
+-                    }
+-                }
+-            }
+-        }
++    public void onBecomeFullyHidden() {
++        clearContactRequest();
++        super.onBecomeFullyHidden();
+     }
+ 
+-    protected RecyclerListView getListView() {
+-        return listView;
++    private void clearContactRequest() {
++        pendingContactResult = null;
++        syncRequest = null;
+     }
+ 
+-    @Override
+-    protected void onDialogDismiss(Dialog dialog) {
+-        super.onDialogDismiss(dialog);
+-        if (permissionDialog != null && dialog == permissionDialog && getParentActivity() != null && askAboutContacts) {
+-            askForPermissons(false);
+-        }
++    private void resumeContactResult() {
++        if (isPaused() || pendingContactResult == null) return;
++        Runnable result = pendingContactResult;
++        pendingContactResult = null;
++        result.run();
+     }
+ 
+-    @TargetApi(Build.VERSION_CODES.M)
+-    private void askForPermissons(boolean alert) {
+-        Activity activity = getParentActivity();
+-        if (activity == null || !UserConfig.getInstance(currentAccount).syncContacts || activity.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED/* && activity.checkSelfPermission(Manifest.permission.WRITE_CONTACTS) == PackageManager.PERMISSION_GRANTED*/) {
+-            return;
+-        }
+-        if (alert && askAboutContacts) {
+-            AlertDialog.Builder builder = AlertsCreator.createContactsPermissionDialog(activity, param -> {
+-                MessagesController.getGlobalNotificationsSettings().edit().putBoolean("askAboutContacts2", false).commit();
+-                NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.contactsPermissionBadgeCheck);
+-                askAboutContacts = param != 0;
+-                if (param == 0) {
+-                    return;
+-                }
+-                askForPermissons(false);
+-            });
+-            showDialog(builder.create());
+-            return;
+-        }
+-        permissionRequestTime = SystemClock.elapsedRealtime();
+-        ArrayList<String> permissons = new ArrayList<>();
+-        permissons.add(Manifest.permission.READ_CONTACTS);
+-        permissons.add(Manifest.permission.WRITE_CONTACTS);
+-        permissons.add(Manifest.permission.GET_ACCOUNTS);
+-        String[] items = permissons.toArray(new String[0]);
+-        try {
+-            activity.requestPermissions(items, 1);
+-        } catch (Exception e) {
+-            FileLog.e(e);
++    // illgram: reading the phone book requires a separate, explicit action.
++    private boolean canSyncContacts(Activity activity, long owner) {
++        return activity != null && activity == getParentActivity() && activity == LaunchActivity.instance
++                && !activity.isFinishing() && !activity.isDestroyed() && !isFinishing()
++                && !SharedConfig.appLocked && !SharedConfig.isWaitingForPasscodeEnter
++                && currentAccount == UserConfig.selectedAccount && owner != 0
++                && getUserConfig().getClientUserId() == owner && getUserConfig().syncContacts
++                && needPhonebook && !createSecretChat && !returnAsResult && !onlyUsers;
++    }
++
++    private void updateSyncItem() {
++        if (syncItem != null) {
++            boolean visible = Build.VERSION.SDK_INT >= 23 && canSyncContacts(getParentActivity(), getUserConfig().getClientUserId())
++                    && !ContactsController.hasContactsPermission();
++            syncItem.setShown(visible, false);
++            checkUi_sortItem();
+         }
+     }
+ 
+-    @Override
+-    public void onRequestPermissionsResultFragment(int requestCode, String[] permissions, int[] grantResults) {
+-        if (requestCode == 1) {
+-            for (int a = 0; a < permissions.length; a++) {
+-                if (grantResults.length <= a) {
+-                    continue;
++    private void requestContactSync() {
++        Activity activity = getParentActivity();
++        long owner = getUserConfig().getClientUserId();
++        if (Build.VERSION.SDK_INT < 23 || isPaused() || getVisibleDialog() != null || syncRequest != null
++                || !canSyncContacts(activity, owner) || ContactsController.hasContactsPermission()) return;
++        // A false rationale alone also occurs before the first request.
++        boolean settings = contactPermissionDeclinedBy == owner
++                && !PermissionRequest.canAskPermission(Manifest.permission.READ_CONTACTS);
++        AlertDialog.Builder builder = new AlertDialog.Builder(activity, getResourceProvider());
++        builder.setTitle(org.fluxgram.ui.UiText.pick("同步手机通讯录", "Sync phone contacts"));
++        builder.setMessage((settings ? org.fluxgram.ui.UiText.pick("系统可能不再弹出授权提示。你可以在应用权限中查看通讯录设置。\n\n", "The permission prompt may no longer appear. Check Contacts in app permissions.\n\n") : "")
++                + org.fluxgram.ui.UiText.pick("允许后，已开启联系人同步的账号可能会把手机联系人的姓名和号码上传到 Telegram。不同步也能使用已有的 Telegram 联系人。", "If you allow access, accounts with contact sync on may upload names and phone numbers to Telegram. You can still use existing Telegram contacts without syncing."));
++        builder.setNegativeButton(org.fluxgram.ui.UiText.pick("暂不", "Not now"), null);
++        builder.setPositiveButton(settings ? org.fluxgram.ui.UiText.pick("查看权限设置", "View permissions") : org.fluxgram.ui.UiText.pick("继续", "Continue"), (dialog, which) -> {
++            if (dialog != getVisibleDialog() || !dialog.isShowing() || isPaused() || syncRequest != null
++                    || !canSyncContacts(activity, owner) || ContactsController.hasContactsPermission()) return;
++            if (settings) {
++                if (!PermissionRequest.tryOpenPermissionSettings(activity)) {
++                    BulletinFactory.of(this).createSimpleBulletin(R.raw.contacts_sync_off,
++                            org.fluxgram.ui.UiText.pick("无法打开权限设置。请在系统设置中找到 illgram，查看通讯录权限。", "Can’t open permissions. Check Contacts for illgram in system settings.")).show();
+                 }
+-                if (Manifest.permission.READ_CONTACTS.equals(permissions[a])) {
+-                    if (grantResults[a] == PackageManager.PERMISSION_GRANTED) {
+-                        ContactsController.getInstance(currentAccount).forceImportContacts();
+-                    } else {
+-                        MessagesController.getGlobalNotificationsSettings().edit()
+-                            .putBoolean("askAboutContacts", askAboutContacts = false)
+-                            .putBoolean("askAboutContacts2", false)
+-                            .apply();
+-                        if (SystemClock.elapsedRealtime() - permissionRequestTime < 200) {
+-                            try {
+-                                Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+-                                Uri uri = Uri.fromParts("package", ApplicationLoader.applicationContext.getPackageName(), null);
+-                                intent.setData(uri);
+-                                getParentActivity().startActivity(intent);
+-                            } catch (Exception e) {
+-                                FileLog.e(e);
+-                            }
++                return;
++            }
++            Object request = syncRequest = new Object();
++            try {
++                PermissionRequest.requestPermissions(new String[]{Manifest.permission.READ_CONTACTS}, results -> {
++                    if (syncRequest != request) return;
++                    syncRequest = null;
++                    if (!canSyncContacts(activity, owner)) return;
++                    boolean granted = results.length == 1 && results[0] == PackageManager.PERMISSION_GRANTED;
++                    boolean denied = results.length == 1 && results[0] == PackageManager.PERMISSION_DENIED;
++                    // Android can deliver the result while this page is still paused.
++                    pendingContactResult = () -> {
++                        if (!canSyncContacts(activity, owner)) return;
++                        updateSyncItem();
++                        boolean allowed = ContactsController.hasContactsPermission();
++                        contactPermissionDeclinedBy = denied && !allowed ? owner : 0;
++                        if (granted && allowed) {
++                            getContactsController().forceImportContacts();
++                        } else if (!allowed) {
++                            BulletinFactory.of(this).createSimpleBulletin(R.raw.contacts_sync_off,
++                                    denied ? org.fluxgram.ui.UiText.pick("未获得通讯录权限。你可以继续使用已有联系人。", "Contacts access denied. You can still use existing contacts.")
++                                            : org.fluxgram.ui.UiText.pick("未完成授权，你可以继续使用已有联系人。", "Permission request incomplete. You can still use existing contacts.")).show();
+                         }
+-                    }
+-                    break;
+-                }
++                    };
++                    resumeContactResult();
++                });
++            } catch (RuntimeException error) {
++                if (syncRequest != request) throw error;
++                syncRequest = null;
++                BulletinFactory.of(this).createSimpleBulletin(R.raw.contacts_sync_off,
++                        org.fluxgram.ui.UiText.pick("无法申请通讯录权限，请稍后再试。", "Can’t request contacts access. Try again later.")).show();
+             }
+-        }
++        });
++        showDialog(builder.create(), dismissed -> {
++            if (canSyncContacts(activity, owner)) {
++                MessagesController.getGlobalNotificationsSettings().edit().putBoolean("askAboutContacts2", false).apply();
++                getNotificationCenter().postNotificationName(NotificationCenter.contactsPermissionBadgeCheck);
++            }
++        });
++    }
++
++    protected RecyclerListView getListView() {
++        return listView;
+     }
+ 
+     @Override
+@@ -1387,7 +1395,9 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
+ 
+     private void checkUi_sortItem() {
+         if (sortItem != null) {
+-            sortItem.setShown(listViewAdapter != null && !listViewAdapter.isEmpty(), true);
++            boolean canSort = listViewAdapter != null && !listViewAdapter.isEmpty();
++            if (syncItem != null) syncItem.setSubItemShown(sort_button, canSort);
++            sortItem.setShown(canSort && (syncItem == null || !syncItem.isItemShown()), true);
+         }
+     }
+ 
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java
+index b66398f..a5f7c79 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java
+@@ -23,7 +23,6 @@ import android.animation.AnimatorListenerAdapter;
+ import android.animation.AnimatorSet;
+ import android.animation.ObjectAnimator;
+ import android.animation.ValueAnimator;
+-import android.annotation.TargetApi;
+ import android.app.Activity;
+ import android.app.Dialog;
+ import android.app.NotificationManager;
+@@ -633,8 +632,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
+     private ArrayList<TLRPC.Dialog> frozenDialogsList;
+     private boolean dialogsListFrozen;
+ 
+-    private AlertDialog permissionDialog;
+-    private boolean askAboutContacts = true;
+ 
+     private boolean closeSearchFieldOnHide;
+     private long searchDialogId;
+@@ -646,6 +643,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
+     private boolean floatingForceVisible;
+ 
+     private boolean checkPermission = true;
++    private Runnable pendingNotificationCheck;
++    private Runnable pendingNotificationResult;
++    private Object notificationRequest;
+ 
+     private int currentConnectionState;
+ 
+@@ -2792,7 +2792,6 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
+         }
+ 
+         if (initialDialogsType == DIALOGS_TYPE_DEFAULT) {
+-            askAboutContacts = MessagesController.getGlobalNotificationsSettings().getBoolean("askAboutContacts", true);
+             SharedConfig.loadProxyList();
+         }
+ 
+@@ -2982,6 +2981,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
+ 
+     @Override
+     public void onFragmentDestroy() {
++        clearNotificationRequest();
+         AndroidUtilities.cancelRunOnUIThread(resortAfterTopicsLoaded);
+         endListViews();
+         super.onFragmentDestroy();
+@@ -7117,50 +7117,19 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
+             tosAccepted = true;
+         }
+         final NotificationManager notificationManager = (NotificationManager) getContext().getSystemService(Context.NOTIFICATION_SERVICE);
+-        if (tosAccepted && folderId == 0 && communityId == 0 && checkPermission && !onlySelect && Build.VERSION.SDK_INT >= 23) {
++        if (pendingNotificationResult != null || askingForPermissions) {
++            // Don't cover the result with the next system prompt on resume.
++            resumeNotificationResult();
++        } else if (tosAccepted && folderId == 0 && communityId == 0 && checkPermission && !onlySelect && Build.VERSION.SDK_INT >= 23) {
+             Activity activity = getParentActivity();
+-            if (activity != null) {
+-                checkPermission = false;
+-                boolean hasNotContactsPermission = activity.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED;
+-                boolean hasNotStoragePermission = (Build.VERSION.SDK_INT <= 28 || BuildVars.NO_SCOPED_STORAGE) && activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED;
+-                boolean hasNotNotificationsPermission = Build.VERSION.SDK_INT >= 33 && activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED;
+-                AndroidUtilities.runOnUIThread(() -> {
+-                    if (getParentActivity() == null) {
+-                        return;
+-                    }
+-                    afterSignup = false;
+-                    if (hasNotNotificationsPermission || hasNotContactsPermission || hasNotStoragePermission) {
+-                        askingForPermissions = true;
+-                        if (hasNotNotificationsPermission && NotificationPermissionDialog.shouldAsk(activity)) {
+-                            PermissionRequest.requestPermission(Manifest.permission.POST_NOTIFICATIONS, granted -> {
+-                                if (!granted) {
+-                                    showDialog(new NotificationPermissionDialog(activity, !PermissionRequest.canAskPermission(Manifest.permission.POST_NOTIFICATIONS), granted2 -> {
+-                                        if (!granted2) return;
+-                                        if (!PermissionRequest.canAskPermission(Manifest.permission.POST_NOTIFICATIONS)) {
+-                                            PermissionRequest.showPermissionSettings(Manifest.permission.POST_NOTIFICATIONS);
+-                                        } else {
+-                                            activity.requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 1);
+-                                        }
+-                                    }));
+-                                }
+-                            });
+-                        } else if (hasNotContactsPermission && askAboutContacts && getUserConfig().syncContacts && activity.shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS)) {
+-                            AlertDialog.Builder builder = AlertsCreator.createContactsPermissionDialog(activity, param -> {
+-                                askAboutContacts = param != 0;
+-                                MessagesController.getGlobalNotificationsSettings().edit().putBoolean("askAboutContacts", askAboutContacts).apply();
+-                                askForPermissons(false);
+-                            });
+-                            showDialog(permissionDialog = builder.create());
+-                        } else if (hasNotStoragePermission && activity.shouldShowRequestPermissionRationale(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
+-                            if (activity instanceof BasePermissionsActivity) {
+-                                BasePermissionsActivity basePermissionsActivity = (BasePermissionsActivity) activity;
+-                                showDialog(permissionDialog = basePermissionsActivity.createPermissionErrorAlert(R.raw.permission_request_folder, getString(R.string.PermissionStorageWithHint)));
+-                            }
+-                        } else {
+-                            askForPermissons(true);
+-                        }
+-                    }
+-                }, afterSignup && (hasNotContactsPermission || hasNotNotificationsPermission) ? 4000 : 0);
++            if (activity != null && pendingNotificationCheck == null) {
++                boolean delayNotifications = afterSignup && Build.VERSION.SDK_INT >= 33
++                        && activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED;
++                pendingNotificationCheck = () -> {
++                    pendingNotificationCheck = null;
++                    maybeRequestNotifications(activity);
++                };
++                AndroidUtilities.runOnUIThread(pendingNotificationCheck, delayNotifications ? 4000 : 0);
+             }
+         } else if (!onlySelect && folderId == 0 && communityId == 0 && XiaomiUtilities.isMIUI() && !XiaomiUtilities.isCustomPermissionGranted(XiaomiUtilities.OP_SHOW_WHEN_LOCKED)) {
+             if (getParentActivity() == null) {
+@@ -7190,7 +7159,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
+                     .setNegativeButton(getString(R.string.ContactsPermissionAlertNotNow), (dialog, which) -> MessagesController.getGlobalNotificationsSettings().edit().putBoolean("askedAboutMiuiLockscreen", true).commit())
+                     .create());
+             }
+-        } else if (folderId == 0 && communityId == 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !notificationManager.canUseFullScreenIntent()) {
++        } else if (!onlySelect && folderId == 0 && communityId == 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !notificationManager.canUseFullScreenIntent()) {
+             if (getParentActivity() == null) {
+                 return;
+             }
+@@ -7306,6 +7275,11 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
+     @Override
+     public void onPause() {
+         super.onPause();
++        if (pendingNotificationCheck != null) {
++            AndroidUtilities.cancelRunOnUIThread(pendingNotificationCheck);
++            pendingNotificationCheck = null;
++            afterSignup = false;
++        }
+         endListViews();
+         if (storiesBulletin != null) {
+             storiesBulletin.hide();
+@@ -7391,6 +7365,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
+ 
+     @Override
+     public void onBecomeFullyHidden() {
++        clearNotificationRequest();
+         if (closeSearchFieldOnHide) {
+             if (actionBar != null) {
+                 actionBar.closeSearchField();
+@@ -10588,75 +10563,79 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
+         }
+     }
+ 
+-    @TargetApi(Build.VERSION_CODES.M)
+-    private void askForPermissons(boolean alert) {
+-        Activity activity = getParentActivity();
+-        if (activity == null) {
++    private void clearNotificationRequest() {
++        notificationRequest = null;
++        pendingNotificationResult = null;
++        askingForPermissions = false;
++    }
++
++    private void resumeNotificationResult() {
++        if (isPaused() || pendingNotificationResult == null) return;
++        Runnable result = pendingNotificationResult;
++        pendingNotificationResult = null;
++        result.run();
++    }
++
++    private boolean sameNotificationOwner(Activity activity, long owner) {
++        return activity != null && activity == getParentActivity() && activity == LaunchActivity.instance
++                && !isFinishing() && !activity.isFinishing() && !activity.isDestroyed()
++                && !SharedConfig.appLocked && !SharedConfig.isWaitingForPasscodeEnter
++                && currentAccount == UserConfig.selectedAccount && owner != 0
++                && owner == getUserConfig().getClientUserId();
++    }
++
++    // illgram: the chat list never requests contacts or media.
++    private void maybeRequestNotifications(Activity activity) {
++        long owner = getUserConfig().getClientUserId();
++        if (isPaused() || askingForPermissions || !sameNotificationOwner(activity, owner)) return;
++        afterSignup = false;
++        checkPermission = false;
++        if (Build.VERSION.SDK_INT < 33
++                || activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
++                || !NotificationPermissionDialog.shouldAsk(activity)) {
+             return;
+         }
+-        ArrayList<String> permissons = new ArrayList<>();
+-        if (folderId == 0 && communityId == 0 && Build.VERSION.SDK_INT >= 33 && NotificationPermissionDialog.shouldAsk(activity)) {
+-            if (alert) {
+-                showDialog(new NotificationPermissionDialog(activity, !PermissionRequest.canAskPermission(Manifest.permission.POST_NOTIFICATIONS), granted2 -> {
+-                    if (!granted2) return;
+-                    if (!PermissionRequest.canAskPermission(Manifest.permission.POST_NOTIFICATIONS)) {
+-                        PermissionRequest.showPermissionSettings(Manifest.permission.POST_NOTIFICATIONS);
+-                    } else {
+-                        activity.requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 1);
++        requestNotifications(activity, owner, true);
++    }
++
++    private void requestNotifications(Activity activity, long owner, boolean explain) {
++        if (isPaused() || askingForPermissions || !sameNotificationOwner(activity, owner)) return;
++        Object request = notificationRequest = new Object();
++        askingForPermissions = true;
++        PermissionRequest.requestPermission(Manifest.permission.POST_NOTIFICATIONS, granted -> {
++            if (notificationRequest != request) return;
++            notificationRequest = null;
++            askingForPermissions = false;
++            if (!sameNotificationOwner(activity, owner)) return;
++            pendingNotificationResult = () -> {
++                if (!sameNotificationOwner(activity, owner)) return;
++                if (activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
++                    NotificationsController.getInstance(currentAccount).showNotifications();
++                    showFiltersHint();
++                    return;
++                }
++                // Don't replay a stale grant or show another sheet after a retry.
++                if (granted || !explain) return;
++                if (getVisibleDialog() != null) {
++                    NotificationPermissionDialog.askLater();
++                    return;
++                }
++                boolean settings = !PermissionRequest.canAskPermission(Manifest.permission.POST_NOTIFICATIONS);
++                showDialog(new NotificationPermissionDialog(activity, settings, retry -> {
++                    if (!retry || isPaused() || askingForPermissions || !sameNotificationOwner(activity, owner)
++                            || activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
++                    if (settings) {
++                        if (!PermissionRequest.tryOpenPermissionSettings(activity)) {
++                            BulletinFactory.of(this).createSimpleBulletin(R.raw.error,
++                                    org.fluxgram.ui.UiText.pick("无法打开权限设置。请在系统设置中找到 illgram，查看通知权限。", "Can’t open permissions. Check Notifications for illgram in system settings.")).show();
++                        }
++                    } else if (PermissionRequest.canAskPermission(Manifest.permission.POST_NOTIFICATIONS)) {
++                        requestNotifications(activity, owner, false);
+                     }
+                 }));
+-                return;
+-            }
+-            permissons.add(Manifest.permission.POST_NOTIFICATIONS);
+-        }
+-        if (getUserConfig().syncContacts && askAboutContacts && activity.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+-            if (alert) {
+-                AlertDialog.Builder builder = AlertsCreator.createContactsPermissionDialog(activity, param -> {
+-                    askAboutContacts = param != 0;
+-                    MessagesController.getGlobalNotificationsSettings().edit().putBoolean("askAboutContacts", askAboutContacts).commit();
+-                    askForPermissons(false);
+-                });
+-                showDialog(permissionDialog = builder.create());
+-                return;
+-            }
+-            permissons.add(Manifest.permission.READ_CONTACTS);
+-            permissons.add(Manifest.permission.WRITE_CONTACTS);
+-            permissons.add(Manifest.permission.GET_ACCOUNTS);
+-        }
+-        if (Build.VERSION.SDK_INT >= 33) {
+-            if (activity.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED) {
+-                permissons.add(Manifest.permission.READ_MEDIA_IMAGES);
+-            }
+-            if (activity.checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED) {
+-                permissons.add(Manifest.permission.READ_MEDIA_VIDEO);
+-            }
+-            if (activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+-                permissons.add(Manifest.permission.WRITE_EXTERNAL_STORAGE);
+-            }
+-        } else if ((Build.VERSION.SDK_INT <= 28 || BuildVars.NO_SCOPED_STORAGE) && activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+-            permissons.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+-            permissons.add(Manifest.permission.WRITE_EXTERNAL_STORAGE);
+-        }
+-        if (permissons.isEmpty()) {
+-            if (askingForPermissions) {
+-                askingForPermissions = false;
+-                showFiltersHint();
+-            }
+-            return;
+-        }
+-        String[] items = permissons.toArray(new String[0]);
+-        try {
+-            activity.requestPermissions(items, 1);
+-        } catch (Exception ignore) {
+-        }
+-    }
+-
+-    @Override
+-    protected void onDialogDismiss(Dialog dialog) {
+-        super.onDialogDismiss(dialog);
+-        if (folderId == 0 && communityId == 0 && permissionDialog != null && dialog == permissionDialog && getParentActivity() != null) {
+-            askForPermissons(false);
+-        }
++            };
++            resumeNotificationResult();
++        });
+     }
+ 
+     @Override
+@@ -10678,29 +10657,11 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
+                     case Manifest.permission.POST_NOTIFICATIONS:
+                         if (grantResults[a] == PackageManager.PERMISSION_GRANTED) {
+                             NotificationsController.getInstance(currentAccount).showNotifications();
+-                        } else {
+-                            NotificationPermissionDialog.askLater();
+-                        }
+-                        break;
+-                    case Manifest.permission.READ_CONTACTS:
+-                        if (grantResults[a] == PackageManager.PERMISSION_GRANTED) {
+-                            AndroidUtilities.runOnUIThread(() -> getNotificationCenter().postNotificationName(NotificationCenter.forceImportContactsStart));
+-                            getContactsController().forceImportContacts();
+-                        } else {
+-                            MessagesController.getGlobalNotificationsSettings().edit().putBoolean("askAboutContacts", askAboutContacts = false).commit();
+-                        }
+-                        break;
+-                    case Manifest.permission.WRITE_EXTERNAL_STORAGE:
+-                        if (grantResults[a] == PackageManager.PERMISSION_GRANTED) {
+-                            ImageLoader.getInstance().checkMediaPaths();
+                         }
++                        // NotificationPermissionDialog already schedules the retry backoff.
+                         break;
+                 }
+             }
+-            if (askingForPermissions) {
+-                askingForPermissions = false;
+-                showFiltersHint();
+-            }
+         } else if (requestCode == 4) {
+             boolean allGranted = true;
+             for (int a = 0; a < grantResults.length; a++) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/PermissionRequest.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/PermissionRequest.java
+index 1853b74..7df6854 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/PermissionRequest.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/PermissionRequest.java
+@@ -23,6 +23,12 @@
+ 
+     private static int lastId = 1500;
+ 
++    private static Activity requestActivity() {
++        Activity activity = LaunchActivity.instance;
++        if (activity == null) activity = AndroidUtilities.findActivity(ApplicationLoader.applicationContext);
++        return activity == null || activity.isFinishing() || activity.isDestroyed() ? null : activity;
++    }
++
+     public static void ensurePermission(int iconResId, int stringResId, String permission) {
+         ensurePermission(iconResId, stringResId, permission, null);
+     }
+@@ -36,10 +42,11 @@
+     }
+ 
+     public static void ensureEitherPermission(int iconResId, int stringResId, String[] checkPermissions, String[] requestPermissions, Utilities.Callback<Boolean> whenDone) {
+-        Activity _activity = LaunchActivity.instance;
+-        if (_activity == null) _activity = AndroidUtilities.findActivity(ApplicationLoader.applicationContext);
+-        if (_activity == null) return;
+-        final Activity activity = _activity;
++        final Activity activity = requestActivity();
++        if (activity == null) {
++            if (whenDone != null) whenDone.run(false);
++            return;
++        }
+ 
+         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+             boolean granted = false;
+@@ -80,6 +87,10 @@
+                 return;
+             }
+             requestPermissions(requestPermissions, ids -> {
++                if (ids.length == 0) {
++                    if (whenDone != null) whenDone.run(false);
++                    return;
++                }
+                 boolean now_granted = false;
+                 for (String permission : requestPermissions) {
+                     if (activity.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+@@ -99,10 +110,11 @@
+     }
+ 
+     public static void ensureAllPermissions(int iconResId, int stringResId, String[] checkPermissions, String[] requestPermissions, Utilities.Callback<Boolean> whenDone) {
+-        Activity _activity = LaunchActivity.instance;
+-        if (_activity == null) _activity = AndroidUtilities.findActivity(ApplicationLoader.applicationContext);
+-        if (_activity == null) return;
+-        final Activity activity = _activity;
++        final Activity activity = requestActivity();
++        if (activity == null) {
++            if (whenDone != null) whenDone.run(false);
++            return;
++        }
+ 
+         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+             boolean granted = true;
+@@ -143,6 +155,10 @@
+                 return;
+             }
+             requestPermissions(requestPermissions, ids -> {
++                if (ids.length == 0) {
++                    if (whenDone != null) whenDone.run(false);
++                    return;
++                }
+                 boolean now_granted = true;
+                 for (String permission : requestPermissions) {
+                     if (activity.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+@@ -164,32 +180,44 @@
+     }
+ 
+     public static void requestPermissions(String[] permissions, Utilities.Callback<int[]> whenDone) {
+-        Activity _activity = LaunchActivity.instance;
+-        if (_activity == null) _activity = AndroidUtilities.findActivity(ApplicationLoader.applicationContext);
+-        if (_activity == null) return;
+-        final Activity activity = _activity;
++        final Activity activity = requestActivity();
++        if (activity == null) {
++            if (whenDone != null) whenDone.run(new int[0]);
++            return;
++        }
+ 
+         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+             final int code = lastId++;
+-            NotificationCenter.NotificationCenterDelegate[] observer = new NotificationCenter.NotificationCenterDelegate[1];
+-            observer[0] = new NotificationCenter.NotificationCenterDelegate() {
++            final NotificationCenter center = NotificationCenter.getGlobalInstance();
++            class ResultObserver implements NotificationCenter.NotificationCenterDelegate {
++                private boolean completed;
++
++                void finish(int[] results) {
++                    // Removal is deferred during broadcasts. Block reentrant delivery first.
++                    if (completed) return;
++                    completed = true;
++                    center.removeObserver(this, NotificationCenter.activityPermissionsGranted);
++                    if (whenDone != null) whenDone.run(results);
++                }
++
+                 @Override
+                 public void didReceivedNotification(int id, int account, Object... args) {
+-                    if (id == NotificationCenter.activityPermissionsGranted) {
+-                        int requestCode = (int) args[0];
+-                        String[] permissions = (String[]) args[1];
+-                        int[] grantResults = (int[]) args[2];
+-                        if (requestCode == code) {
+-                            if (whenDone != null) {
+-                                whenDone.run(grantResults);
+-                            }
+-                            NotificationCenter.getGlobalInstance().removeObserver(observer[0], NotificationCenter.activityPermissionsGranted);
+-                        }
++                    if (id == NotificationCenter.activityPermissionsGranted && (int) args[0] == code) {
++                        finish(args[2] instanceof int[] ? (int[]) args[2] : new int[0]);
+                     }
+                 }
+-            };
+-            NotificationCenter.getGlobalInstance().addObserver(observer[0], NotificationCenter.activityPermissionsGranted);
+-            activity.requestPermissions(permissions, code);
++            }
++            ResultObserver observer = new ResultObserver();
++            center.addObserver(observer, NotificationCenter.activityPermissionsGranted);
++            try {
++                activity.requestPermissions(permissions, code);
++            } catch (RuntimeException e) {
++                if (observer.completed) throw e;
++                FileLog.e(e);
++                // A nested request can queue an addition after the deferred removals.
++                AndroidUtilities.runOnUIThread(() -> center.removeObserver(observer, NotificationCenter.activityPermissionsGranted));
++                observer.finish(new int[0]);
++            }
+         } else if (whenDone != null) {
+             int[] res = new int[ permissions.length ];
+             for (int i = 0; i < permissions.length; ++i) {
+@@ -224,17 +252,19 @@
+     }
+ 
+     public static void showPermissionSettings(String permission) {
+-        Activity _activity = LaunchActivity.instance;
+-        if (_activity == null) _activity = AndroidUtilities.findActivity(ApplicationLoader.applicationContext);
+-        if (_activity == null) return;
+-        final Activity activity = _activity;
++        tryOpenPermissionSettings(requestActivity());
++    }
+ 
+-        final Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+-        intent.setData(Uri.parse("package:" + ApplicationLoader.applicationContext.getPackageName()));
++    public static boolean tryOpenPermissionSettings(Activity activity) {
++        if (activity == null || activity != requestActivity()) return false;
+         try {
++            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
++            intent.setData(Uri.parse("package:" + ApplicationLoader.applicationContext.getPackageName()));
+             activity.startActivity(intent);
+-        } catch (Exception x) {
++            return true;
++        } catch (RuntimeException x) {
+             FileLog.e(x);
++            return false;
+         }
+     }
+ 

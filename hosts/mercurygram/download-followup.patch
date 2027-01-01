@@ -1,0 +1,102 @@
+diff --git a/TMessagesProj/jni/tgnet/ConnectionsManager.cpp b/TMessagesProj/jni/tgnet/ConnectionsManager.cpp
+--- a/TMessagesProj/jni/tgnet/ConnectionsManager.cpp
++++ b/TMessagesProj/jni/tgnet/ConnectionsManager.cpp
+@@ -2718,13 +2718,7 @@
+                 break;
+             case ConnectionTypeDownload: {
+-                auto map = request->isCancelRequest() ? downloadCancelRunningRequestCount : downloadRunningRequestCount;
+-                uint32_t currentCount;
+-                auto dcIter = map.find(datacenterId);
+-                if (dcIter != map.end()) {
+-                    currentCount = dcIter->second;
+-                } else {
+-                    currentCount = 0;
+-                }
+-                map[datacenterId] = currentCount + 1;
++                // Modified by illgram on 2026-12-30. Count in-flight requests in the same pool used for admission.
++                auto &map = request->isCancelRequest() ? downloadCancelRunningRequestCount : downloadRunningRequestCount;
++                map[datacenterId]++;
+                 break;
+             }
+@@ -2805,4 +2799,9 @@
+         bool forceThisRequest = (connectionTypes & requestConnectionType) && requestDatacenter->getDatacenterId() == dc &&
+                                 (connectedDownload == nullptr || connection == connectedDownload);
++        // A reconnect must not shorten a server-imposed download wait.
++        if (requestConnectionType == ConnectionTypeDownload && request->failedByFloodWait && currentTime < request->minStartTime) {
++            iter++;
++            continue;
++        }
+
+         if (typeInfo == typeid(TL_get_future_salts)) {
+@@ -3078,12 +3077,4 @@
+                 break;
+             case ConnectionTypeDownload: {
+-                uint32_t currentCount;
+-                auto map = request->isCancelRequest() ? downloadCancelRunningRequestCount : downloadRunningRequestCount;
+-                auto dcIter = map.find(datacenterId);
+-                if (dcIter != map.end()) {
+-                    currentCount = dcIter->second;
+-                } else {
+-                    currentCount = 0;
+-                }
+                 if (!networkAvailable) {
+                     iter++;
+@@ -3101,4 +3092,5 @@
+                 }
+                 // Non-opted-in requests retain the original count-based scheduling.
++                auto &map = request->isCancelRequest() ? downloadCancelRunningRequestCount : downloadRunningRequestCount;
+                 int max;
+                 if (request->isCancelRequest()) {
+@@ -3108,5 +3100,5 @@
+                     max = MAX_DOWNLOAD_REQUESTS_PREMIUM;
+                 }
+-                if (currentCount >= max) {
++                if (map[datacenterId] >= max) {
+                     iter++;
+                     if (LOGS_ENABLED)
+@@ -3114,5 +3106,5 @@
+                     continue;
+                 }
+-                downloadRunningRequestCount[datacenterId] = currentCount + 1;
++                map[datacenterId]++;
+                 break;
+             }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/FileLoadOperation.java b/TMessagesProj/src/main/java/org/telegram/messenger/FileLoadOperation.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/FileLoadOperation.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/FileLoadOperation.java
+@@ -1404,5 +1404,5 @@
+
+     private void cancelOnStage(boolean deleteFiles) {
+-        if (state != stateFinished && state != stateFailed) {
++        if (state != stateFinished && state != stateFailed && state != stateCanceled && state != stateCancelling) {
+             state = stateCancelling;
+             cancelRequests(() -> {
+@@ -1463,6 +1463,6 @@
+     private void cancelRequests(Runnable fullyCancelled) {
+         FileLog.d("cancelRequests" + (fullyCancelled != null ? " with callback" : ""));
++        int[] waitingForCancelledCount = new int[1];
+         if (requestInfos != null) {
+-            int[] waitingForCancelledCount = new int[1];
+             int[] waitingDownloadSize = new int[ConnectionsManager.DownloadConnectionsCount];
+             for (int a = 0; a < requestInfos.size(); a++) {
+@@ -1502,4 +1502,8 @@
+                 }
+             }
++        }
++        // Modified by illgram on 2026-12-30. No callback arrives for a drained queue or a local chunk.
++        if (fullyCancelled != null && waitingForCancelledCount[0] == 0) {
++            fullyCancelled.run();
+         }
+     }
+@@ -2582,6 +2586,11 @@
+                     if (error.code == -2000) {
+                         requestInfos.remove(requestInfo);
++                        AndroidUtilities.runOnUIThread(() -> uiRequestTokens.remove((Integer) requestInfo.requestToken));
+                         requestedBytesCount -= requestInfo.chunkSize;
+                         removePart(notRequestedBytesRanges, requestInfo.offset, requestInfo.offset + requestInfo.chunkSize);
++                        // Resume may have run while the last queued chunk still occupied its range.
++                        if (!paused && state == stateDownloading && requestInfos.isEmpty()) {
++                            startDownloadRequest(-1);
++                        }
+                         return;
+                     } else if (FileRefController.isFileRefError(error.text)) {

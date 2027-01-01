@@ -1,0 +1,7 @@
+diff --git a/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java b/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
+--- a/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
++++ b/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
+@@ -68,2 +68,3 @@
+   ACCOUNTS(ACCOUNTS_GROUP, TOOL, "筛选账号", "Filter accounts", "仅筛选工作台，不切换登录账号", "Filter the workspace without switching accounts"),
++  B8_MOREACCOUNTS(ACCOUNTS_GROUP, "moreaccounts", "更多登录账号", "More accounts", "最多登录 50 个，关闭后保留已有账号", "Allow up to 50 accounts. Turning off keeps existing logins", "UserConfig.java", "accounts"),
+   HIDDEN_ACCOUNTS(ACCOUNTS_GROUP, DEVICE, "隐藏账号", "Hidden accounts", "管理本机隐藏的账号", "Manage accounts hidden on this device"),

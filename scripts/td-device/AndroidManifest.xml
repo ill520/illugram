@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.fluxgram.tddevice" android:versionCode="1">
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35" />
+    <instrumentation android:name=".TdDeviceCheck" android:targetPackage="org.fluxgram.mobile" />
+    <application android:testOnly="true" android:allowBackup="false"
+        android:label="Fluxgram TDLib device check" />
+</manifest>

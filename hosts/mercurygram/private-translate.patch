@@ -1,0 +1,77 @@
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/translate/MgMozhiClient.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/translate/MgMozhiClient.java
+index c9d67b763f8df7c35adabaa04d920da9bf965c89..d6dae6da960e251410616e834075acb5d90eaad5 100644
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/translate/MgMozhiClient.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/translate/MgMozhiClient.java
+@@ -81,6 +81,10 @@ public final class MgMozhiClient {
+      */
+     public static void translate(String text, String fromLng, String toLng, Utilities.Callback2<String, Boolean> done) {
+         if (done == null) return;
++        if (!chosen()) {
++            AndroidUtilities.runOnUIThread(() -> done.run(null, false));
++            return;
++        }
+         new Thread() {
+             @Override
+             public void run() {
+@@ -117,6 +121,11 @@ public final class MgMozhiClient {
+         }.start();
+     }
+
++    // 只有用户在翻译设置里选了第三方，原文才能离开 Telegram。服务端要求改用第三方时也不例外。
++    private static boolean chosen() {
++        return SharedConfig.MG_TRANSLATE_MODE_ALTERNATIVE.equals(SharedConfig.mg_translateMode);
++    }
++
+     /**
+      * Split text at at most {@code maxChars} characters per part, preferring the
+      * last newline in the window, else the last space, else a hard cut. Parts
+@@ -167,6 +176,8 @@ public final class MgMozhiClient {
+         int lastResponseCode = -1;
+
+         for (int offset = 0; offset < total; ++offset) {
++            // 每次发送前再看一次。中途切走后，剩余段落和其他站点都不再发送。
++            if (!chosen()) return new Attempt(null, false);
+             final int idx = (startIdx + offset) % total;
+             final String instance = stripTrailingSlash(instances.get(idx));
+             if (instance == null || instance.isEmpty()) {
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranslationSettingsActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranslationSettingsActivity.java
+index 96c3ae80ca5c4b644c49a62123f47403f121f283..9354a60bded49c29aa7271db0f62625eb6bc6271 100644
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranslationSettingsActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranslationSettingsActivity.java
+@@ -140,6 +140,12 @@ public class MercurygramTranslationSettingsActivity extends UniversalFragment {
+             cell.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), Theme.RIPPLE_MASK_ALL));
+             linearLayout.addView(cell);
+             cell.setOnClickListener(view -> {
++                if (SharedConfig.MG_TRANSLATE_MODE_ALTERNATIVE.equals(v) && !v.equals(SharedConfig.mg_translateMode)) {
++                    Dialog picker = dialogRef.get();
++                    if (picker != null) picker.dismiss();
++                    confirmAlternative();
++                    return;
++                }
+                 if (!v.equals(SharedConfig.mg_translateMode)) {
+                     SharedConfig.setMgTranslateMode(v);
+                     refreshList();
+@@ -157,6 +163,23 @@ public class MercurygramTranslationSettingsActivity extends UniversalFragment {
+         showDialog(dialog);
+     }
+
++    // 先说清原文会给谁，用户同意后才切换。
++    private void confirmAlternative() {
++        Context context = getParentActivity();
++        if (context == null) return;
++        showDialog(new AlertDialog.Builder(context)
++                .setTitle(org.fluxgram.ui.UiText.pick("把原文发给第三方翻译？", "Send text to a third-party translator?"))
++                .setMessage(org.fluxgram.ui.UiText.pick(
++                        "翻译时，消息原文会发给 Telegram 以外的翻译网站，对方还能看到你的网络地址。改回其他方式后不再发送。",
++                        "When you translate, the message text goes to websites outside Telegram. They can also see your IP address. Sending stops when you switch back."))
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
++                .setPositiveButton(org.fluxgram.ui.UiText.pick("同意并使用", "Agree and use"), (d, which) -> {
++                    SharedConfig.setMgTranslateMode(SharedConfig.MG_TRANSLATE_MODE_ALTERNATIVE);
++                    refreshList();
++                })
++                .create());
++    }
++
+     private void showEnginePicker() {
+         Context context = getParentActivity();
+         if (context == null) return;

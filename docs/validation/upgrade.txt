@@ -1,0 +1,70 @@
+Fluxgram offline 0.3.0 to 0.4.0 • Android PackageManager upgrade
+AOSP Android 7.1.1, API 25 x86, 540x960 at 240 dpi. Disposable emulator.
+Synthetic accounts and chats only. No sign-in, message submission, uninstall or data clear.
+
+./scripts/test-upgrade.sh run <0.3.0-offline.apk> <0.4.0-offline.apk>
+1. Check APK package, version and signer before installing either app.
+2. Install 0.3.0 and the separate test APK on an empty emulator. Seed two
+   drafts in the compose dialogs, a reminder and per-account permissions.
+3. Use adb install -r for 0.4.0. Check both account filters and draft reviews.
+4. Run adb shell am force-stop org.fluxgram.preview and repeat the checks.
+The instrumentation supplies an ACTION_OPEN_DOCUMENT result from the test
+provider. This exercises the app's parser separately from the system picker.
+The two APK hashes below use SHA-256 in old, new order.
+
+14d55fa762830478824a4900c9045111136b56054262c53685b81ca1f613496f
+package: name='org.fluxgram.preview' versionCode='4' versionName='0.3.0-offline'
+9b21b7e421ea36b61cc2d2c769c10c2afee425744b458a6a3018a9a010238541
+package: name='org.fluxgram.preview' versionCode='5' versionName='0.4.0-offline'
+PASS matching signer SHA-256 23fb636c601be184181f3fcb55d4d873777a7adfca064963f6b8e82dcb56a72e
+Isolated emulator
+Android/sdk_phone_x86/generic_x86:7.1.1/NYC/4931657:userdebug/test-keys
+Performing Streamed Install
+Success
+Performing Streamed Install
+Success
+Initial application uid 10063
+INSTRUMENTATION_RESULT: stream=
+PASS installed application launched versionCode=4 phase=seed
+PASS two synthetic drafts committed in the real compose dialogs and local keystore
+PASS two account filters, both review dialogs, reminder, and chat permission settings
+PASS original JSON unchanged, simulated file selection, real parser and two isolated local chats
+PASS UPGRADE_seed
+
+INSTRUMENTATION_CODE: -1
+Performing Streamed Install
+Success
+PASS same application uid 10063
+INSTRUMENTATION_RESULT: stream=
+PASS installed application launched versionCode=5 phase=verify
+PASS two account filters, both review dialogs, reminder, and chat permission settings
+PASS original JSON unchanged, simulated file selection, real parser and two isolated local chats
+PASS prior import not auto-opened, temporary grants and imported marks absent on reimport
+PASS UPGRADE_verify
+
+INSTRUMENTATION_CODE: -1
+INSTRUMENTATION_RESULT: stream=
+PASS installed application launched versionCode=5 phase=restart
+PASS two account filters, both review dialogs, reminder, and chat permission settings
+PASS original JSON unchanged, simulated file selection, real parser and two isolated local chats
+PASS prior import not auto-opened, temporary grants and imported marks absent on reimport
+PASS UPGRADE_restart
+
+INSTRUMENTATION_CODE: -1
+PASS replace-in-place and fresh process, no uninstall or clear
+
+Installed base APK SHA-256 after restart (adb exec-out cat, pm path)
+9b21b7e421ea36b61cc2d2c769c10c2afee425744b458a6a3018a9a010238541
+
+adb shell am instrument -w -r -e phase rotate org.fluxgram.upgrade/.UpgradeCheck
+INSTRUMENTATION_RESULT: stream=
+PASS installed application launched versionCode=5 phase=rotate
+PASS two account filters, both review dialogs, reminder, and chat permission settings
+PASS original JSON unchanged, simulated file selection, real parser and two isolated local chats
+PASS prior import not auto-opened, temporary grants and imported marks absent on reimport
+PASS rotated twice with the same archive, temporary permission, reminder and navigation contrast
+PASS UPGRADE_rotate
+
+INSTRUMENTATION_CODE: -1
+
+The independent system picker run is recorded in system-picker.txt.

@@ -1,0 +1,194 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/tgnet/AccountRoute.java b/TMessagesProj/src/main/java/org/telegram/tgnet/AccountRoute.java
+index 19390c6..6fad0e7 100644
+--- a/TMessagesProj/src/main/java/org/telegram/tgnet/AccountRoute.java
++++ b/TMessagesProj/src/main/java/org/telegram/tgnet/AccountRoute.java
+@@ -76,6 +76,17 @@ public final class AccountRoute {
+         return login == null || login.expired() || !login.matched ? null : login.token;
+     }
+
++    // 过期后 loginToken 不再返回旧标识。冷启动只清理仍与本次进度配对的过期环境。
++    public static synchronized boolean expireLoginIfDue(int slot, boolean adding, Object saved) {
++        if (slot < 0 || active(slot) || activationPending(slot) || pairingWait.containsKey(slot)) return false;
++        Login login = read(slot);
++        if (login == null || !login.matched || login.adding != adding || !login.expired()
++                || saved != null && !saved.equals(login.token)
++                || !java.util.Objects.equals(saved, progressToken(slot, adding))) return false;
++        abandonLogin(slot);
++        return read(slot) == null;
++    }
++
+     private static boolean paired(int slot, boolean adding, Login login) {
+         if (pairingWait.containsKey(slot)) return false;
+         Object token = progressToken(slot, adding);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+index 0e91a13..1766329 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+@@ -1157,7 +1157,8 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
+     }
+
+     private BaseFragment getClientNotActivatedFragment() {
+-        if (LoginActivity.loadCurrentState(false, currentAccount).getInt("currentViewNum", 0) != 0) {
++        Bundle state = LoginActivity.loadCurrentState(false, currentAccount);
++        if (state.getInt("currentViewNum", 0) != 0 || state.getBoolean("loginResumeAtPhone")) {
+             return new LoginActivity();
+         }
+         return new IntroActivity();
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java
+index 8d3e224..d0fdc0b 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java
+@@ -1495,6 +1495,13 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+                     }
+                 }
+             }
++            int page = bundle.getInt("currentViewNum", VIEW_PHONE_INPUT);
++            if (AccountRoute.expireLoginIfDue(currentAccount, newAccount, params.get("illgram_login"))) {
++                Bundle restart = new Bundle();
++                restart.putInt("currentViewNum", VIEW_PHONE_INPUT);
++                restart.putBoolean("loginResumeAtPhone", true);
++                return restart;
++            }
+             if (!matchedLoginToken(params, currentAccount)) {
+                 if (cleanup != null) cleanup.commit();
+                 Bundle blocked = new Bundle();
+@@ -1502,7 +1509,6 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+                 blocked.putBoolean("loginEnvironmentMismatch", true);
+                 return blocked;
+             }
+-            int page = bundle.getInt("currentViewNum", VIEW_PHONE_INPUT);
+             boolean expired = expiredLoginCode(loginIssuedAt(bundle, page));
+             if (expired) {
+                 if (cleanup == null) cleanup = preferences.edit();
+@@ -1517,7 +1523,12 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+             }
+             if (cleanup != null) cleanup.commit();
+             if (expired && !UserConfig.getInstance(currentAccount).isClientActivated()) AccountRoute.abandonLogin(currentAccount);
+-            if (page != VIEW_PHONE_INPUT) bundle.putInt("currentViewNum", restoredLoginPage(bundle));
++            if (page != VIEW_PHONE_INPUT) {
++                int restored = restoredLoginPage(bundle);
++                bundle.putInt("currentViewNum", restored);
++                // 只传给启动页，不持久化。验证资料失效时仍是一次恢复。
++                if (restored == VIEW_PHONE_INPUT && page > 0 && page <= VIEW_PAY) bundle.putBoolean("loginResumeAtPhone", true);
++            }
+             return bundle;
+         } catch (Exception ignored) {
+             // 启动页直接读取返回值。损坏的偏好或异常信息可能含敏感输入。
+@@ -1531,6 +1542,16 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+         Map<String, ?> state = preferences.getAll();
+         if (loginPairBlocked || state.containsKey("illgram_login")
+                 && (loginSessionToken == null || !loginSessionToken.equals(state.get("illgram_login")))) return;
++        if (duplicateLogin) {
++            // 查重发生在写槽以前。由路由层成对清理本次进度、临时线路和机型。
++            synchronized (AccountRoute.class) {
++                if (loginSlot != null && loginSlot == UserConfig.getInstance(currentAccount)
++                        && loginSlot.hasLoginScreen() && !loginSlot.isClientActivated() && loginPairReady()) {
++                    AccountRoute.abandonLogin(currentAccount);
++                }
++            }
++            return;
++        }
+         SharedPreferences.Editor editor = preferences.edit();
+         editor.clear();
+         editor.commit();
+@@ -2081,7 +2102,11 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+         int seconds = LoginSteps.floodSeconds(error);
+         int key = action.ordinal();
+         if (seconds > 0) {
+-            loginWaits[key] = Math.max(loginWaits[key], now + seconds * 1000L);
++            long until = now + seconds * 1000L;
++            if (until > loginWaits[key]) {
++                loginWaits[key] = until;
++                saveLoginStep();
++            }
+             if (action == LoginAction.RESEND) {
+                 LoginOptions options = loginOptions.get(views[currentViewNum]);
+                 if (options != null) options.limitUntil(loginWaits[key]);
+@@ -2307,7 +2332,28 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+         if (previous != null && previous.dialog != null) previous.dialog.dismiss();
+     }
+
+-    // A result may already be queued on the UI thread when the user stops waiting.
++    // 线路短时等待仍可保留同次授权。换串、换槽或超时的回包不能更新验证页。
++    private boolean acceptLoginReply() {
++        if (activityMode != MODE_LOGIN) return true;
++        if (isFinished || loginAbandoned || duplicateLogin || loginSlot == null
++                || loginSlot != UserConfig.getInstance(currentAccount) || !loginSlot.hasLoginScreen()
++                || loginSlot.isClientActivated()) return false;
++        if (!loginPairReady() || !loginProgressMatches(newAccount, currentAccount)) {
++            showLoginEnvironmentRequired();
++            return false;
++        }
++        if (!expiredLoginCode(loginMillis(activeLoginParams(), "loginIssuedAt"))) return true;
++        expireLoginEnvironment();
++        showLoginEnvironmentRequired();
++        return false;
++    }
++
++    // 系统保存页面后仍可能收到新步骤或等待时间。保存只核对登录归属，不要求线路已经恢复。
++    private void saveLoginStep() {
++        if (activityMode == MODE_LOGIN) saveSelfArgs(new Bundle());
++    }
++
++    // 用户停止等待时，回包可能已经进入主线程队列。
+     private RequestDelegate onLoginProgressResult(RequestDelegate result) {
+         return onLoginProgressResult(submissionAction(), result);
+     }
+@@ -2322,6 +2368,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+             if (revision != loginStopRevision) return;
+             loginStopRevision++;
+             if (error != null && loginEnvironmentError(error.text)) return;
++            if (!acceptLoginReply()) return;
+             if (error != null) rememberActionWait(action, error.text);
+             result.run(response, error);
+         });
+@@ -2572,6 +2619,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+         }
+         if (activityMode == MODE_LOGIN) updateProxyButton(false, true);
+         startLoginOptions();
++        if (params != null && !back) saveLoginStep();
+     }
+
+     @Override
+@@ -2579,6 +2627,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+         if (activityMode != MODE_LOGIN || loginAbandoned || duplicateLogin || isFinished || loginSlot == null
+                 || loginSlot != UserConfig.getInstance(currentAccount) || loginSlot.isClientActivated()) return;
+         try {
++            if (!loginSlot.hasLoginScreen() || !loginPairReady()) return;
+             Bundle bundle = new Bundle();
+             bundle.putInt("currentViewNum", currentViewNum);
+             bundle.putInt("syncContacts", syncContacts ? 1 : 0);
+@@ -2595,13 +2644,19 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+                     v.saveStateParams(bundle);
+                 }
+             }
++            if (expiredLoginCode(loginIssuedAt(bundle, currentViewNum))) {
++                expireLoginEnvironment();
++                return;
++            }
+             SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("logininfo2" + (newAccount ? "_" + currentAccount : ""), Context.MODE_PRIVATE);
+-            if (!loginPairReady() || !matchedLoginToken(preferences.getAll(), currentAccount)) return;
+-            SharedPreferences.Editor editor = preferences.edit();
+-            editor.clear();
+-            putBundleToEditor(bundle, editor, null);
+-            editor.putString("illgram_login", loginSessionToken);
+-            editor.commit();
++            synchronized (AccountRoute.class) {
++                if (!loginPairReady() || !matchedLoginToken(preferences.getAll(), currentAccount)) return;
++                SharedPreferences.Editor editor = preferences.edit();
++                editor.clear();
++                putBundleToEditor(bundle, editor, null);
++                editor.putString("illgram_login", loginSessionToken);
++                if (!editor.commit()) FileLog.e("登录进度保存失败");
++            }
+         } catch (Exception ignored) {
+             FileLog.e("登录进度保存失败");
+         }
+@@ -8122,6 +8177,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+                 emailResetRequest = 0;
+                 requestingEmailReset = false;
+                 if (error != null && loginEnvironmentError(error.text)) return;
++                if (!acceptLoginReply()) return;
+                 if (error != null) rememberActionWait(LoginAction.EMAIL_RESET, error.text);
+                 if (response instanceof TLRPC.TL_auth_sentCode) {
+                     TLRPC.TL_auth_sentCode sentCode = (TLRPC.TL_auth_sentCode) response;

@@ -1,0 +1,1309 @@
+diff --git a/TMessagesProj/build.gradle b/TMessagesProj/build.gradle
+index 70d3e38..afd574e 100644
+--- a/TMessagesProj/build.gradle
++++ b/TMessagesProj/build.gradle
+@@ -1,3 +1,4 @@
++// Modified by Fluxgram on 2026-12-26.
+ import org.gradle.nativeplatform.platform.internal.DefaultNativePlatform
+ 
+ apply plugin: 'com.android.library'
+@@ -108,10 +109,6 @@ dependencies {
+     // connects leaves the connector's internal event queue stuck for the whole process (no
+     // endpoint, no messages).
+     implementation 'org.unifiedpush.android:connector:3.3.6'
+-    // 3.1.0 or later: 3.0.0 asks Play Services for a token with the legacy
+-    // com.google.iid.TOKEN_REQUEST broadcast, which current Play Services never answers, so
+-    // a new registration waits for an endpoint forever.
+-    implementation 'org.unifiedpush.android:embedded-fcm-distributor:3.1.0'
+     implementation 'org.maplibre.gl:android-sdk:13.8.0'
+ 
+     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
+diff --git a/TMessagesProj/src/main/AndroidManifest.xml b/TMessagesProj/src/main/AndroidManifest.xml
+index a2d36aa..fc2388d 100644
+--- a/TMessagesProj/src/main/AndroidManifest.xml
++++ b/TMessagesProj/src/main/AndroidManifest.xml
+@@ -1,4 +1,5 @@
+ <?xml version="1.0" encoding="utf-8"?>
++<!-- Modified by Fluxgram on 2026-12-26. -->
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+           xmlns:tools="http://schemas.android.com/tools"
+     android:installLocation="auto">
+@@ -63,7 +64,6 @@
+     <uses-permission android:name="android.permission.BLUETOOTH" />
+     <uses-permission android:name="android.permission.MANAGE_OWN_CALLS"/>
+     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
+-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+     <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" />
+     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+ 
+@@ -83,7 +83,6 @@
+     <uses-permission android:name="com.oppo.launcher.permission.WRITE_SETTINGS"/>
+     <uses-permission android:name="me.everything.badger.permission.BADGE_COUNT_READ"/>
+     <uses-permission android:name="me.everything.badger.permission.BADGE_COUNT_WRITE"/>
+-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="replace" />
+ 
+     <!-- Plugin Tor companion (TMessagesProj_PluginTor). Signature-level
+@@ -637,15 +636,6 @@
+             </intent-filter>
+         </service>
+ 
+-        <receiver android:name="it.belloworld.mercurygram.push.MgEmbeddedFcmDistributor"
+-            android:enabled="true" android:exported="false">
+-            <intent-filter>
+-                <action android:name="org.unifiedpush.android.distributor.feature.BYTES_MESSAGE"/>
+-                <action android:name="org.unifiedpush.android.distributor.REGISTER"/>
+-                <action android:name="org.unifiedpush.android.distributor.UNREGISTER"/>
+-            </intent-filter>
+-        </receiver>
+-
+         <receiver android:name=".AppStartReceiver" android:enabled="true" android:exported="false">
+             <intent-filter>
+                 <action android:name="org.telegram.start" />
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgAccountConfig.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgAccountConfig.java
+index d88e347..3615511 100644
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgAccountConfig.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgAccountConfig.java
+@@ -1,3 +1,4 @@
++// Modified by Fluxgram on 2026-12-26.
+ package it.belloworld.mercurygram;
+ 
+ import android.content.SharedPreferences;
+@@ -22,7 +23,7 @@ public class MgAccountConfig {
+     public int defaultFolderId = 0;
+     public boolean messageDetailsMenu = false;
+     public boolean disableLivePhotosByDefault = false;
+-    public boolean savedMessagesHistory = false;
++    public final boolean savedMessagesHistory = false;
+     public String transcribeLang = SharedConfig.MG_TRANSCRIBE_LANG_DEVICE;
+     public boolean hideStories = false;
+     public boolean hidePremiumPromo = false;
+@@ -86,7 +87,7 @@ public class MgAccountConfig {
+         editor.putInt("defaultFolderId", defaultFolderId);
+         editor.putBoolean("messageDetailsMenu", messageDetailsMenu);
+         editor.putBoolean("disableLivePhotosByDefault", disableLivePhotosByDefault);
+-        editor.putBoolean("savedMessagesHistory", savedMessagesHistory);
++        editor.remove("savedMessagesHistory");
+         editor.putString("transcribeLang", transcribeLang);
+         editor.putBoolean("hideStories", hideStories);
+         editor.putBoolean("hidePremiumPromo", hidePremiumPromo);
+@@ -118,7 +119,6 @@ public class MgAccountConfig {
+         defaultFolderId = preferences.getInt("defaultFolderId", 0);
+         messageDetailsMenu = preferences.getBoolean("messageDetailsMenu", false);
+         disableLivePhotosByDefault = preferences.getBoolean("disableLivePhotosByDefault", false);
+-        savedMessagesHistory = preferences.getBoolean("savedMessagesHistory", false);
+         transcribeLang = preferences.getString("transcribeLang", SharedConfig.MG_TRANSCRIBE_LANG_DEVICE);
+         hideStories = preferences.getBoolean("hideStories", false);
+         hidePremiumPromo = preferences.getBoolean("hidePremiumPromo", false);
+@@ -156,7 +156,6 @@ public class MgAccountConfig {
+         defaultFolderId = 0;
+         messageDetailsMenu = false;
+         disableLivePhotosByDefault = false;
+-        savedMessagesHistory = false;
+         transcribeLang = SharedConfig.MG_TRANSCRIBE_LANG_DEVICE;
+         hideStories = false;
+         hidePremiumPromo = false;
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgMessageHistory.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgMessageHistory.java
+index 6ed3336..a58b145 100644
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgMessageHistory.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgMessageHistory.java
+@@ -1,57 +1,22 @@
++// Modified by Fluxgram on 2026-12-26.
+ package it.belloworld.mercurygram;
+ 
+-import android.content.ContentValues;
+-import android.database.Cursor;
+-import android.database.sqlite.SQLiteOpenHelper;
+-import android.util.LongSparseArray;
+-
+-import org.telegram.SQLite.SQLiteCursor;
+ import org.telegram.messenger.ApplicationLoader;
+-import org.telegram.messenger.DialogObject;
+-import org.telegram.messenger.FileLog;
+-import org.telegram.messenger.MessagesStorage;
+-import org.telegram.messenger.UserConfig;
+-import org.telegram.messenger.Utilities;
+-import org.telegram.tgnet.NativeByteBuffer;
+ import org.telegram.tgnet.TLRPC;
+-
+ import java.util.ArrayList;
+ import java.util.Collection;
+ import java.util.Collections;
+-import java.util.HashSet;
+ import java.util.List;
+-import java.util.Locale;
+ import java.util.Set;
+ 
+-/**
+- * Mercurygram "saved message history" — keeps a local copy of messages the
+- * server reports deleted, plus pre-edit versions of edited messages, so that
+- * e.g. a scammer cannot retract a message before it is seen.
+- *
+- * <p>Stored in a dedicated SQLite database ({@code mg_message_history.db}),
+- * separate from Telegram's {@code cache4.db}, so clearing the Telegram cache
+- * does not wipe saved entries.</p>
+- *
+- * <p>ToS guard (https://core.telegram.org/api/terms §1.4): self-destructing
+- * content, secret chats and TTL messages are <b>never</b> archived. The
+- * feature is opt-in (per-account {@code UserConfig.mg.savedMessagesHistory}, default off).</p>
+- */
+-public class MgMessageHistory {
+-
++/** Fluxgram keeps the upstream call sites inert, including historical query entry points. */
++public final class MgMessageHistory {
+     public static final int KIND_DELETED = 0;
+     public static final int KIND_EDITED = 1;
+-
+     private static final String DB_NAME = "mg_message_history.db";
+-    private static final int DB_VERSION = 1;
+-    private static final String TBL_DELETED = "deleted_messages";
+-    private static final String TBL_EDITED = "edited_messages";
+-    // Cap rows kept per (account, dialog) so an active deleter cannot grow the DB unbounded.
+-    private static final int MAX_PER_DIALOG = 2000;
+-
+-    private static final Object writeLock = new Object();
+-    private static volatile MgMessageHistory instance;
+-
+-    private final DbHelper dbHelper;
++    private static final MgMessageHistory INSTANCE = new MgMessageHistory();
++    private MgMessageHistory() {}
++    public static MgMessageHistory getInstance() { return INSTANCE; }
+ 
+     public static class Entry {
+         public final int kind;
+@@ -69,349 +34,27 @@ public class MgMessageHistory {
+         }
+     }
+ 
+-    public static MgMessageHistory getInstance() {
+-        MgMessageHistory local = instance;
+-        if (local == null) {
+-            synchronized (MgMessageHistory.class) {
+-                local = instance;
+-                if (local == null) {
+-                    local = instance = new MgMessageHistory();
+-                }
+-            }
+-        }
+-        return local;
+-    }
+-
+-    private MgMessageHistory() {
+-        dbHelper = new DbHelper();
+-    }
+-
+-    private static class DbHelper extends SQLiteOpenHelper {
+-        DbHelper() {
+-            super(ApplicationLoader.applicationContext, DB_NAME, null, DB_VERSION);
+-        }
+-
+-        @Override
+-        public void onCreate(android.database.sqlite.SQLiteDatabase db) {
+-            // A message is deleted once → PK dedups. Pre-edit versions accumulate
+-            // (every retraction must survive), so the edited table has no PK.
+-            db.execSQL("CREATE TABLE " + TBL_DELETED + " (" +
+-                    "account INTEGER, dialog_id INTEGER, mid INTEGER, data BLOB, when_ms INTEGER, " +
+-                    "PRIMARY KEY(account, dialog_id, mid))");
+-            db.execSQL("CREATE TABLE " + TBL_EDITED + " (" +
+-                    "account INTEGER, dialog_id INTEGER, mid INTEGER, data BLOB, when_ms INTEGER)");
+-            db.execSQL("CREATE INDEX idx_deleted_dialog ON " + TBL_DELETED + "(account, dialog_id, when_ms)");
+-            db.execSQL("CREATE INDEX idx_edited_dialog ON " + TBL_EDITED + "(account, dialog_id, when_ms)");
+-        }
+-
+-        @Override
+-        public void onUpgrade(android.database.sqlite.SQLiteDatabase db, int oldVersion, int newVersion) {
+-        }
+-    }
+-
+-    /**
+-     * ToS guard — a message that self-destructs, or lives in a secret chat,
+-     * must never be persisted nor kept as an inline ghost (api/terms §1.4
+-     * "preventing self-destructing content from disappearing"). Shared by the
+-     * archive path and the ChatActivity ghost path so the rule cannot drift.
+-     */
+-    public static boolean isExcluded(long dialogId, TLRPC.Message message) {
+-        return DialogObject.isEncryptedDialog(dialogId)
+-                || message == null
+-                || message.ttl != 0
+-                || message.destroyTime != 0;
+-    }
+-
+-    private static TLRPC.Message deserialize(byte[] bytes) {
+-        if (bytes == null) {
+-            return null;
+-        }
+-        NativeByteBuffer nbb = null;
+-        try {
+-            nbb = new NativeByteBuffer(bytes.length);
+-            nbb.writeBytes(bytes);
+-            nbb.buffer.rewind();
+-            return TLRPC.Message.TLdeserialize(nbb, nbb.readInt32(false), false);
+-        } catch (Exception e) {
+-            FileLog.e(e);
+-            return null;
+-        } finally {
+-            if (nbb != null) {
+-                nbb.reuse();
+-            }
+-        }
+-    }
+-
+-    /**
+-     * Archive messages about to be deleted by the server. Must be called
+-     * <b>before</b> {@code MessagesStorage.markMessagesAsDeleted}; it enqueues
+-     * its read on the same (serial) storage queue so it observes the rows
+-     * before the upstream delete runs.
+-     */
+-    public void archiveDeleted(int account, long dialogId, ArrayList<Integer> mids) {
+-        if (!UserConfig.getInstance(account).mg.savedMessagesHistory || mids == null || mids.isEmpty()) {
+-            return;
+-        }
+-        markRemote(dialogId, mids);
+-        archive(account, dialogId, mids, true);
+-    }
+-
+-    // Mids the server reported deleted that the storage read has not been consumed for
+-    // by an open chat yet, keyed like processUpdateArray keys them (0 = any non-channel
+-    // dialog, -channel_id for a channel). Only these become ghosts in an open chat:
+-    // a delete the user made locally is not persisted, so it must not ghost either.
+-    private final LongSparseArray<HashSet<Integer>> remotePending = new LongSparseArray<>();
+-
+-    public void markRemote(long dialogId, Collection<Integer> mids) {
+-        synchronized (remotePending) {
+-            // Unbounded for chats that are never opened, so reset once it grows past 256 dialogs.
+-            if (remotePending.size() > 256) {
+-                remotePending.clear();
+-            }
+-            HashSet<Integer> set = remotePending.get(dialogId);
+-            if (set == null) {
+-                set = new HashSet<>();
+-                remotePending.put(dialogId, set);
+-            }
+-            set.addAll(mids);
+-        }
+-    }
+-
+-    /** Removes and returns the server-deleted mids pending for this key (see {@link #markRemote}). */
+-    public Set<Integer> takeRemote(long dialogId) {
+-        synchronized (remotePending) {
+-            HashSet<Integer> set = remotePending.get(dialogId);
+-            if (set == null) {
+-                return Collections.emptySet();
+-            }
+-            remotePending.remove(dialogId);
+-            return set;
+-        }
+-    }
+-
+-    /**
+-     * Archive the current (pre-edit) version of messages about to be replaced
+-     * by an edit. Must be called <b>before</b>
+-     * {@code MessagesStorage.putMessages(..., mode=-2, ...)}.
+-     */
+-    public void archiveEditsBefore(int account, long dialogId, ArrayList<TLRPC.Message> newMessages) {
+-        if (!UserConfig.getInstance(account).mg.savedMessagesHistory || newMessages == null || newMessages.isEmpty()) {
+-            return;
+-        }
+-        ArrayList<Integer> mids = new ArrayList<>(newMessages.size());
+-        for (int a = 0; a < newMessages.size(); a++) {
+-            TLRPC.Message m = newMessages.get(a);
+-            if (m != null) {
+-                mids.add(m.id);
+-            }
+-        }
+-        archive(account, dialogId, mids, false);
+-    }
+-
+-    private void archive(int account, long dialogId, ArrayList<Integer> mids, boolean deleted) {
+-        if (!UserConfig.getInstance(account).mg.savedMessagesHistory || mids == null || mids.isEmpty()
+-                || DialogObject.isEncryptedDialog(dialogId)) {
+-            return;
+-        }
+-        final ArrayList<Integer> midsCopy = new ArrayList<>(mids);
+-        final MessagesStorage storage = MessagesStorage.getInstance(account);
+-        storage.getStorageQueue().postRunnable(() -> {
+-            SQLiteCursor cursor = null;
+-            try {
+-                String ids = android.text.TextUtils.join(",", midsCopy);
+-                String where = dialogId != 0
+-                        ? String.format(Locale.US, "uid = %d", dialogId)
+-                        : "is_channel = 0";
+-                cursor = storage.getDatabase().queryFinalized(String.format(Locale.US,
+-                        "SELECT uid, data FROM messages_v2 WHERE mid IN(%s) AND %s", ids, where));
+-                long now = System.currentTimeMillis();
+-                while (cursor.next()) {
+-                    long uid = cursor.longValue(0);
+-                    byte[] bytes = cursor.byteArrayValue(1);
+-                    TLRPC.Message message = deserialize(bytes);
+-                    if (message == null || isExcluded(uid, message)) {
+-                        continue;
+-                    }
+-                    ContentValues cv = new ContentValues();
+-                    cv.put("account", account);
+-                    cv.put("dialog_id", uid);
+-                    cv.put("mid", message.id);
+-                    cv.put("data", bytes);
+-                    cv.put("when_ms", now);
+-                    store(deleted ? TBL_DELETED : TBL_EDITED, cv, uid);
+-                }
+-            } catch (Exception e) {
+-                FileLog.e(e);
+-            } finally {
+-                if (cursor != null) {
+-                    cursor.dispose();
+-                }
+-            }
+-        });
+-    }
+-
+-    private void store(String table, ContentValues cv, long dialogId) {
+-        synchronized (writeLock) {
+-            try {
+-                android.database.sqlite.SQLiteDatabase db = dbHelper.getWritableDatabase();
+-                db.insertWithOnConflict(table, null, cv,
+-                        android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE);
+-                db.execSQL("DELETE FROM " + table + " WHERE account=? AND dialog_id=? AND rowid NOT IN "
+-                                + "(SELECT rowid FROM " + table + " WHERE account=? AND dialog_id=? "
+-                                + "ORDER BY when_ms DESC LIMIT " + MAX_PER_DIALOG + ")",
+-                        new Object[]{cv.getAsInteger("account"), dialogId,
+-                                cv.getAsInteger("account"), dialogId});
+-            } catch (Exception e) {
+-                FileLog.e(e);
+-            }
+-        }
+-    }
+-
+-    /** All saved entries (deleted + pre-edit) for a dialog, newest first. */
+-    public List<Entry> getEntries(int account, long dialogId) {
+-        return loadEntries(account, dialogId, true, true);
+-    }
+-
+-    /**
+-     * Deleted-only entries with full message blobs, newest first. Drives the
+-     * cold-restart ghost re-injection in {@code ChatActivity}: the row is gone
+-     * from {@code messages_v2} once the upstream delete runs, so the only path
+-     * to bring the cell back is to rebuild a {@code MessageObject} from this blob.
+-     */
+-    public List<Entry> getDeletedEntries(int account, long dialogId) {
+-        return loadEntries(account, dialogId, true, false);
+-    }
+-
+-    private List<Entry> loadEntries(int account, long dialogId, boolean includeDeleted, boolean includeEdited) {
+-        ArrayList<Entry> out = new ArrayList<>();
+-        synchronized (writeLock) {
+-            try {
+-                android.database.sqlite.SQLiteDatabase db = dbHelper.getReadableDatabase();
+-                if (includeDeleted) {
+-                    loadKind(db, account, dialogId, TBL_DELETED, KIND_DELETED, out);
+-                }
+-                if (includeEdited) {
+-                    loadKind(db, account, dialogId, TBL_EDITED, KIND_EDITED, out);
+-                }
+-            } catch (Exception e) {
+-                FileLog.e(e);
+-            }
+-        }
+-        out.sort((a, b) -> Long.compare(b.whenMs, a.whenMs));
+-        return out;
+-    }
+-
+-    private void loadKind(android.database.sqlite.SQLiteDatabase db, int account, long dialogId,
+-                          String table, int kind, List<Entry> out) {
+-        Cursor c = null;
+-        try {
+-            c = db.rawQuery("SELECT mid, when_ms, data FROM " + table
+-                            + " WHERE account=? AND dialog_id=? ORDER BY when_ms DESC LIMIT " + MAX_PER_DIALOG,
+-                    new String[]{Integer.toString(account), Long.toString(dialogId)});
+-            while (c.moveToNext()) {
+-                TLRPC.Message m = deserialize(c.getBlob(2));
+-                if (m != null) {
+-                    out.add(new Entry(kind, dialogId, c.getInt(0), c.getLong(1), m));
+-                }
+-            }
+-        } catch (Exception e) {
+-            FileLog.e(e);
+-        } finally {
+-            if (c != null) {
+-                try {
+-                    c.close();
+-                } catch (Exception ignore) {
+-                }
+-            }
+-        }
+-    }
+-
+-    /**
+-     * Distinct message IDs for a dialog in the given table (deleted or edited).
+-     * Used to prime per-chat in-memory caches so the long-press menu and the
+-     * chat-load ghost pass do not hit SQLite per row.
+-     */
++    // No message is eligible, including secret, view-once and TTL content.
++    public static boolean isExcluded(long dialogId, TLRPC.Message message) { return true; }
++    public void archiveDeleted(int account, long dialogId, ArrayList<Integer> mids) {}
++    public void markRemote(long dialogId, Collection<Integer> mids) {}
++    public Set<Integer> takeRemote(long dialogId) { return Collections.emptySet(); }
++    public void archiveEditsBefore(int account, long dialogId, ArrayList<TLRPC.Message> messages) {}
++    public List<Entry> getEntries(int account, long dialogId) { return Collections.emptyList(); }
++    public List<Entry> getDeletedEntries(int account, long dialogId) { return Collections.emptyList(); }
+     public Set<Integer> getMidsForDialog(int account, long dialogId, boolean edited) {
+-        final String table = edited ? TBL_EDITED : TBL_DELETED;
+-        final String sql = "SELECT DISTINCT mid FROM " + table + " WHERE account=? AND dialog_id=?";
+-        HashSet<Integer> out = new HashSet<>();
+-        readCursor(sql, new String[]{Integer.toString(account), Long.toString(dialogId)}, c -> {
+-            while (c.moveToNext()) {
+-                out.add(c.getInt(0));
+-            }
+-        });
+-        return out;
++        return Collections.emptySet();
+     }
+-
+-    /** Pre-edit versions of a single message, oldest first. */
+     public List<Entry> getEditHistoryFor(int account, long dialogId, int mid) {
+-        ArrayList<Entry> out = new ArrayList<>();
+-        final String sql = "SELECT when_ms, data FROM " + TBL_EDITED
+-                + " WHERE account=? AND dialog_id=? AND mid=? ORDER BY when_ms ASC";
+-        readCursor(sql,
+-                new String[]{Integer.toString(account), Long.toString(dialogId), Integer.toString(mid)},
+-                c -> {
+-                    while (c.moveToNext()) {
+-                        TLRPC.Message m = deserialize(c.getBlob(1));
+-                        if (m != null) {
+-                            out.add(new Entry(KIND_EDITED, dialogId, mid, c.getLong(0), m));
+-                        }
+-                    }
+-                });
+-        return out;
++        return Collections.emptyList();
+     }
++    public void forgetDeleted(int account, long dialogId, Collection<Integer> mids) {}
+ 
+-    private interface CursorBody {
+-        void consume(Cursor c) throws Exception;
++    // Preserve only the user's explicit, confirmed clear operation for legacy installs.
++    public static boolean hasLegacyFile() {
++        return ApplicationLoader.applicationContext.getDatabasePath(DB_NAME).isFile();
+     }
+-
+-    private void readCursor(String sql, String[] args, CursorBody body) {
+-        synchronized (writeLock) {
+-            Cursor c = null;
+-            try {
+-                c = dbHelper.getReadableDatabase().rawQuery(sql, args);
+-                body.consume(c);
+-            } catch (Exception e) {
+-                FileLog.e(e);
+-            } finally {
+-                if (c != null) {
+-                    try {
+-                        c.close();
+-                    } catch (Exception ignore) {
+-                    }
+-                }
+-            }
+-        }
+-    }
+-
+-    /** Drop saved deleted messages the user removed from a chat themselves. */
+-    public void forgetDeleted(int account, long dialogId, Collection<Integer> mids) {
+-        if (mids == null || mids.isEmpty()) {
+-            return;
+-        }
+-        final String ids = android.text.TextUtils.join(",", mids);
+-        Utilities.globalQueue.postRunnable(() -> {
+-            synchronized (writeLock) {
+-                try {
+-                    dbHelper.getWritableDatabase().execSQL("DELETE FROM " + TBL_DELETED
+-                                    + " WHERE account=? AND dialog_id=? AND mid IN (" + ids + ")",
+-                            new Object[]{account, dialogId});
+-                } catch (Exception e) {
+-                    FileLog.e(e);
+-                }
+-            }
+-        });
+-    }
+-
+     public void clearAll() {
+-        synchronized (writeLock) {
+-            try {
+-                android.database.sqlite.SQLiteDatabase db = dbHelper.getWritableDatabase();
+-                db.delete(TBL_DELETED, null, null);
+-                db.delete(TBL_EDITED, null, null);
+-            } catch (Exception e) {
+-                FileLog.e(e);
+-            }
+-        }
++        if (hasLegacyFile()) ApplicationLoader.applicationContext.deleteDatabase(DB_NAME);
+     }
+ }
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgUpdateChecker.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgUpdateChecker.java
+index f2116a1..55a8a65 100644
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgUpdateChecker.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgUpdateChecker.java
+@@ -1,3 +1,4 @@
++// Modified by Fluxgram on 2026-12-26.
+ package it.belloworld.mercurygram;
+ 
+ import android.app.Activity;
+@@ -111,26 +112,9 @@ public class MgUpdateChecker {
+         return tag != null && tag.split("\\.", -1).length >= 5;
+     }
+ 
+-    /**
+-     * True when this install may download and install APKs itself: the GitHub
+-     * channel. F-Droid installs update through F-Droid and Google Play installs
+-     * through Play (the Play build also drops REQUEST_INSTALL_PACKAGES).
+-     */
+-    public static boolean canSelfInstall() {
+-        return !isFdroidBuild()
+-                && !MgInstallSource.isPlayStore()
+-                && MgInstallSource.declaresInstallPermission();
+-    }
+-
+-    /**
+-     * True when this install has some way to reach the Tor plugin: in-app on the
+-     * GitHub channel, the catalog entry on F-Droid. Google Play has no plugin
+-     * listing and a Play install must not be sent off to an APK download, so
+-     * callers there say so instead of offering an install action.
+-     */
+-    public static boolean hasPluginInstallPath() {
+-        return canSelfInstall() || isFdroidBuild();
+-    }
++    // This fork has its own package and release channel.
++    public static boolean canSelfInstall() { return false; }
++    public static boolean hasPluginInstallPath() { return false; }
+ 
+     public static boolean isFdroidBuild() {
+         if (isFdroidBuildCached != null) return isFdroidBuildCached;
+@@ -178,7 +162,7 @@ public class MgUpdateChecker {
+     }
+ 
+     public static void checkForUpdates(boolean force) {
+-        checkInternal(force, null);
++        // No checks against the upstream APK feed.
+     }
+ 
+     // Rolls back from a 5-dotted Release-flavor beta (X.Y.Z.M.K, M >= 1) to
+@@ -187,10 +171,7 @@ public class MgUpdateChecker {
+     // (derivePrecedingStableTag → null): X.Y.Z.0.K has no stable to fall back
+     // to, so the caller must not promise the user a download that never comes.
+     public static boolean checkForDowngradeToStable() {
+-        String targetTag = derivePrecedingStableTag(currentInstallVersion());
+-        if (targetTag == null) return false;
+-        checkInternal(true, targetTag);
+-        return true;
++        return false;
+     }
+ 
+     // Sets the prerelease channel opt-in. mgLastPreReleaseTag always moves
+@@ -395,6 +376,10 @@ public class MgUpdateChecker {
+     }
+ 
+     public static void downloadUpdate(MgUpdateInfo info, ProgressCallback callback) {
++        if (!canSelfInstall()) {
++            AndroidUtilities.runOnUIThread(() -> callback.onError("已停用应用内更新"));
++            return;
++        }
+         if (!isDownloading.compareAndSet(false, true)) {
+             return;
+         }
+@@ -604,6 +589,7 @@ public class MgUpdateChecker {
+     }
+ 
+     public static void installUpdate(Activity activity, File apkFile) {
++        if (!canSelfInstall()) return;
+         try {
+             Intent intent = new Intent(Intent.ACTION_VIEW);
+             intent.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/push/MgEmbeddedFcmDistributor.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/push/MgEmbeddedFcmDistributor.java
+index 18c660e..05bf5ff 100644
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/push/MgEmbeddedFcmDistributor.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/push/MgEmbeddedFcmDistributor.java
+@@ -1,58 +1,21 @@
++// Modified by Fluxgram on 2026-12-26.
+ package it.belloworld.mercurygram.push;
+ 
+ import android.content.Context;
+-import android.content.pm.PackageManager;
+ import android.text.TextUtils;
+ 
+-import androidx.annotation.NonNull;
+-import androidx.annotation.Nullable;
+ 
+ import org.telegram.messenger.ApplicationLoader;
+ import org.telegram.messenger.LocaleController;
+ import org.telegram.messenger.R;
+ import org.telegram.messenger.SharedConfig;
+ import org.unifiedpush.android.connector.UnifiedPush;
+-import org.unifiedpush.android.embedded_fcm_distributor.EmbeddedDistributorReceiver;
+-import org.unifiedpush.android.embedded_fcm_distributor.Gateway;
+ 
+-import it.belloworld.mercurygram.MgInstallSource;
+-
+-/**
+- * UnifiedPush distributor that delivers through Firebase Cloud Messaging without any
+- * Google library: the upstream receiver only talks to Play Services over IPC, and Play
+- * Services answers with a plain WebPush endpoint.
+- *
+- * FCM accepts pushes to that endpoint only with a VAPID authorization, which Telegram
+- * does not send, so the endpoint handed to Telegram is the aesgcm-proxy gateway's /fcm
+- * route: it folds the aesgcm headers into the body, signs with the private half of the
+- * configured VAPID key and forwards to FCM. From
+- * {@link org.telegram.messenger.UnifiedPushReceiver} on, the payload is handled exactly
+- * like any other distributor's.
+- *
+- * The route and the VAPID public key are one gateway identity and only work as a pair:
+- * a host that does not hold the matching private half signs with a key FCM does not
+- * know, and every push is rejected. So both follow the same UnifiedPush gateway setting
+- * - the route is derived from it, and the key sits next to it in the settings - instead
+- * of being pinned to the Mercurygram gateway, which used to lock self-hosters out.
+- */
+-public class MgEmbeddedFcmDistributor extends EmbeddedDistributorReceiver {
+-
+-    public static final String DEFAULT_VAPID_PUBLIC_KEY =
+-            "BOocuINYMsroo0cng_bA3B1AhDGnfxkGuYE_J_gH5G3w_Ek1t_kAOXA8CZS1WtenzRFaGMwnTKGQ7Hp4h3Dmw1g";
+-
+-    private static final Gateway GATEWAY = new Gateway() {
+-        @NonNull
+-        @Override
+-        public String getVapid() {
+-            return SharedConfig.mgFcmVapidKey;
+-        }
+-
+-        @NonNull
+-        @Override
+-        public String getEndpoint(@NonNull String token) {
+-            return endpointPrefix() + token;
+-        }
+-    };
++/** Helpers retained for external UnifiedPush distributors and detection of stale endpoint values. */
++public final class MgEmbeddedFcmDistributor {
++    private MgEmbeddedFcmDistributor() {}
++    public static final String DEFAULT_VAPID_PUBLIC_KEY = "";
++    public static boolean isAvailable(Context context) { return false; }
+ 
+     /** The UnifiedPush gateway with the trailing slash the URL building below assumes. */
+     public static String gatewayBase() {
+@@ -75,12 +38,6 @@ public class MgEmbeddedFcmDistributor extends EmbeddedDistributorReceiver {
+         return gatewayBase() + "fcm/";
+     }
+ 
+-    @Nullable
+-    @Override
+-    public Gateway getGateway() {
+-        return GATEWAY;
+-    }
+-
+     /** True when the endpoint came from this distributor, which needs no extra wrapping. */
+     public static boolean isFcmEndpoint(String endpoint) {
+         return endpoint != null && endpoint.startsWith(endpointPrefix());
+@@ -96,33 +53,6 @@ public class MgEmbeddedFcmDistributor extends EmbeddedDistributorReceiver {
+         return endpoint != null && endpoint.contains("/fcm/");
+     }
+ 
+-    /**
+-     * True when this distributor can actually register. Without Play Services the receiver can
+-     * only answer REGISTRATION_FAILED, and the connector does not filter it out for us: its own
+-     * "own package needs Play Services" check matches the class names of the legacy 2.x embedded
+-     * distributor, which this artifact no longer ships, so our package is always listed.
+-     */
+-    public static boolean isAvailable(Context context) {
+-        try {
+-            context.getPackageManager().getPackageInfo("com.google.android.gms", 0);
+-            return true;
+-        } catch (PackageManager.NameNotFoundException e) {
+-            return false;
+-        }
+-    }
+-
+-    /**
+-     * True when this distributor should be the default choice: a Google Play install with Play
+-     * Services and no distributor app installed. Play users expect notifications to work out of
+-     * the box; every other channel keeps the entry opt-in. Evaluated only until a setter writes
+-     * {@code mg_embeddedFcmChosen}, so installing a distributor app later flips the default back.
+-     */
+-    public static boolean isPlayDefault(Context context) {
+-        return MgInstallSource.isPlayStore()
+-                && isAvailable(context)
+-                && firstThirdPartyDistributor(context) == null;
+-    }
+-
+     /**
+      * The first installed distributor that is not this built-in one, or null when none is
+      * installed. Every "is there a real distributor app" question routes through here so the
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/push/UnifiedPushListenerServiceProvider.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/push/UnifiedPushListenerServiceProvider.java
+index e8df06a..91bca31 100644
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/push/UnifiedPushListenerServiceProvider.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/push/UnifiedPushListenerServiceProvider.java
+@@ -1,3 +1,4 @@
++// Modified by Fluxgram on 2026-12-26.
+ package it.belloworld.mercurygram.push;
+ 
+ import android.os.SystemClock;
+@@ -66,25 +67,7 @@ public final class UnifiedPushListenerServiceProvider implements PushListenerCon
+             // the server there is no token for this device.
+             return false;
+         }
+-        // The embedded FCM distributor is our own package and is only ever the active choice
+-        // once mg_embeddedFcmChosen says so (picked in settings, or defaulted on a Google Play
+-        // install with no distributor app). Counting it unconditionally would make a
+-        // device with no distributor app installed report push support: onRequestPushToken()
+-        // would save nothing, UnifiedPush.register() would return immediately, and
+-        // ApplicationLoader would skip the no-push path that tells the server there is no token.
+-        String ownPackage = ApplicationLoader.applicationContext.getPackageName();
+-        if (ownPackage.equals(UnifiedPush.getSavedDistributor(ApplicationLoader.applicationContext))) {
+-            return true;
+-        }
+-        // The connector drops its saved distributor on UNREGISTERED and on REGISTRATION_FAILED.
+-        // With no third-party distributor installed the check below then finds nothing, this
+-        // returns false, and ensureRegistered() stops trying: push stays dead until the user
+-        // picks the built-in distributor again by hand. The remembered choice is what lets the
+-        // registration come back on its own.
+-        if (SharedConfig.mgEmbeddedFcmChosen
+-                && MgEmbeddedFcmDistributor.isAvailable(ApplicationLoader.applicationContext)) {
+-            return true;
+-        }
++        // Ignore a distributor left behind by a previous build of this package.
+         return MgEmbeddedFcmDistributor.firstThirdPartyDistributor(ApplicationLoader.applicationContext) != null;
+     }
+ 
+@@ -95,6 +78,7 @@ public final class UnifiedPushListenerServiceProvider implements PushListenerCon
+ 
+     @Override
+     public void onRequestPushToken() {
++        if (SharedConfig.disableUnifiedPush) return;
+         String currentPushString = SharedConfig.pushString;
+         if (!TextUtils.isEmpty(currentPushString)) {
+             if (BuildVars.DEBUG_PRIVATE_VERSION && BuildVars.LOGS_ENABLED) {
+@@ -110,42 +94,16 @@ public final class UnifiedPushListenerServiceProvider implements PushListenerCon
+                 SharedConfig.pushStringGetTimeStart = SystemClock.elapsedRealtime();
+                 SharedConfig.saveConfig();
+                 String ownPackage = ApplicationLoader.applicationContext.getPackageName();
+-                // The built-in entry is only a default while nothing else can do the job: once a
+-                // real distributor app is installed, hand the subscription over instead of keeping
+-                // Google in the path. Checked before the state below, because a live FCM
+-                // registration keeps the ack distributor non-null and would skip it forever.
+-                // switchDistributor() unregisters, revokes both tokens and writes the choice, so
+-                // the default stops being re-derived from here on.
+-                if (!SharedConfig.mgEmbeddedFcmChosen
+-                        && ownPackage.equals(UnifiedPush.getSavedDistributor(ApplicationLoader.applicationContext))) {
+-                    String distributor = MgEmbeddedFcmDistributor.firstThirdPartyDistributor(
+-                            ApplicationLoader.applicationContext);
+-                    if (distributor != null) {
+-                        switchDistributor(distributor);
+-                        return;
+-                    }
++                String saved = UnifiedPush.getSavedDistributor(ApplicationLoader.applicationContext);
++                if (ownPackage.equals(saved)) {
++                    UnifiedPush.forceRemoveDistributor(ApplicationLoader.applicationContext);
++                    saved = null;
+                 }
+-                if (UnifiedPush.getAckDistributor(ApplicationLoader.applicationContext) == null) {
+-                    // The embedded FCM distributor is our own package, so it is always in
+-                    // this list. Picking it silently would route push metadata through
+-                    // Google without the user ever asking, so it is selected only when
+-                    // mg_embeddedFcmChosen says so (picked in settings, or defaulted on a
+-                    // Google Play install with no distributor app). Once selected, leave it
+-                    // alone: its acknowledgement needs a Play Services round trip, and falling
+-                    // back to another distributor meanwhile would undo that choice.
+-                    if (SharedConfig.mgEmbeddedFcmChosen
+-                            && MgEmbeddedFcmDistributor.isAvailable(ApplicationLoader.applicationContext)) {
+-                        // Writing back the choice mg_embeddedFcmChosen already records, not a
+-                        // fresh auto-pick: the connector clears the saved distributor whenever it
+-                        // drops the registration, and nothing else puts it back.
+-                        UnifiedPush.saveDistributor(ApplicationLoader.applicationContext, ownPackage);
+-                    } else if (!ownPackage.equals(UnifiedPush.getSavedDistributor(ApplicationLoader.applicationContext))) {
+-                        String distributor = MgEmbeddedFcmDistributor.firstThirdPartyDistributor(
+-                                ApplicationLoader.applicationContext);
+-                        if (distributor != null) {
+-                            UnifiedPush.saveDistributor(ApplicationLoader.applicationContext, distributor);
+-                        }
+-                    }
++                if (saved == null) {
++                    String external = MgEmbeddedFcmDistributor.firstThirdPartyDistributor(
++                            ApplicationLoader.applicationContext);
++                    if (external == null) return;
++                    UnifiedPush.saveDistributor(ApplicationLoader.applicationContext, external);
+                 }
+                 UnifiedPushReceiver.log("register -> " + UnifiedPush.getSavedDistributor(ApplicationLoader.applicationContext));
+                 UnifiedPush.register(
+@@ -248,7 +206,6 @@ public final class UnifiedPushListenerServiceProvider implements PushListenerCon
+         // a live apply and the next cold start agree on the status string.
+         SharedConfig.pushStringStatus = "__NO_GOOGLE_PLAY_SERVICES__";
+         UnifiedPushReceiver.log("disabled by the user");
+-        SharedConfig.setMgEmbeddedFcmChosen(false);
+         dropCurrentRegistration();
+         // unregister() leaves the saved distributor in place, so without this the toggle keeps
+         // the app tied to it and the next endpoint announcement finds a distributor it was
+@@ -265,19 +222,8 @@ public final class UnifiedPushListenerServiceProvider implements PushListenerCon
+      * endpoint nobody listens to any more.
+      */
+     public static void switchDistributor(String distributor) {
+-        // Only a distributor that already answered with an endpoint is left alone: the startup
+-        // auto-pick saves one without waiting for the answer, so comparing against the saved
+-        // package alone would turn re-picking a silently dead distributor into a no-op, with no
+-        // way to retry a failed registration from the settings.
+-        if (distributor.equals(UnifiedPush.getAckDistributor(ApplicationLoader.applicationContext))) {
+-            // Nothing to re-subscribe, but the choice still has to be written: picking the
+-            // built-in entry while it is already registered as the derived default is an
+-            // explicit choice, and without this the handover in onRequestPushToken() would
+-            // move the subscription away as soon as a distributor app appears.
+-            SharedConfig.setMgEmbeddedFcmChosen(
+-                    MgEmbeddedFcmDistributor.isSelf(ApplicationLoader.applicationContext, distributor));
+-            return;
+-        }
++        if (distributor == null || MgEmbeddedFcmDistributor.isSelf(ApplicationLoader.applicationContext, distributor)
++                || distributor.equals(UnifiedPush.getAckDistributor(ApplicationLoader.applicationContext))) return;
+         UnifiedPushReceiver.log("switch -> " + distributor);
+         subscribe(distributor);
+     }
+@@ -304,10 +250,9 @@ public final class UnifiedPushListenerServiceProvider implements PushListenerCon
+      * app looks like it lost its distributor.
+      */
+     private static void subscribe(String distributor) {
++        if (MgEmbeddedFcmDistributor.isSelf(ApplicationLoader.applicationContext, distributor)) return;
+         dropCurrentRegistration();
+         UnifiedPush.saveDistributor(ApplicationLoader.applicationContext, distributor);
+-        SharedConfig.setMgEmbeddedFcmChosen(
+-                MgEmbeddedFcmDistributor.isSelf(ApplicationLoader.applicationContext, distributor));
+         SharedConfig.setUnifiedPushEndpointUrl("");
+         UnifiedPush.register(
+                 ApplicationLoader.applicationContext,
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
+index 445a711..6d65160 100644
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
+@@ -1,3 +1,4 @@
++// Modified by Fluxgram on 2026-12-26.
+ package it.belloworld.mercurygram.ui;
+ 
+ import android.app.Dialog;
+@@ -43,7 +44,6 @@ public class MercurygramSettingsActivity extends UniversalFragment {
+     private static final int ID_HIDE_ALL_TAB = 3;
+     private static final int ID_DEFAULT_FOLDER = 15;
+     private static final int ID_USE_SYSTEM_FONT = 4;
+-    private static final int ID_SAVED_MESSAGES_HISTORY = 5;
+     private static final int ID_CLEAR_SAVED_HISTORY = 6;
+     private static final int ID_HIDE_STORIES = 7;
+     private static final int ID_HIDE_PREMIUM_PROMO = 8;
+@@ -139,12 +139,9 @@ public class MercurygramSettingsActivity extends UniversalFragment {
+                 .setChecked(getUserConfig().mg.deleteForAllByDefault));
+         items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramDeleteForAllByDefaultAbout)));
+ 
+-        items.add(UItem.asCheck(ID_SAVED_MESSAGES_HISTORY, LocaleController.getString(R.string.MercurygramSavedMessagesHistory))
+-                .setChecked(getUserConfig().mg.savedMessagesHistory));
+-        if (getUserConfig().mg.savedMessagesHistory) {
++        if (MgMessageHistory.hasLegacyFile()) {
+             items.add(UItem.asButton(ID_CLEAR_SAVED_HISTORY, LocaleController.getString(R.string.MercurygramClearSavedHistory), ""));
+         }
+-        items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramSavedMessagesHistoryAbout)));
+ 
+         items.add(UItem.asHeader(LocaleController.getString(R.string.MercurygramSettingsMedia)));
+         items.add(UItem.asCheck(ID_REAR_ROUND_VIDEOS, LocaleController.getString(R.string.RearRoundVideos))
+@@ -365,11 +362,6 @@ public class MercurygramSettingsActivity extends UniversalFragment {
+                 getUserConfig().saveConfig(false);
+                 refreshList();
+                 break;
+-            case ID_SAVED_MESSAGES_HISTORY:
+-                getUserConfig().mg.savedMessagesHistory = !getUserConfig().mg.savedMessagesHistory;
+-                getUserConfig().saveConfig(false);
+-                refreshList();
+-                break;
+             case ID_CLEAR_SAVED_HISTORY:
+                 confirmClearSavedHistory();
+                 break;
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/ContactsController.java b/TMessagesProj/src/main/java/org/telegram/messenger/ContactsController.java
+index abaa9ec..2ea2fe9 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/ContactsController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/ContactsController.java
+@@ -1,3 +1,4 @@
++// Modified by Fluxgram on 2026-12-26.
+ /*
+  * This is the source code of Telegram for Android v. 1.3.x.
+  * It is licensed under GNU GPL v. 2 or later.
+@@ -393,7 +394,7 @@ public class ContactsController extends BaseController {
+         Utilities.globalQueue.postRunnable(() -> {
+             AccountManager am = AccountManager.get(ApplicationLoader.applicationContext);
+             try {
+-                Account[] accounts = am.getAccountsByType("org.telegram.messenger");
++                Account[] accounts = am.getAccountsByType("org.fluxgram.client");
+                 for (int a = 0; a < accounts.length; a++) {
+                     Account acc = accounts[a];
+                     boolean found = false;
+@@ -425,7 +426,7 @@ public class ContactsController extends BaseController {
+                 readContacts();
+                 if (systemAccount == null) {
+                     try {
+-                        systemAccount = new Account("" + getUserConfig().getClientUserId(), "org.telegram.messenger");
++                        systemAccount = new Account("" + getUserConfig().getClientUserId(), "org.fluxgram.client");
+                         am.addAccountExplicitly(systemAccount, "", null);
+                     } catch (Exception ignore) {
+ 
+@@ -439,7 +440,7 @@ public class ContactsController extends BaseController {
+         try {
+             systemAccount = null;
+             AccountManager am = AccountManager.get(ApplicationLoader.applicationContext);
+-            Account[] accounts = am.getAccountsByType("org.telegram.messenger");
++            Account[] accounts = am.getAccountsByType("org.fluxgram.client");
+             for (int a = 0; a < accounts.length; a++) {
+                 Account acc = accounts[a];
+                 boolean found = false;
+@@ -515,7 +516,7 @@ public class ContactsController extends BaseController {
+                 AndroidUtilities.runOnUIThread(() -> {
+                     AccountManager am = AccountManager.get(ApplicationLoader.applicationContext);
+                     try {
+-                        Account[] accounts = am.getAccountsByType("org.telegram.messenger");
++                        Account[] accounts = am.getAccountsByType("org.fluxgram.client");
+                         systemAccount = null;
+                         for (int a = 0; a < accounts.length; a++) {
+                             Account acc = accounts[a];
+@@ -534,7 +535,7 @@ public class ContactsController extends BaseController {
+                     }
+                     if (HiddenAccountHelper.isVisibleActivatedAccount(currentAccount)) {
+                         try {
+-                            systemAccount = new Account("" + getUserConfig().getClientUserId(), "org.telegram.messenger");
++                            systemAccount = new Account("" + getUserConfig().getClientUserId(), "org.fluxgram.client");
+                             am.addAccountExplicitly(systemAccount, "", null);
+                         } catch (Exception ignore) {
+ 
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java b/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java
+index 55b7720..e9a8ef5 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java
+@@ -1,3 +1,4 @@
++// Modified by Fluxgram on 2026-12-26.
+ /*
+  * This is the source code of Telegram for Android v. 5.x.x.
+  * It is licensed under GNU GPL v. 2 or later.
+@@ -160,22 +161,6 @@ public class SharedConfig {
+                 .commit();
+     }
+ 
+-    public static void toggleDisableSecureFlags() {
+-        disableSecureFlags = !disableSecureFlags;
+-        ApplicationLoader.applicationContext.getSharedPreferences("userconfing", Context.MODE_PRIVATE)
+-                .edit()
+-                .putBoolean("mg_disableSecureFlags", disableSecureFlags)
+-                .commit();
+-    }
+-
+-    public static void toggleRemoveAdsAndProxySponsor() {
+-        removeAdsAndProxySponsor = !removeAdsAndProxySponsor;
+-        ApplicationLoader.applicationContext.getSharedPreferences("userconfing", Context.MODE_PRIVATE)
+-                .edit()
+-                .putBoolean("mg_removeAdsAndProxySponsor", removeAdsAndProxySponsor)
+-                .commit();
+-    }
+-
+     public static void toggleDisableAutoUpdate() {
+         disableAutoUpdate = !disableAutoUpdate;
+         ApplicationLoader.applicationContext.getSharedPreferences("userconfing", Context.MODE_PRIVATE)
+@@ -564,13 +549,6 @@ public class SharedConfig {
+                 .apply();
+     }
+ 
+-    public static void setMgEmbeddedFcmChosen(boolean chosen) {
+-        mgEmbeddedFcmChosen = chosen;
+-        ApplicationLoader.applicationContext.getSharedPreferences("userconfing", Context.MODE_PRIVATE)
+-                .edit()
+-                .putBoolean("mg_embeddedFcmChosen", mgEmbeddedFcmChosen)
+-                .apply();
+-    }
+ 
+     public static void setUnifiedPushEndpointUrl(String url) {
+         unifiedPushEndpointUrl = url != null ? url : "";
+@@ -700,23 +678,20 @@ public class SharedConfig {
+     public static String pushStringStatus = "";
+ 
+     // Mercurygram: UnifiedPush
+-    public static boolean disableUnifiedPush = false;
+-    public static String unifiedPushGateway = "https://p2p.belloworld.it/";
++    public static boolean disableUnifiedPush = true;
++    public static String unifiedPushGateway = "";
+     // VAPID public key of the gateway above, used by the built-in FCM distributor only.
+     public static String mgFcmVapidKey = it.belloworld.mercurygram.push.MgEmbeddedFcmDistributor.DEFAULT_VAPID_PUBLIC_KEY;
+-    // The user explicitly picked the built-in FCM distributor. The connector's own saved
+-    // distributor cannot answer this: it drops it on every UNREGISTERED and REGISTRATION_FAILED,
+-    // and our package is never auto-picked, so without remembering the choice ourselves a lost
+-    // registration can only be repaired by hand from the settings.
+-    public static boolean mgEmbeddedFcmChosen = false;
++    public static final boolean mgEmbeddedFcmChosen = false;
+     public static String unifiedPushEndpointUrl = "";   // raw UP endpoint URL from last onNewEndpoint
+     public static volatile byte[] webPushPrivateKey;    // PKCS#8-encoded P-256 private key
+     public static volatile byte[] webPushPublicKey;     // Raw 65-byte uncompressed P-256 point (04||X||Y)
+     public static volatile byte[] webPushAuthSecret;    // 16-byte random auth secret
+ 
+     // Mercurygram: UI settings
+-    public static boolean disableSecureFlags = false;
+-    public static boolean removeAdsAndProxySponsor = false;
++    // Never allow legacy debug preferences to defeat protected views or sponsorship.
++    public static final boolean disableSecureFlags = false;
++    public static final boolean removeAdsAndProxySponsor = false;
+     public static boolean disableAutoUpdate = false;
+     public static boolean acceptPreReleaseUpdates = false;
+     // Last 5-dotted prerelease tag this install ran, so MgUpdateChecker can
+@@ -1081,12 +1056,9 @@ public class SharedConfig {
+         editor.putBoolean("mg_disableUnifiedPush", disableUnifiedPush);
+         editor.putString("mg_unifiedPushGateway2", unifiedPushGateway);
+         editor.putString("mg_fcmVapidKey", mgFcmVapidKey);
+-        // mg_embeddedFcmChosen is deliberately not written here: setMgEmbeddedFcmChosen
+-        // is the only writer, so the key's absence keeps meaning "no explicit choice yet"
+-        // and mgLoadConfig can keep deriving the default. Writing the derived value back
+-        // would freeze it on the first saveConfig of the first session.
+-        editor.putBoolean("mg_disableSecureFlags", disableSecureFlags);
+-        editor.putBoolean("mg_removeAdsAndProxySponsor", removeAdsAndProxySponsor);
++        editor.remove("mg_disableSecureFlags");
++        editor.remove("mg_removeAdsAndProxySponsor");
++        editor.remove("mg_embeddedFcmChosen");
+         editor.putBoolean("mg_disableAutoUpdate", disableAutoUpdate);
+         editor.putBoolean("mg_acceptPreReleaseUpdates", acceptPreReleaseUpdates);
+         editor.putString("mg_lastPreReleaseTag", mgLastPreReleaseTag);
+@@ -1140,31 +1112,9 @@ public class SharedConfig {
+     private static void mgLoadConfig(SharedPreferences preferences) {
+         pushStringSimple = preferences.getString("mg_pushStringSimple", "");
+         // Mercurygram settings
+-        disableUnifiedPush = preferences.getBoolean("mg_disableUnifiedPush", false);
++        disableUnifiedPush = preferences.getBoolean("mg_disableUnifiedPush", true);
+         unifiedPushGateway = preferences.getString("mg_unifiedPushGateway2", unifiedPushGateway);
+         mgFcmVapidKey = preferences.getString("mg_fcmVapidKey", mgFcmVapidKey);
+-        // Default derived, not false: an install that already used the built-in distributor before
+-        // this flag existed may have lost the connector's saved distributor before updating, and
+-        // would otherwise never recover on its own. The last endpoint we were given survives that
+-        // loss (only an explicit distributor switch clears it), so its shape stands in for the
+-        // choice until a setter writes the flag for real. Google Play installs default to it
+-        // when no distributor app is present, and only there: the endpoint heuristic would
+-        // otherwise answer for them from the second cold start on (the first registration
+-        // persists an /fcm/ endpoint), and installing a distributor app later would never flip
+-        // the default back. Re-derived on every load while the key is absent
+-        // (setMgEmbeddedFcmChosen is its only writer). contains() rather than a getBoolean
+-        // default because Java evaluates that default eagerly and the probes are
+-        // PackageManager round trips on a startup path.
+-        if (preferences.contains("mg_embeddedFcmChosen")) {
+-            mgEmbeddedFcmChosen = preferences.getBoolean("mg_embeddedFcmChosen", false);
+-        } else if (it.belloworld.mercurygram.MgInstallSource.isPlayStore()) {
+-            mgEmbeddedFcmChosen = it.belloworld.mercurygram.push.MgEmbeddedFcmDistributor.isPlayDefault(ApplicationLoader.applicationContext);
+-        } else {
+-            mgEmbeddedFcmChosen = it.belloworld.mercurygram.push.MgEmbeddedFcmDistributor.looksLikeFcmEndpoint(
+-                    preferences.getString("mg_unifiedPushEndpointUrl", ""));
+-        }
+-        disableSecureFlags = preferences.getBoolean("mg_disableSecureFlags", false);
+-        removeAdsAndProxySponsor = preferences.getBoolean("mg_removeAdsAndProxySponsor", false);
+         disableAutoUpdate = preferences.getBoolean("mg_disableAutoUpdate", false);
+         acceptPreReleaseUpdates = preferences.getBoolean("mg_acceptPreReleaseUpdates", false);
+         mgLastPreReleaseTag = preferences.getString("mg_lastPreReleaseTag", "");
+@@ -1506,7 +1456,6 @@ public class SharedConfig {
+             return;
+         }
+         boolean messageDetailsMenu = mainconfig.getBoolean("mg_messageDetailsMenu", false);
+-        boolean savedMessagesHistory = mainconfig.getBoolean("mg_savedMessagesHistory", false);
+         boolean disableLivePhotosByDefault = mainconfig.getBoolean("mg_disableLivePhotosByDefault", false);
+         boolean hideChatKeyboard = mainconfig.getBoolean("hide_chat_keyboard", false);
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+@@ -1514,7 +1463,7 @@ public class SharedConfig {
+             ApplicationLoader.applicationContext.getSharedPreferences(name, Activity.MODE_PRIVATE)
+                     .edit()
+                     .putBoolean("messageDetailsMenu", messageDetailsMenu)
+-                    .putBoolean("savedMessagesHistory", savedMessagesHistory)
++                    .remove("savedMessagesHistory")
+                     .putBoolean("disableLivePhotosByDefault", disableLivePhotosByDefault)
+                     .putBoolean("hideChatKeyboard", hideChatKeyboard)
+                     .apply();
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/UnifiedPushReceiver.java b/TMessagesProj/src/main/java/org/telegram/messenger/UnifiedPushReceiver.java
+index 00af202..8d10480 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/UnifiedPushReceiver.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/UnifiedPushReceiver.java
+@@ -1,3 +1,4 @@
++// Modified by Fluxgram on 2026-12-26.
+ package org.telegram.messenger;
+ 
+ import android.content.Context;
+@@ -195,12 +196,7 @@ public class UnifiedPushReceiver extends PushService {
+             // which folds the headers itself and signs the push for FCM. Wrapping it in
+             // /aesgcm would fold twice and strip the VAPID signing.
+             boolean fcm = it.belloworld.mercurygram.push.MgEmbeddedFcmDistributor.isFcmEndpoint(endpoint.getUrl());
+-            if (fcm && !SharedConfig.mgEmbeddedFcmChosen) {
+-                // Migration for installs that picked the built-in distributor before the
+-                // choice was remembered: a working FCM endpoint is proof they did.
+-                SharedConfig.setMgEmbeddedFcmChosen(true);
+-            }
+-            if (direct && fcm) {
++            if (fcm || it.belloworld.mercurygram.push.MgEmbeddedFcmDistributor.looksLikeFcmEndpoint(endpoint.getUrl())) {
+                 // The endpoint is a bare /fcm/<token> path with no host: there is no
+                 // gateway to sign for FCM, so nothing Telegram could push to. Forget it too,
+                 // or MgSimplePush's migration would rebuild a type-4 token from it.
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/DebugSettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/DebugSettingsActivity.java
+index bf7a5ac..b591f7f 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/DebugSettingsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/DebugSettingsActivity.java
+@@ -1,3 +1,4 @@
++// Modified by Fluxgram on 2026-12-26.
+ package org.telegram.ui;
+ 
+ import static org.telegram.messenger.LocaleController.getString;
+@@ -115,8 +116,6 @@ public class DebugSettingsActivity extends UniversalFragment {
+         return super.onFragmentCreate();
+     }
+     // [MG] Mercurygram debug items, numbered clear of upstream's
+-    private static final int ID_MG_SECURE_FLAGS = 1001;
+-    private static final int ID_MG_ADS_PROXY_SPONSOR = 1002;
+ 
+     @Override
+     protected boolean useSimpleActionBar() {
+@@ -192,8 +191,6 @@ public class DebugSettingsActivity extends UniversalFragment {
+         if (BuildVars.DEBUG_PRIVATE_VERSION) {
+             items.add(UItem.asCheck(ID_FLOATING_DEBUG, getString(R.string.FloatingDebugEnable)).setChecked(SharedConfig.isFloatingDebugActive));
+         }
+-        items.add(UItem.asCheck(ID_MG_SECURE_FLAGS, "Disable Secure Flags").setChecked(SharedConfig.disableSecureFlags));
+-        items.add(UItem.asCheck(ID_MG_ADS_PROXY_SPONSOR, "Remove Ads & Proxy Sponsor").setChecked(SharedConfig.removeAdsAndProxySponsor));
+         items.add(UItem.asShadow(null));
+ 
+         items.add(UItem.asHeader(getString(R.string.SettingsExperimental)));
+@@ -498,12 +495,6 @@ public class DebugSettingsActivity extends UniversalFragment {
+                 // Frames drawn from now on follow it; one already in a layer keeps it until the next frame.
+                 SharedConfig.toggleWidgetStaticLayers();
+                 break;
+-            case ID_MG_SECURE_FLAGS:
+-                SharedConfig.toggleDisableSecureFlags();
+-                break;
+-            case ID_MG_ADS_PROXY_SPONSOR:
+-                SharedConfig.toggleRemoveAdsAndProxySponsor();
+-                break;
+             default:
+                 return;
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java
+index 6070a89..1599ca9 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java
+@@ -1,3 +1,4 @@
++// Modified by Fluxgram on 2026-12-26.
+ /*
+  * This is the source code of Telegram for Android v. 5.x.x.
+  * It is licensed under GNU GPL v. 2 or later.
+@@ -5171,10 +5172,6 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
+                                 "Reload app config",
+                                 !SharedConfig.forceForumTabs ? "Force Forum Tabs" : "Do Not Force Forum Tabs",
+                             "Make Memory Dump",
+-                                null, // [MG] upstream dropped item 38; keeps the MG items at 39+
+-                                // [MG] Mercurygram Debug items
+-                                SharedConfig.disableSecureFlags ? "Enable Secure Flags" : "Disable Secure Flags",
+-                                SharedConfig.removeAdsAndProxySponsor ? "Enable Ads & Proxy Sponsor" : "Remove Ads & Proxy Sponsor"
+                         };
+ 
+                         builder.setItems(items, (dialog, which) -> {
+@@ -5464,10 +5461,6 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
+                                 SharedConfig.toggleForceForumTabs();
+                             } else if (which == 37) {
+                                 FileLog.getInstance().dumpMemory(true);
+-                            } else if (which == 39) {
+-                                SharedConfig.toggleDisableSecureFlags();
+-                            } else if (which == 40) {
+-                                SharedConfig.toggleRemoveAdsAndProxySponsor();
+                             }
+                         });
+                         builder.setNegativeButton(getString("Cancel", R.string.Cancel), null);
+diff --git a/TMessagesProj/src/main/res/xml/auth.xml b/TMessagesProj/src/main/res/xml/auth.xml
+index 4dc99f2..7106d8b 100644
+--- a/TMessagesProj/src/main/res/xml/auth.xml
++++ b/TMessagesProj/src/main/res/xml/auth.xml
+@@ -1,7 +1,8 @@
+ <?xml version="1.0" encoding="utf-8"?>
++<!-- Modified by Fluxgram on 2026-12-26. -->
+ 
+ <account-authenticator xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:accountType="org.telegram.messenger"
++    android:accountType="org.fluxgram.client"
+     android:icon="@drawable/ic_launcher_dr"
+     android:smallIcon="@drawable/ic_launcher_dr"
+     android:label="@string/AppName"
+diff --git a/TMessagesProj/src/main/res/xml/sync_contacts.xml b/TMessagesProj/src/main/res/xml/sync_contacts.xml
+index 9e9962e..f9e18f6 100644
+--- a/TMessagesProj/src/main/res/xml/sync_contacts.xml
++++ b/TMessagesProj/src/main/res/xml/sync_contacts.xml
+@@ -1,3 +1,4 @@
++<!-- Modified by Fluxgram on 2026-12-26. -->
+ <sync-adapter xmlns:android="http://schemas.android.com/apk/res/android"
+     android:contentAuthority="com.android.contacts"
+-    android:accountType="org.telegram.messenger"/>
+\ No newline at end of file
++    android:accountType="org.fluxgram.client"/>
+diff --git a/TMessagesProj_App/build.gradle b/TMessagesProj_App/build.gradle
+index fc4426f..37499d1 100644
+--- a/TMessagesProj_App/build.gradle
++++ b/TMessagesProj_App/build.gradle
+@@ -1,3 +1,4 @@
++// Modified by Fluxgram on 2026-12-26.
+ apply plugin: 'com.android.application'
+ apply plugin: 'org.telegram.build-app-plugin'
+ 
+@@ -52,10 +53,7 @@ android {
+ 
+     signingConfigs {
+         debug {
+-            storeFile file(findProperty('RELEASE_STORE_FILE') ?: "../TMessagesProj/config/release.keystore")
+-            storePassword RELEASE_STORE_PASSWORD
+-            keyAlias RELEASE_KEY_ALIAS
+-            keyPassword RELEASE_KEY_PASSWORD
++            // Use the Android debug key independently of release signing.
+             enableV1Signing true
+             enableV2Signing true
+             enableV3Signing true
+@@ -64,10 +62,18 @@ android {
+         }
+ 
+         release {
+-            storeFile file(findProperty('RELEASE_STORE_FILE') ?: "../TMessagesProj/config/release.keystore")
+-            storePassword RELEASE_STORE_PASSWORD
+-            keyAlias RELEASE_KEY_ALIAS
+-            keyPassword RELEASE_KEY_PASSWORD
++            // Distribute only under a key supplied by this fork. No sample-key fallback.
++            def releasePath = project.findProperty("RELEASE_STORE_FILE")
++            if (releasePath) {
++                def key = project.file(releasePath)
++                if (key.canonicalFile == project.file("../TMessagesProj/config/release.keystore").canonicalFile) {
++                    throw new GradleException("Choose your own release keystore outside the source tree.")
++                }
++                storeFile key
++                storePassword RELEASE_STORE_PASSWORD
++                keyAlias RELEASE_KEY_ALIAS
++                keyPassword RELEASE_KEY_PASSWORD
++            }
+             // v1 (JAR) signing disabled: Mercurygram's MANIFEST.MF is too large
+             // (~900 KB / 10k entries) for apksigner's multi-block deflate to match
+             // the single-pass deflate apksigcopier expects when grafting the dev
+@@ -105,7 +111,7 @@ android {
+             debuggable false
+             crunchPngs false
+             jniDebuggable false
+-            signingConfig signingConfigs.release
++            signingConfig = project.hasProperty('RELEASE_STORE_FILE') ? signingConfigs.release : null
+             applicationIdSuffix ".web"
+             minifyEnabled true
+             shrinkResources true
+@@ -118,7 +124,7 @@ android {
+             debuggable false
+             crunchPngs false
+             jniDebuggable false
+-            signingConfig signingConfigs.release
++            signingConfig = project.hasProperty('RELEASE_STORE_FILE') ? signingConfigs.release : null
+             minifyEnabled true
+             shrinkResources true
+             multiDexEnabled true
+diff --git a/gradle.properties b/gradle.properties
+index 712acf2..8904f0d 100644
+--- a/gradle.properties
++++ b/gradle.properties
+@@ -1,3 +1,4 @@
++# Modified by Fluxgram on 2026-12-26.
+ ## Project-wide Gradle settings.
+ #
+ # For more details on how to configure your build environment visit
+@@ -15,7 +16,7 @@
+ #Sat Mar 12 05:53:50 MSK 2016
+ APP_VERSION_CODE=7421
+ APP_VERSION_NAME=13.4.6
+-APP_PACKAGE=it.belloworld.mercurygram
++APP_PACKAGE=org.fluxgram.client
+ IS_PRIVATE=false
+ RELEASE_KEY_PASSWORD=android
+ RELEASE_KEY_ALIAS=androidkey

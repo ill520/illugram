@@ -1,0 +1,233 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+@@ -1530,2 +1530,45 @@
+                 switch (section) {
++                    case CHATS: return zh ? "聊天效率增强" : "Chat shortcuts";
++                    case INPUT: return zh ? "防误发与本机草稿" : "Sending & drafts";
++                    case MESSAGES: return zh ? "消息手势增强" : "Message gestures";
++                    case MEDIA: return zh ? "上传加速与影音增强" : "Uploads & media";
++                    case APPEARANCE: return zh ? "界面自定义" : "Customize the app";
++                    case PRIVACY: return zh ? "隐私防护增强" : "Privacy tools";
++                    case ACCOUNTS: return zh ? "多账号与推送" : "Accounts & push";
++                    case DATA: return zh ? "导出、保险箱与搬家" : "Exports & backups";
++                    default: throw new IllegalArgumentException(section.name());
++                }
++            }
++
++            // 旧分类和卡片名称只用于搜索，仍按原来的整句匹配。
++            private static String formerCardTitle(SettingsHub.Card card, boolean zh) {
++                switch (card) {
++                    case TODAY: return zh ? "今天与待办" : "Today and tasks";
++                    case CHAT_LIST: return zh ? "聊天列表" : "Chat list";
++                    case TYPING: return zh ? "输入框" : "Message field";
++                    case SENDING: return zh ? "发送" : "Sending";
++                    case DRAFTING: return zh ? "草稿与常用回复" : "Drafts and saved replies";
++                    case GESTURES: return zh ? "菜单与手势" : "Menu and gestures";
++                    case BUBBLES: return zh ? "消息显示" : "Message display";
++                    case DELETING: return zh ? "删除消息" : "Deleting messages";
++                    case TRANSFER: return zh ? "下载与上传" : "Downloads and uploads";
++                    case CAMERA: return zh ? "拍摄" : "Camera";
++                    case PLAYBACK: return zh ? "查看与播放" : "Viewing and playback";
++                    case HOME: return zh ? "首页" : "Main screen";
++                    case STICKERS: return zh ? "字体、表情和贴纸" : "Fonts, emoji and stickers";
++                    case CHAT_PRIVACY: return zh ? "聊天隐私" : "Chat privacy";
++                    case LINKS: return zh ? "打开链接" : "Opening links";
++                    case TELEGRAM_AI: return zh ? "Telegram 智能功能" : "Telegram AI features";
++                    case CONNECTION: return zh ? "连接" : "Connection";
++                    case LOGINS: return zh ? "多账号" : "Multiple accounts";
++                    case ALERTS: return zh ? "通知" : "Notifications";
++                    case LOCAL_FILES: return zh ? "本地导出" : "Local exports";
++                    case ENCRYPTED: return zh ? "加密保险箱" : "Encrypted vault";
++                    case TRANSFER_SETTINGS: return zh ? "设置迁移与清理" : "Transfer and cleanup";
++                    default: throw new IllegalArgumentException(card.name());
++                }
++            }
++
++            private static String formerSectionTitle(SettingsHub.Section section, boolean zh) {
++                switch (section) {
+                     case CHATS: return zh ? "聊天与待办" : "Chats and tasks";
+@@ -1543,3 +1586,2 @@
+             private static String rowTitle(SettingsRegistry entry, boolean zh) {
+-                if (entry == SettingsRegistry.HIDE_ALL_TAB) return zh ? "隐藏「全部聊天」标签" : "Hide the All Chats tab";
+                 return entry.title(zh);
+@@ -1550,7 +1592,7 @@
+                 if (section == null) return false;
+-                if (entry == SettingsRegistry.HIDE_ALL_TAB &&
+-                        (rowTitle(entry, true).equals(text) || rowTitle(entry, false).equalsIgnoreCase(text))) return true;
+                 SettingsHub.Card card = SettingsHub.Card.of(entry);
+                 if (card.title(true).equals(text) || card.title(false).equalsIgnoreCase(text)) return true;
+-                return sectionTitle(section, true).equals(text) || sectionTitle(section, false).equalsIgnoreCase(text);
++                return sectionTitle(section, true).equals(text) || sectionTitle(section, false).equalsIgnoreCase(text)
++                        || formerSectionTitle(section, true).equals(text) || formerSectionTitle(section, false).equalsIgnoreCase(text)
++                        || formerCardTitle(card, true).equals(text) || formerCardTitle(card, false).equalsIgnoreCase(text);
+             }
+@@ -1563,17 +1605,17 @@
+                     case CHATS: color = IconBackgroundColors.ORANGE; icon = R.drawable.settings_chat;
+-                        summary = zh ? "搜索聊天、今天与待办、文件夹" : "Search chats, Today, tasks and folders"; break;
++                        summary = zh ? "快搜聊天、今日汇总、消息转待办" : "Quick search, daily digest and tasks"; break;
+                     case INPUT: color = IconBackgroundColors.GREEN; icon = R.drawable.outline_profile_edit_24;
+-                        summary = zh ? "收件人、字数、草稿和发送确认" : "Recipient, counter, drafts and confirmations"; break;
++                        summary = zh ? "提示收件人、试听语音、确认贴纸" : "Recipient, voice and sticker checks"; break;
+                     case MESSAGES: color = IconBackgroundColors.BLUE; icon = R.drawable.outline_profile_message_24;
+-                        summary = zh ? "长按菜单、双击、翻译和折叠" : "Message menu, double tap, translation and folding"; break;
++                        summary = zh ? "自选长按菜单、双击动作和折叠规则" : "Long press, double tap and folding"; break;
+                     case MEDIA: color = IconBackgroundColors.BLUE_DEEP; icon = R.drawable.settings_data;
+-                        summary = zh ? "照片、视频、语音和上传" : "Photos, videos, voice and uploads"; break;
++                        summary = zh ? "并行上传、语音转文字、看图防误触" : "Fast uploads, transcripts, tap guard"; break;
+                     case APPEARANCE: color = IconBackgroundColors.PURPLE; icon = R.drawable.settings_features;
+-                        summary = zh ? "聊天列表、字体、表情和贴纸" : "Chat list, fonts, emoji and stickers"; break;
++                        summary = zh ? "加大行距、调整头像形状和贴纸大小" : "Wider spacing, avatars and stickers"; break;
+                     case PRIVACY: color = IconBackgroundColors.GREEN; icon = R.drawable.settings_privacy;
+-                        summary = zh ? "授权、预览、密聊和链接确认" : "Access, previews, secret chats and links"; break;
++                        summary = zh ? "隐藏预览、链接去跟踪、优先密聊" : "Previews, link cleanup, secret chats"; break;
+                     case ACCOUNTS: color = IconBackgroundColors.RED; icon = R.drawable.settings_sounds;
+-                        summary = zh ? "多账号、后台提醒和推送" : "Multiple accounts, alerts and push service"; break;
++                        summary = zh ? "跨账号筛选聊天、排查漏通知" : "Filter chats and check missed alerts"; break;
+                     case DATA: color = IconBackgroundColors.CYAN; icon = R.drawable.outline_saved_24;
+-                        summary = zh ? "本地文件、保险箱和设置迁移" : "Local files, vault and settings transfer"; break;
++                        summary = zh ? "加密保险箱、设置搬家与旧文件清理" : "Vault, settings transfer and cleanup"; break;
+                     default: throw new IllegalArgumentException(section.name());
+@@ -1589,3 +1631,3 @@
+                 UItem item = illgram(entry, zh, state);
+-                item.subtext = zh ? "撤回的消息、附件和编辑记录" : "Deleted messages, files and edits";
++                item.subtext = zh ? "在本机加密保留消息副本" : "Keep encrypted copies on this device";
+                 return item;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+@@ -20743,3 +20743,4 @@
+                 BulletinFactory.of(this).createErrorBulletin(hideTranslate
+-                        ? org.fluxgram.ui.UiText.pick("无法识别语言，请在「长按消息菜单」中勾选「翻译」", "Language unknown. Enable Translate in Message menu.")
++                        ? String.format(org.fluxgram.ui.UiText.pick("无法识别语言，请在「%1$s」中勾选「翻译」", "Language unknown. Enable Translate in %1$s."),
++                                org.fluxgram.ui.SettingsRegistry.B8_MENU.title("zh".equals(org.fluxgram.ui.UiText.locale().getLanguage())))
+                         : org.fluxgram.ui.UiText.pick("无法识别语言，长按消息可手动翻译", "Language unknown. Touch and hold the message to translate.")).show();
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/IllgramBackup.java b/TMessagesProj/src/main/java/org/telegram/ui/IllgramBackup.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/IllgramBackup.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/IllgramBackup.java
+@@ -86,3 +86,3 @@
+         AlertDialog.Builder dialog = new AlertDialog.Builder(activity);
+-        dialog.setTitle(chinese ? "迁移增强设置" : "Transfer enhancements");
++        dialog.setTitle(org.fluxgram.ui.SettingsRegistry.B8_BACKUP.title(chinese));
+         String[] choices = chinese
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/IllgramMenuOptions.java b/TMessagesProj/src/main/java/org/telegram/ui/IllgramMenuOptions.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/IllgramMenuOptions.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/IllgramMenuOptions.java
+@@ -200,3 +200,3 @@
+         editor.present.accept(new AlertDialog.Builder(context, theme)
+-                .setTitle(chinese ? "消息长按菜单" : "Message menu")
++                .setTitle(org.fluxgram.ui.SettingsRegistry.B8_MENU.title(chinese))
+                 .setView(list)
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
+@@ -156,2 +156,3 @@
+         if (section != null) {
++            UItem lastFooter = null;
+             for (java.util.Map.Entry<SettingsHub.Card, java.util.List<SettingsHub.Row>> card : hub.page(section, rows).entrySet()) {
+@@ -163,6 +164,14 @@
+                 }
+-                items.add(UItem.asShadow(footer));
++                lastFooter = UItem.asShadow(footer);
++                items.add(lastFooter);
+             }
+             if (section == SettingsHub.Section.PRIVACY) {
+-                items.add(UItem.asShadow(org.fluxgram.ui.UiText.pick("登录时默认用通用机型和系统版本。开启随机后，每个账号使用一组随机值，直到退出。会发送当前界面语言，不单独发送系统语言，也不发送真实机型、系统版本、证书指纹、安装来源、性能等级或时区。Telegram 仍可看到网络地址、手机号和登录时间。启用推送时会注册通知令牌。", "Login uses a generic model and OS version by default. If enabled, random values stay with the account until logout. Telegram receives the current interface language. Connections omit the separate system language, real model, OS version, certificate fingerprint, install source, performance class and time zone. Telegram still sees your IP address, phone number and login time. Push notifications register a token.")));
++                // 设备说明与最后一张可见卡片共用页脚，保留账号的动态警告。
++                String notice = org.fluxgram.ui.UiText.pick("登录时默认用通用机型和系统版本。开启随机后，每个账号使用一组随机值，直到退出。会发送当前界面语言，不单独发送系统语言，也不发送真实机型、系统版本、证书指纹、安装来源、性能等级或时区。Telegram 仍可看到网络地址、手机号和登录时间。启用推送时会注册通知令牌。", "Login uses a generic model and OS version by default. If enabled, random values stay with the account until logout. Telegram receives the current interface language. Connections omit the separate system language, real model, OS version, certificate fingerprint, install source, performance class and time zone. Telegram still sees your IP address, phone number and login time. Push notifications register a token.");
++                if (lastFooter == null) {
++                    items.add(UItem.asShadow(notice));
++                } else {
++                    CharSequence warning = lastFooter.text;
++                    lastFooter.text = warning == null || warning.length() == 0 ? notice : warning + "\n\n" + notice;
++                }
+             }
+@@ -616,3 +625,3 @@
+         Dialog dialog = new AlertDialog.Builder(context)
+-                .setTitle(LocaleController.getString(R.string.MercurygramDefaultFolder))
++                .setTitle(SettingsRegistry.DEFAULT_FOLDER.title(chinese()))
+                 .setView(linearLayout)
+@@ -635,3 +644,4 @@
+         AlertDialog dialog = new AlertDialog.Builder(context)
+-                .setTitle(LocaleController.getString(R.string.MercurygramReduceTrackingFingerprintWarningTitle))
++                .setTitle(String.format(org.fluxgram.ui.UiText.pick("开启「%1$s」？", "%1$s?"),
++                        SettingsRegistry.REDUCE_TRACKING_FINGERPRINT.title(chinese())))
+                 .setMessage(LocaleController.getString(R.string.MercurygramReduceTrackingFingerprintWarningMessage))
+@@ -683,4 +693,4 @@
+         new AlertDialog.Builder(context)
+-                .setTitle(LocaleController.getString(R.string.MercurygramClearSavedHistory))
+-                .setMessage(LocaleController.getString(R.string.MercurygramClearSavedHistoryConfirm))
++                .setTitle(SettingsRegistry.CLEAR_SAVED_HISTORY.title(chinese()))
++                .setMessage(org.fluxgram.ui.UiText.pick("永久删除本机旧版保存的撤回和编辑记录？删除后无法恢复。", "Permanently delete copies of deleted and edited messages saved on this device by older versions? This cannot be undone."))
+                 .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/vault/MgVaultDialogs.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/vault/MgVaultDialogs.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/vault/MgVaultDialogs.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/vault/MgVaultDialogs.java
+@@ -79,3 +79,4 @@
+         showEntry(fragment, context,
+-            LocaleController.getString(R.string.MercurygramVaultCreateTitle),
++            String.format(org.fluxgram.ui.UiText.pick("创建%1$s", "Create “%1$s”"),
++                org.fluxgram.ui.SettingsRegistry.VAULT.title("zh".equals(org.fluxgram.ui.UiText.locale().getLanguage()))),
+             LocaleController.getString(R.string.MercurygramVaultCreateAbout),
+@@ -119,3 +120,4 @@
+         showEntry(fragment, context,
+-            LocaleController.getString(R.string.MercurygramVaultUnlockTitle),
++            String.format(org.fluxgram.ui.UiText.pick("解锁%1$s", "Unlock “%1$s”"),
++                org.fluxgram.ui.SettingsRegistry.VAULT.title("zh".equals(org.fluxgram.ui.UiText.locale().getLanguage()))),
+             LocaleController.getString(R.string.MercurygramVaultUnlockAbout),
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgAccountOrderActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgAccountOrderActivity.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgAccountOrderActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgAccountOrderActivity.java
+@@ -22,3 +22,3 @@
+     protected CharSequence getTitle() {
+-        return LocaleController.getString(R.string.MercurygramAccountOrder);
++        return org.fluxgram.ui.SettingsRegistry.ACCOUNT_ORDER.title(MercurygramSettingsActivity.chinese());
+     }
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/HiddenAccountsActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/HiddenAccountsActivity.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/HiddenAccountsActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/HiddenAccountsActivity.java
+@@ -46,3 +46,3 @@
+     protected CharSequence getTitle() {
+-        return LocaleController.getString(R.string.HiddenAccounts);
++        return org.fluxgram.ui.SettingsRegistry.HIDDEN_ACCOUNTS.title(MercurygramSettingsActivity.chinese());
+     }
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramEmojiSettingsActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramEmojiSettingsActivity.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramEmojiSettingsActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramEmojiSettingsActivity.java
+@@ -34,3 +34,3 @@
+     protected CharSequence getTitle() {
+-        return LocaleController.getString(R.string.MercurygramEmojiTitle);
++        return org.fluxgram.ui.SettingsRegistry.EMOJI_PACK.title(MercurygramSettingsActivity.chinese());
+     }
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranscriptionSettingsActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranscriptionSettingsActivity.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranscriptionSettingsActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranscriptionSettingsActivity.java
+@@ -55,3 +55,3 @@
+     protected CharSequence getTitle() {
+-        return LocaleController.getString(R.string.MercurygramTranscriptionTitle);
++        return org.fluxgram.ui.SettingsRegistry.TRANSCRIPTION.title(MercurygramSettingsActivity.chinese());
+     }
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranslationSettingsActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranslationSettingsActivity.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranslationSettingsActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranslationSettingsActivity.java
+@@ -39,3 +39,3 @@
+     protected CharSequence getTitle() {
+-        return LocaleController.getString(R.string.MercurygramTranslationSettings);
++        return org.fluxgram.ui.SettingsRegistry.TRANSLATION.title(MercurygramSettingsActivity.chinese());
+     }
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgTorSettingsActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgTorSettingsActivity.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgTorSettingsActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgTorSettingsActivity.java
+@@ -50,3 +50,3 @@
+     protected CharSequence getTitle() {
+-        return LocaleController.getString(R.string.MercurygramTor);
++        return org.fluxgram.ui.SettingsRegistry.TOR_SETTINGS.title(MercurygramSettingsActivity.chinese());
+     }
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgUnifiedPushSettingsActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgUnifiedPushSettingsActivity.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgUnifiedPushSettingsActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgUnifiedPushSettingsActivity.java
+@@ -53,3 +53,3 @@
+     protected CharSequence getTitle() {
+-        return LocaleController.getString(R.string.MercurygramUnifiedPush);
++        return org.fluxgram.ui.SettingsRegistry.UNIFIED_PUSH.title(MercurygramSettingsActivity.chinese());
+     }

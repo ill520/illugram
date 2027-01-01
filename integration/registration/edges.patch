@@ -1,0 +1,7 @@
+diff --git a/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java b/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
+--- a/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
++++ b/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
+@@ -38,2 +38,3 @@
+   HIDE_CAMERA_TILE(MEDIA, DEVICE, "mg_hideCameraTile", false, "隐藏相机入口", "Hide camera tile", "附件面板不再显示系统相机", "Hide the system camera in attachments"),
++  B8_EDGES(MEDIA, "edges", "看图防误翻", "Prevent accidental photo changes", "轻点图片边缘不翻页，仍可滑动或双击缩放", "Disable edge taps on photos. Swipe and double-tap still work", "PhotoViewer.java", "edges"),
+   REAR_ROUND_VIDEOS(MEDIA, ACCOUNT, "rearRoundCamera", false, "后置摄像头录制", "Rear camera for video notes", "视频留言默认用后置镜头", "Start video notes with the rear camera"),

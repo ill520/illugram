@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+package org.telegram.ui;
+
+import static org.junit.Assert.*;
+import static org.robolectric.util.ReflectionHelpers.*;
+
+import android.app.Activity;
+import android.widget.TextView;
+import com.google.gson.internal.UnsafeAllocator;
+import it.belloworld.mercurygram.MgQrLogin;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import org.telegram.tgnet.AccountRoute;
+import org.telegram.tgnet.TLObject;
+import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ActionBar.AlertDialog;
+
+/** 直接把合成成功回包交给宿主扫码类。只替换弹窗动画和登录写入，避免创建网络连接。 */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34, manifest = Config.NONE, application = android.app.Application.class,
+        shadows = LoginFirstEnvironmentTest.NativeBoundary.class)
+public class LoginQrTest {
+    private static final class Screen extends LoginActivity {
+        Activity activity;
+        boolean paused;
+        int slot, writes;
+        TLRPC.TL_auth_authorization delivered;
+        @Override public Activity getParentActivity() { return activity; }
+        @Override public boolean isPaused() { return paused; }
+        @Override public int getCurrentAccount() { return slot; }
+        @Override public void onAuthSuccess(TLRPC.TL_auth_authorization auth) {
+            writes++;
+            delivered = auth;
+        }
+    }
+
+    private static final class Window extends AlertDialog {
+        Window() { super(null, 0); }
+        boolean closing;
+        @Override public boolean isShowing() { return !closing; }
+        @Override public boolean isDismissed() { return closing; }
+        @Override public void dismiss() { closing = true; }
+    }
+
+    private MgQrLogin qr;
+    private Screen screen;
+    private Window window;
+    private TLRPC.TL_auth_exportLoginToken request;
+
+    @Before public void setup() throws Exception {
+        // 共用首登设置测试的隔离偏好和原生代理替身，真实生成当前沙箱的登录环境。
+        new LoginFirstEnvironmentTest().setup();
+        LoginFirstEnvironmentTest.NativeBoundary.target = 0;
+        assertTrue(AccountRoute.saveLogin(0, AccountRoute.DIRECT, false, false));
+        assertTrue(AccountRoute.loginReady(0));
+        assertNotNull(AccountRoute.loginToken(0));
+        screen = UnsafeAllocator.INSTANCE.newInstance(Screen.class);
+        screen.activity = Robolectric.buildActivity(Activity.class).get();
+        window = UnsafeAllocator.INSTANCE.newInstance(Window.class);
+        qr = callConstructor(MgQrLogin.class, ClassParameter.from(LoginActivity.class, screen),
+                ClassParameter.from(int.class, screen.slot));
+        setField(qr, "dialog", window);
+        setField(qr, "message", new TextView(screen.activity));
+        // 模拟 send 已提交的一次导出。回调捕获原请求，重复回包不得重新登记。
+        request = new TLRPC.TL_auth_exportLoginToken();
+        setField(qr, "pending", request);
+        setField(qr, "requestId", 7);
+        setField(qr, "exporting", true);
+        setStaticField(MgQrLogin.class, "active", qr);
+    }
+
+    @After public void teardown() {
+        setStaticField(MgQrLogin.class, "active", null);
+        AccountRoute.abandonLogin(0);
+    }
+
+    private TLRPC.TL_auth_authorization success(TLObject sent) {
+        TLRPC.TL_auth_authorization auth = new TLRPC.TL_auth_authorization();
+        auth.user = new TLRPC.TL_user();
+        auth.user.id = 101;
+        TLRPC.TL_auth_loginTokenSuccess reply = new TLRPC.TL_auth_loginTokenSuccess();
+        reply.authorization = auth;
+        callInstanceMethod(qr, "onResponse",
+                ClassParameter.from(TLObject.class, sent),
+                ClassParameter.from(TLObject.class, reply),
+                ClassParameter.from(TLRPC.TL_error.class, null));
+        return auth;
+    }
+
+    private TLRPC.TL_auth_authorization beginExit() {
+        assertFalse(window.closing);
+        TLRPC.TL_auth_authorization auth = success(request);
+        assertTrue(window.closing);
+        assertTrue((boolean) getField(qr, "accepted"));
+        assertNull(getField(qr, "pending"));
+        assertEquals(0, (int) getField(qr, "requestId"));
+        assertEquals(0, screen.writes);
+        return auth;
+    }
+
+    @Test public void resumeAfterCloseDeliversFirstReplyExactlyOnce() {
+        TLRPC.TL_auth_authorization first = beginExit();
+        assertTrue(window.closing);
+        success(request);
+        screen.paused = true;
+        MgQrLogin.pause(screen);
+        callInstanceMethod(qr, "onDismissed");
+        assertEquals(0, screen.writes);
+        screen.paused = false;
+        assertTrue(MgQrLogin.resume(screen));
+        assertSame(first, screen.delivered);
+        assertFalse(MgQrLogin.resume(screen));
+        callInstanceMethod(qr, "onDismissed");
+        assertEquals(1, screen.writes);
+    }
+
+    @Test public void resumeDuringExitStillWaitsForClose() {
+        // 上一次导出迟到，不能关窗或清除本次请求。
+        success(new TLRPC.TL_auth_exportLoginToken());
+        assertSame(request, getField(qr, "pending"));
+        assertEquals(7, (int) getField(qr, "requestId"));
+        assertFalse((boolean) getField(qr, "accepted"));
+        TLRPC.TL_auth_authorization first = beginExit();
+        screen.paused = true;
+        MgQrLogin.pause(screen);
+        screen.paused = false;
+        assertTrue(MgQrLogin.resume(screen));
+        assertEquals(0, screen.writes);
+        callInstanceMethod(qr, "onDismissed");
+        assertSame(first, screen.delivered);
+        assertEquals(1, screen.writes);
+    }
+
+    @Test public void leavingPageDropsPendingAndLateReplies() {
+        beginExit();
+        MgQrLogin.stop(screen);
+        callInstanceMethod(qr, "onDismissed");
+        success(request);
+        assertFalse(MgQrLogin.resume(screen));
+        assertEquals(0, screen.writes);
+    }
+
+    @Test public void slotChangeDuringExitInvalidatesDelivery() {
+        beginExit();
+        screen.slot++;
+        callInstanceMethod(qr, "onDismissed");
+        assertFalse(MgQrLogin.resume(screen));
+        assertEquals(0, screen.writes);
+    }
+
+    @Test public void newLoginInSameSlotCannotReceiveOldResult() {
+        String previous = AccountRoute.loginToken(0);
+        beginExit();
+        AccountRoute.abandonLogin(0);
+        assertTrue(AccountRoute.saveLogin(0, AccountRoute.DIRECT, false, false));
+        assertTrue(AccountRoute.loginReady(0));
+        assertNotNull(AccountRoute.loginToken(0));
+        assertFalse(previous.equals(AccountRoute.loginToken(0)));
+        callInstanceMethod(qr, "onDismissed");
+        assertFalse(MgQrLogin.resume(screen));
+        assertEquals(0, screen.writes);
+    }
+}

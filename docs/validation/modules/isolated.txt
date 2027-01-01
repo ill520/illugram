@@ -1,0 +1,14 @@
+12-27 15:02:21.170  1477  1516 I ActivityManager: Force stopping org.fluxgram.preview appid=10063 user=0: pkg removed
+12-27 15:02:28.384  1477  2060 I ActivityManager: Force stopping org.fluxgram.preview appid=10063 user=0: start instr
+12-27 15:02:28.421  1477  2060 I ActivityManager: Start proc 2847:org.fluxgram.preview/u0a63 for added application org.fluxgram.preview
+12-27 15:02:39.637  1477  2300 I ActivityManager: Start proc 2869:org.fluxgram.preview:sample_tool/u0i0 for service org.fluxgram.preview/.SampleToolService
+12-27 15:02:40.524  1477  1490 I ActivityManager: Killing 2869:org.fluxgram.preview:sample_tool/u0a63i0 (adj 900): isolated not needed
+12-27 15:02:44.474  1477  1717 I ActivityManager: Force stopping org.fluxgram.preview appid=10063 user=0: finished inst
+12-27 15:02:47.553  1477  2060 I ActivityManager: Force stopping org.fluxgram.preview appid=10063 user=0: from pid 2889
+12-27 15:02:49.779  1477  1807 I ActivityManager: Force stopping org.fluxgram.preview appid=10063 user=0: start instr
+12-27 15:02:49.883  1477  1807 I ActivityManager: Start proc 2909:org.fluxgram.preview/u0a63 for added application org.fluxgram.preview
+12-27 15:02:59.242  1477  1489 I ActivityManager: Force stopping org.fluxgram.preview appid=10063 user=0: finished inst
+12-27 15:03:03.625  1477  2060 I ActivityManager: Force stopping org.fluxgram.preview appid=10063 user=0: from pid 2933
+12-27 15:03:06.524  1477  2159 I ActivityManager: Force stopping org.fluxgram.preview appid=10063 user=0: start instr
+12-27 15:03:06.604  1477  2159 I ActivityManager: Start proc 2954:org.fluxgram.preview/u0a63 for added application org.fluxgram.preview
+12-27 15:03:22.709  1477  2300 I ActivityManager: Force stopping org.fluxgram.preview appid=10063 user=0: finished inst

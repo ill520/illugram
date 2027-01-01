@@ -1,0 +1,235 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/IllgramKept.java b/TMessagesProj/src/main/java/org/telegram/ui/IllgramKept.java
+index cd8c64a2da22020ff0fd3034fe7c3cf6cedf7e7b..6e77cad6a53979c372ec39c29cc57de60b1b60b2 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/IllgramKept.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/IllgramKept.java
+@@ -205,8 +205,10 @@ public final class IllgramKept {
+         if (files != null) for (File file : files) {
+             String name = file.getName();
+             if (name.endsWith(".part")) file.delete();
+-            else if (name.matches("-?\\d{1,18}_\\d{1,9}_\\d{1,5}_\\d{1,5}_-\\d{1,9}\\.jpg")) {
+-                int cut = name.indexOf('_', name.indexOf('_') + 1);
++            else if (name.matches("-?\\d{1,18}_\\d{1,10}_\\d{1,5}_\\d{1,5}_-\\d{1,9}\\.jpg")) {
++                int start = name.indexOf('_') + 1;
++                int cut = name.indexOf('_', start);
++                if (Long.parseLong(name.substring(start, cut)) > Integer.MAX_VALUE) continue;
+                 found.put(name.substring(0, cut), file);
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatAttachAlert.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatAttachAlert.java
+index 637c36950d7b503a1f822294d3fe174c710e5eb7..771b7cc9591680d4124a1681d79b1ced2c1e23fc 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatAttachAlert.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatAttachAlert.java
+@@ -2488,7 +2488,7 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
+         };
+         selectedTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+
+-        layouts[0] = photoLayout = new ChatAttachAlertPhotoLayout(this, context, forceDarkTheme, needCamera && (SharedConfig.inappCamera || !SharedConfig.mg_hideCameraTile), resourcesProvider);
++        layouts[0] = photoLayout = new ChatAttachAlertPhotoLayout(this, context, forceDarkTheme, needCamera, resourcesProvider);
+         photoLayout.setTranslationX(0);
+         currentAttachLayout = photoLayout;
+         selectedId = 1;
+@@ -7802,6 +7802,9 @@ public class ChatAttachAlert extends AttachSheetDialog implements NotificationCe
+     }
+
+     public void init() {
++        if (!isDismissed() && photoLayout.deferCameraChange()) {
++            return;
++        }
+         if (!isShowing()) {
+             resetForOpen();
+             resetKeyboardMetrics();
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatAttachAlertPhotoLayout.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatAttachAlertPhotoLayout.java
+index a450799873245a72b4dd66c8923cdf0c842d198e..f122af1dcaa76a8d8d43029375f1666072cd7a74 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatAttachAlertPhotoLayout.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatAttachAlertPhotoLayout.java
+@@ -145,6 +145,8 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
+     private static final int VIEW_TYPE_AVATAR_CONSTRUCTOR = 4;
+     private static final int SHOW_FAST_SCROLL_MIN_COUNT = 30;
+     private final boolean needCamera;
++    private boolean inAppCameraAtOpen;
++    private static WeakReference<ChatAttachAlertPhotoLayout> selectionOwner = new WeakReference<>(null);
+
+     private RecyclerListView cameraPhotoRecyclerView;
+     private LinearLayoutManager cameraPhotoLayoutManager;
+@@ -849,7 +851,7 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
+         gridView.getFastScroll().setOutlineProvider(ViewOutlineProvider.BOUNDS);
+         gridView.getFastScroll().setClipToOutline(true);
+         gridView.getFastScroll().topOffset = parentAlert.getHeaderRowHeight(); // + parentAlert.getSafeInsetTop();
+-        gridView.setAdapter(adapter = new PhotoAttachAdapter(context, needCamera));
++        gridView.setAdapter(adapter = new PhotoAttachAdapter(context, cameraTileEnabled()));
+         // a fast-scroll jump replaces every visible cell in one layout: the pool has to hold a screenful,
+         // otherwise the default 5 make the rest be created anew on each frame of the drag
+         gridView.getRecycledViewPool().setMaxRecycledViews(0, 64);
+@@ -990,11 +992,11 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
+                 return;
+             }
+
+-            if (position != 0 || !needCamera || selectedAlbumEntry != galleryAlbumEntry) {
++            if (position != 0 || !adapter.needCamera || selectedAlbumEntry != galleryAlbumEntry) {
+                 if (adapter.hasCameraSpaceRow && position > itemsPerRow) {
+                     position--;
+                 }
+-                if (selectedAlbumEntry == galleryAlbumEntry && needCamera) {
++                if (selectedAlbumEntry == galleryAlbumEntry && adapter.needCamera) {
+                     position--;
+                 }
+                 if (showAvatarConstructor) {
+@@ -1142,7 +1144,7 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
+             if (parentAlert.storyMediaPicker) {
+                 return false;
+             }
+-            if (position == 0 && selectedAlbumEntry == galleryAlbumEntry) {
++            if (position == 0 && view instanceof PhotoAttachCameraCell && adapter.getItemViewType(position) == 1) {
+                 if (parentAlert.delegate != null) {
+                     parentAlert.delegate.didPressedButton(0, false, true, 0, 0, 0, parentAlert.isCaptionAbove(), false, 0);
+                 }
+@@ -2507,8 +2509,23 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
+         }
+     }
+
++    private boolean cameraTileEnabled() {
++        return needCamera && (SharedConfig.inappCamera || !SharedConfig.mg_hideCameraTile);
++    }
++
++    boolean deferCameraChange() {
++        // 选图和拍摄缓存由多个面板共用，只有当前面板可以延续尚未结束的选择。
++        if (!needCamera || selectionOwner.get() != this ||
++                (adapter.needCamera == cameraTileEnabled() && inAppCameraAtOpen == SharedConfig.inappCamera)) {
++            return false;
++        }
++        return parentAlert.isShowing() || cameraOpened || cameraAnimationInProgress || takingPhoto ||
++                videoRecordRunnable != null || shutterButton != null && shutterButton.getState() == ShutterButton.State.RECORDING ||
++                !selectedPhotos.isEmpty() || !selectedPhotosOrder.isEmpty() || !cameraPhotos.isEmpty();
++    }
++
+     public void checkCamera(boolean request) {
+-        if (parentAlert.destroyed || !needCamera) {
++        if (parentAlert.destroyed || !needCamera || adapter != null && !adapter.needCamera) {
+             return;
+         }
+         boolean old = deviceHasGoodCamera;
+@@ -4047,6 +4064,17 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
+         videoEnabled = hasVideo;
+         photoEnabled = hasPhoto;
+         documentsEnabled = hasDocuments;
++        // 同一聊天会复用面板，只在重新打开时更新主相册的相机格。
++        if (!parentAlert.isShowing() && !cameraOpened && !cameraAnimationInProgress && !takingPhoto) {
++            selectionOwner = new WeakReference<>(this);
++            inAppCameraAtOpen = SharedConfig.inappCamera;
++            adapter.needCamera = cameraTileEnabled();
++            if (!SharedConfig.inappCamera) {
++                hideCamera(true);
++                deviceHasGoodCamera = false;
++                noCameraPermissions = false;
++            }
++        }
+         if (cameraView != null) {
+             cameraView.setAlpha(mediaEnabled ? 1.0f : 0.2f);
+             cameraView.setEnabled(mediaEnabled);
+@@ -4291,7 +4319,7 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
+     }
+
+     public void pauseCamera(boolean pause) {
+-        if (needCamera && !noCameraPermissions) {
++        if (adapter.needCamera && !noCameraPermissions && (pause || SharedConfig.inappCamera)) {
+             if (pause) {
+                 if (cameraView != null) {
+                     isCameraFrontfaceBeforeEnteringEditMode = cameraView.isFrontface();
+@@ -4597,7 +4625,7 @@ public class ChatAttachAlertPhotoLayout extends ChatAttachAlert.AttachAlertLayou
+         private static final int VIEW_TYPE_EMPTY = 7;
+
+         private final Context mContext;
+-        private final boolean needCamera;
++        private boolean needCamera;
+         private boolean hasCamera;
+         private boolean hasCameraSpaceRow;
+         private final ArrayList<RecyclerListView.Holder> viewsCache = new ArrayList<>(8);
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranscriptionSettingsActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranscriptionSettingsActivity.java
+index 4277113742e202c48da5c967da2452047dbc3ec1..302efbb1dd908c8f3ab97e49cd9c1eb6082db312 100644
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranscriptionSettingsActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranscriptionSettingsActivity.java
+@@ -12,13 +12,16 @@ import android.view.ViewGroup;
+ import android.widget.EditText;
+ import android.widget.LinearLayout;
+ import android.widget.ScrollView;
++import android.widget.TextView;
+ import android.widget.Toast;
+
++import org.fluxgram.ui.UiText;
+ import org.telegram.messenger.AndroidUtilities;
+ import org.telegram.messenger.ApplicationLoader;
+ import org.telegram.messenger.LocaleController;
+ import org.telegram.messenger.R;
+ import org.telegram.messenger.SharedConfig;
++import org.telegram.messenger.Utilities;
+ import org.telegram.ui.ActionBar.AlertDialog;
+ import org.telegram.ui.ActionBar.Theme;
+ import org.telegram.ui.Cells.RadioColorCell;
+@@ -50,6 +53,8 @@ public class MercurygramTranscriptionSettingsActivity extends UniversalFragment
+
+     private volatile boolean downloading;
+     private volatile int downloadPct;
++    private Boolean offlineSupported;
++    private boolean checkingDevice;
+
+     @Override
+     protected CharSequence getTitle() {
+@@ -58,13 +63,39 @@ public class MercurygramTranscriptionSettingsActivity extends UniversalFragment
+
+     @Override
+     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
++        final MgWhisperModel.Model model = MgWhisperModel.selected();
++        final boolean installed = MgWhisperModel.isInstalled(model);
++        if (!installed) {
++            items.add(UItem.asShadow(UiText.pick("还没下载模型，暂时不能离线转", "Download a model to transcribe offline.")));
++        } else if (offlineSupported == null) {
++            items.add(UItem.asShadow(UiText.pick("正在检查设备是否支持离线转文字", "Checking offline transcription support…")));
++            if (!checkingDevice) {
++                checkingDevice = true;
++                // 首次检查会读取设备信息，避免阻塞界面。
++                Utilities.globalQueue.postRunnable(() -> {
++                    boolean supported = MgWhisperTranscriber.deviceSupported();
++                    AndroidUtilities.runOnUIThread(() -> {
++                        checkingDevice = false;
++                        if (isFinished || getParentActivity() == null) return;
++                        offlineSupported = supported;
++                        refreshList();
++                    });
++                });
++            }
++        } else if (offlineSupported) {
++            items.add(UItem.asShadow(UiText.pick("模型已就绪", "Model ready.")));
++        } else {
++            items.add(UItem.asShadow(UiText.pick("这台设备不支持离线转文字", "This device can’t transcribe offline.")));
++        }
++
++        if (!SharedConfig.mg_transcribeOffline) {
++            items.add(UItem.asHeader(UiText.pick("离线转写已关闭", "Offline transcription is off.")));
++        }
+         items.add(MgSettingsScope.globalCheck(ID_ENABLE,
+                         LocaleController.getString(R.string.MercurygramTranscriptionEnable))
+                 .setChecked(SharedConfig.mg_transcribeOffline));
+-        items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramTranscriptionEnableInfo)));
+-
+-        final MgWhisperModel.Model model = MgWhisperModel.selected();
+-        final boolean installed = MgWhisperModel.isInstalled(model);
++        items.add(UItem.asShadow(UiText.pick("模型没准备好时，可能改用 Telegram 在线转写。",
++                "If the model isn’t ready, Telegram may transcribe online.")));
+
+         items.add(UItem.asHeader(LocaleController.getString(R.string.MercurygramTranscriptionModelSection)));
+         items.add(UItem.asButton(ID_MODEL,
+@@ -371,6 +402,14 @@ public class MercurygramTranscriptionSettingsActivity extends UniversalFragment
+                 }
+                 addLangCell(context, list, dialogRef, lang[1], lang[0], current);
+             }
++            if (list.getChildCount() == 0) {
++                TextView empty = new TextView(context);
++                empty.setText(UiText.pick("没找到这种语言，请换个词试试", "No languages found. Try another search."));
++                empty.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
++                empty.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(16),
++                        AndroidUtilities.dp(20), AndroidUtilities.dp(16));
++                list.addView(empty);
++            }
+         };
+         rebuild.run();
+         search.addTextChangedListener(new TextWatcher() {
