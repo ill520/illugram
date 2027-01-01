@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+package org.telegram.messenger;
+import java.util.*;
+
+class StartProbe {
+    static final ArrayDeque<Runnable> immediate = new ArrayDeque<>();
+    static boolean waking;
+    static boolean onUi;
+    static final Set<Integer> resumed = new HashSet<>();
+    static final List<String> registered = new ArrayList<>();
+    static final ArrayDeque<Runnable> ticks = new ArrayDeque<>();
+    static final ArrayDeque<Runnable> checks = new ArrayDeque<>();
+    static final ArrayDeque<Runnable> retries = new ArrayDeque<>();
+    static final Set<Integer> started = new LinkedHashSet<>(), contacts = new HashSet<>(), network = new HashSet<>();
+    static final Set<Integer> bound = new HashSet<>(), media = new HashSet<>(), loaded = new HashSet<>();
+    static boolean mixed;
+    static class AndroidUtilities {
+        static void runOnUIThread(Runnable r, long delay) {
+            assert delay > 0;
+            if (delay >= 5000) checks.add(r);
+            else if (delay >= 500) retries.add(r);
+            else ticks.add(r);
+        }
+        static void runOnUIThread(Runnable r) { immediate.add(r); }
+    }
+    static class UserConfig {
+        static final Set<Integer> saved = new TreeSet<>();
+        static int selectedAccount, MAX_ACCOUNT_COUNT;
+        final int id;
+        final int loginScreenCount;
+        UserConfig(int id) { this.id = id; loginScreenCount = screens.contains(id) ? 1 : 0; }
+        static final Set<Integer> screens = new HashSet<>();
+        static boolean isDeferredSlot(int slot) { return false; }
+        static void deferSlot(int slot) { throw new AssertionError("不应延迟普通槽位"); }
+        static boolean canResumeLogin(int slot) { return slot >= 0 && slot < MAX_ACCOUNT_COUNT; }
+        static UserConfig allocatedConfig(int slot) { return loaded.contains(slot) ? getInstance(slot) : null; }
+        String pendingLoginToken() { return null; }
+        void saveConfig(boolean sync) { throw new AssertionError("不应改写登录资料"); }
+        boolean hasLoginScreen() { return loginScreenCount != 0; }
+        static void includeSlot(int slot) {}
+        static UserConfig getInstance(int slot) { return new UserConfig(slot); }
+        void loadConfig() {
+            loaded.add(id);
+            if (!saved.contains(id)) return;
+            @LOAD@
+        }
+        @IN_USE@
+        static boolean isValidAccount(int slot) { return saved.contains(slot); }
+        TLRPC.User getCurrentUser() { return saved.contains(id) ? new TLRPC.User() : null; }
+        long getClientUserId() { return saved.contains(id) ? 9000000000L + id : 0; }
+        boolean isClientActivated() { return saved.contains(id); }
+    }
+    static class TLRPC { static class User { long id; boolean premium; } }
+    static class SharedConfig {
+        static String pushStringStatus, pushString, pushStringSimple;
+        static int pushType;
+        static boolean mg_useTor;
+    }
+    static void bindAccount(int i) { assert loaded.contains(i); bound.add(i); }
+    static class MediaController {
+        static MediaController getInstance() { return new MediaController(); }
+        void attachAccount(int i) { assert onUi && started.contains(i); media.add(i); }
+    }
+    static class MessagesController {
+        final int slot;
+        MessagesController(int i) { slot = i; }
+        static MessagesController getInstance(int i) { started.add(i); return new MessagesController(i); }
+        void registerForPush(int type, String token) { registered.add(slot + "-" + token); }
+        void putUser(TLRPC.User user, boolean flag) {}
+    }
+    @ROUTE@
+    static class ContactsController {
+        static ContactsController getInstance(int i) { assert contacts.add(i); return new ContactsController(); }
+        void checkAppAccount() {}
+    }
+    static class DownloadController { static void getInstance(int i) { assert contacts.contains(i); } }
+    static class SendMessagesHelper {
+        static SendMessagesHelper getInstance(int i) { assert bound.contains(i); return new SendMessagesHelper(); }
+        void checkUnsentMessages() {}
+    }
+    static class FeedReports { static void resume(int i) {} }
+    static class MgFolderSync { static void attachAccount(int i) { assert onUi && started.contains(i); } }
+    @SCHEDULER@
+    static void restart(int n) {
+        started.clear(); contacts.clear(); network.clear(); UserConfig.saved.clear(); resumed.clear();
+        bound.clear(); media.clear(); loaded.clear(); ConnectionsManager.instances.clear();
+        AccountRoute.applied.clear(); ConnectionsManager.requests.clear();
+        for (int i=0; i<n; ++i) UserConfig.saved.add(i);
+        TreeSet<Integer> savedSlots = new TreeSet<>(UserConfig.saved);
+        if (mixed) UserConfig.saved.removeAll(AccountRoute.logins.keySet());
+        else savedSlots.add(n + 9);
+        UserConfig.MAX_ACCOUNT_COUNT = n;
+        UserConfig.selectedAccount = n - 1;
+        @START@
+    }
+    static void flushUi() {
+        onUi = true;
+        while (!immediate.isEmpty()) immediate.remove().run();
+        onUi = false;
+    }
+    static void drain() {
+        flushUi();
+        int steps = 0;
+        while (!ticks.isEmpty()) {
+            int before = started.size();
+            ticks.remove().run();
+            flushUi();
+            assert started.size() - before <= 1;
+            assert ++steps < 1000;
+        }
+        assert network.equals(started) && contacts.equals(started);
+        assert started.equals(UserConfig.saved);
+        assert resumed.equals(started);
+    }
+    public static void main(String[] args) throws Exception {
+        int wrong = 0;
+        for (int n : new int[]{1, 8, 50, 200}) {
+            restart(n);
+            int first = started.size();
+            if (!started.equals(Set.of(n-1)) || !contacts.equals(started) || !network.equals(started)) wrong++;
+            drain();
+            System.out.printf("合成账号=%d 同步启动=%d 最终启动=%d%n", n, first, started.size());
+        }
+        assert wrong == 0 : "启动时加载了后台账号";
+        restart(200);
+        var start = StartProbe.class.getDeclaredMethod("startAccountNow", int.class);
+        var defer = StartProbe.class.getDeclaredMethod("whenAccountStarted", int.class, Runnable.class);
+        int[] calls = {0};
+        defer.invoke(null, 190, (Runnable) () -> calls[0]++);
+        defer.invoke(null, 160, (Runnable) () -> { throw new AssertionError("已退出"); });
+        assert calls[0] == 0;
+        start.invoke(null, 190);
+        start.invoke(null, 190);
+        flushUi();
+        assert calls[0] == 1 && started.equals(Set.of(199, 190));
+        UserConfig.saved.remove(160);
+        drain();
+        assert calls[0] == 1 && !started.contains(160);
+    }
+}

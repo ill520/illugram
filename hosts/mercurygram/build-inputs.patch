@@ -1,0 +1,152 @@
+diff --git a/.gitignore b/.gitignore
+index 43047b6..97961de 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -32,2 +32,3 @@ API_KEYS
+ .env
++/.illgram-local/
+ # Written at the repo root by .github/actions/jni-cache-fingerprint, hashed
+diff --git a/TMessagesProj/build.gradle b/TMessagesProj/build.gradle
+index abec33c..7b8c42a 100644
+--- a/TMessagesProj/build.gradle
++++ b/TMessagesProj/build.gradle
+@@ -114,14 +114,46 @@ dependencies {
+
+-//return an api key from a properties file.
+-def getAppId() {
+-    Properties properties = new Properties()
+-    properties.load(new FileInputStream("./API_KEYS"))
+-    return properties.get("APP_ID")
+-}
+-def getAppHash() {
+-    Properties properties = new Properties()
+-    properties.load(new FileInputStream("./API_KEYS"))
+-    return "\"" + properties.get("APP_HASH") + "\""
++// illgram 2026-12-29. Read one canonical pair. Do not log either field on failure.
++def readIllgramIdentity(File root) {
++    def digest = { byte[] data ->
++        java.security.MessageDigest.getInstance("SHA-256").digest(data).encodeHex().toString()
++    }
++    try {
++        def rules = root.toPath().resolve("TMessagesProj/illgram-reserved.sha256")
++        if (!java.nio.file.Files.isRegularFile(rules, java.nio.file.LinkOption.NOFOLLOW_LINKS)
++                || java.nio.file.Files.size(rules) != 390) {
++            throw new GradleException("请重新应用完整的 illgram 构建补丁。")
++        }
++        byte[] reserved = java.nio.file.Files.readAllBytes(rules)
++        if (digest(reserved) != "ed28fb3c924d9a5f4e05c1330051518e49310b20fff6a02e4986f3e18a5be2e4") {
++            throw new GradleException("应用标识检查表不匹配，请核对补丁版本。")
++        }
++        def source = root.toPath().resolve("API_KEYS")
++        if (java.nio.file.Files.isSymbolicLink(source)) {
++            def local = root.toPath().resolve(".illgram-local")
++            if (java.nio.file.Files.readSymbolicLink(source).toString() != ".illgram-local/.env"
++                    || java.nio.file.Files.isSymbolicLink(local)) {
++                throw new GradleException("请重新关联本机的 illgram 应用配置，不能使用旧的示例链接。")
++            }
++            source = local.resolve(".env")
++        }
++        if (!java.nio.file.Files.isRegularFile(source, java.nio.file.LinkOption.NOFOLLOW_LINKS)
++                || java.nio.file.Files.size(source) > 96) {
++            throw new GradleException("请在宿主目录配置独立的 API_KEYS 或使用本机填写窗口。")
++        }
++        def text = new String(java.nio.file.Files.readAllBytes(source), "US-ASCII")
++        def pair = text =~ /APP_ID=([1-9][0-9]{0,9})\nAPP_HASH=([a-fA-F0-9]{32})\n?/
++        if (!pair.matches() || pair.group(1).toLong() > Integer.MAX_VALUE) {
++            throw new GradleException("请核对配置，仅保留 APP_ID 和 APP_HASH 两行并使用 LF 换行。")
++        }
++        if (new String(reserved, "US-ASCII").readLines().contains(digest(pair.group(1).getBytes("US-ASCII")))) {
++            throw new GradleException("请使用本人申请的 Telegram 应用标识，不能使用示例标识。")
++        }
++        return [id: pair.group(1), quotedHash: '"' + pair.group(2) + '"']
++    } catch (IOException | SecurityException ignored) {
++        throw new GradleException("无法读取本机应用配置，请核对文件和访问权限。")
++    }
+ }
+
++def illgramIdentity = readIllgramIdentity(rootDir)
++
+ // If all requested tasks target the same single F-Droid per-ABI flavor, return that ABI
+@@ -205,4 +237,4 @@ android {
+
+-        buildConfigField "int", "APP_ID", getAppId()
+-        buildConfigField "String", "APP_HASH", getAppHash()
++        buildConfigField "int", "APP_ID", illgramIdentity.id
++        buildConfigField "String", "APP_HASH", illgramIdentity.quotedHash
+     }
+diff --git a/TMessagesProj/config/release/AndroidManifest_standalone.xml b/TMessagesProj/config/release/AndroidManifest_standalone.xml
+index a46e18a..76f82cb 100644
+--- a/TMessagesProj/config/release/AndroidManifest_standalone.xml
++++ b/TMessagesProj/config/release/AndroidManifest_standalone.xml
+@@ -34,4 +34,4 @@
+     <application
+-        android:icon="@mipmap/ic_launcher_sa"
+-        android:roundIcon="@mipmap/ic_launcher_sa"
++        android:icon="@mipmap/ic_launcher"
++        android:roundIcon="@mipmap/ic_launcher_round"
+         android:label="@string/AppName"
+@@ -48,4 +48,4 @@
+             android:targetActivity="org.telegram.ui.LaunchActivity"
+-            android:icon="@mipmap/icon_6_launcher_sa"
+-            android:roundIcon="@mipmap/icon_6_launcher_sa"
++            android:icon="@mipmap/ic_launcher"
++            android:roundIcon="@mipmap/ic_launcher_round"
+             android:exported="true"
+@@ -64,4 +64,4 @@
+             android:targetActivity="org.telegram.ui.LaunchActivity"
+-            android:icon="@mipmap/icon_4_launcher_sa"
+-            android:roundIcon="@mipmap/icon_4_launcher_sa"
++            android:icon="@mipmap/ic_launcher"
++            android:roundIcon="@mipmap/ic_launcher_round"
+             android:exported="true"
+@@ -80,4 +80,4 @@
+             android:targetActivity="org.telegram.ui.LaunchActivity"
+-            android:icon="@mipmap/icon_3_launcher_sa"
+-            android:roundIcon="@mipmap/icon_3_launcher_sa"
++            android:icon="@mipmap/ic_launcher"
++            android:roundIcon="@mipmap/ic_launcher_round"
+             android:exported="true"
+@@ -96,4 +96,4 @@
+             android:targetActivity="org.telegram.ui.LaunchActivity"
+-            android:icon="@mipmap/icon_5_launcher_sa"
+-            android:roundIcon="@mipmap/icon_5_launcher_sa"
++            android:icon="@mipmap/ic_launcher"
++            android:roundIcon="@mipmap/ic_launcher_round"
+             android:exported="true"
+@@ -112,4 +112,4 @@
+             android:targetActivity="org.telegram.ui.LaunchActivity"
+-            android:icon="@mipmap/icon_2_launcher_sa"
+-            android:roundIcon="@mipmap/icon_2_launcher_sa"
++            android:icon="@mipmap/ic_launcher"
++            android:roundIcon="@mipmap/ic_launcher_round"
+             android:exported="true"
+diff --git a/TMessagesProj/illgram-reserved.sha256 b/TMessagesProj/illgram-reserved.sha256
+new file mode 100644
+index 0000000..d95744f
+--- /dev/null
++++ b/TMessagesProj/illgram-reserved.sha256
+@@ -0,0 +1,6 @@
++2c624232cdd221771294dfbb310aca000a0df6ac8b66b696d90ef06fdefb64a3
++4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a
++5c568f1fe28279c2c929aa96b6f5ae61e609320e387d5ecc0e8e435f63f26cf8
++c67725a90f53694f0262bd0e23563d983bb831dc52661a074e949ac2beb3ac27
++df34d853f2f2f1f14b92359f695426dcefc150b3f3a886c05c045b37baa2ee99
++e7f6c011776e8db7cd330b54174fd76f7d0216b612387a5ffcfb81e6f0919683
+diff --git a/TMessagesProj_App/build.gradle b/TMessagesProj_App/build.gradle
+index 6f3959d..c3fcda9 100644
+--- a/TMessagesProj_App/build.gradle
++++ b/TMessagesProj_App/build.gradle
+@@ -110,2 +110,4 @@ android {
+         standalone {
++            // illgram: use the library release build only when standalone is unavailable.
++            matchingFallbacks = ['release']
+             debuggable false
+diff --git a/settings.gradle b/settings.gradle
+index 53ed7cb..9a83033 100644
+--- a/settings.gradle
++++ b/settings.gradle
+@@ -21,3 +21,3 @@ include ':TMessagesProj'
+ include ':TMessagesProj_App'
+-include ':TMessagesProj_AppTests'
++// illgram: exclude the upstream standalone test APK with its example signing identity.
+ include ':TMessagesProj_PluginTor'

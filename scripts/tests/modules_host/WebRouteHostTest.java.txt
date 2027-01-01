@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+package org.telegram.tgnet;
+
+import static org.junit.Assert.*;
+import static org.robolectric.util.ReflectionHelpers.*;
+import android.util.SparseArray;
+import com.google.gson.internal.UnsafeAllocator;
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.Proxy;
+import java.net.URL;
+import java.net.URLStreamHandler;
+import java.util.HashMap;
+import java.util.LinkedList;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
+import org.telegram.messenger.FileLoader;
+import org.telegram.messenger.ImageLoader;
+import org.telegram.messenger.SharedConfig;
+
+/** 运行正式线路切换和下载监听，仅替换 JNI、域名解析和网络连接。 */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34, manifest = Config.NONE, application = android.app.Application.class,
+        shadows = WebRouteHostTest.NativeBoundary.class)
+public class WebRouteHostTest {
+    @Implements(value = ConnectionsManager.class, isInAndroidSdk = false)
+    public static class NativeBoundary {
+        @Implementation protected static void native_setProxySettings(int slot, String host, int port,
+                String user, String password, String secret) {}
+    }
+
+    static final class Response extends HttpURLConnection {
+        boolean closed;
+        long versionAtClose = -1;
+        Response(URL url) { super(url); }
+        @Override public void connect() { assertFalse(closed); }
+        @Override public int getResponseCode() { connect(); return HTTP_OK; }
+        @Override public boolean usingProxy() { return false; }
+        @Override public InputStream getInputStream() { return new ByteArrayInputStream(new byte[]{1, 2}); }
+        @Override public void disconnect() {
+            if (!closed) versionAtClose = AccountRoute.routeVersion(153);
+            closed = true;
+        }
+    }
+
+    @Test public void sameUrlQueuedSeparately() throws Exception {
+        new it.belloworld.mercurygram.ModulesHostTest().context();
+        SharedConfig.mg_useTor = false;
+        SharedConfig.loadProxyList();
+        AccountRoute.select(151, AccountRoute.DIRECT, false);
+        AccountRoute.select(152, AccountRoute.DIRECT, false);
+        SparseArray<File> previous = getStaticField(FileLoader.class, "mediaDirs");
+        try {
+            FileLoader.setMediaDirs(new SparseArray<>());
+            // 两个工作位均占用，只验证正式队列的合并和取消，不允许执行网络任务。
+            ImageLoader loader = UnsafeAllocator.INSTANCE.newInstance(ImageLoader.class);
+            LinkedList<?> queued = new LinkedList<>();
+            setField(loader, "httpFileLoadTasks", queued);
+            setField(loader, "httpFileLoadTasksByKeys", new HashMap<>());
+            setField(loader, "retryHttpsTasks", new HashMap<>());
+            setField(loader, "currentHttpFileLoadTasksCount", 2);
+            String url = "https://media.invalid/same.jpg";
+            loader.loadHttpFile(url, "jpg", 151);
+            loader.loadHttpFile(url, "jpg", 151);
+            loader.loadHttpFile(url, "jpg", 152);
+            assertEquals(2, queued.size());
+            WebRoute.Ticket a = getField(queued.getFirst(), "ticket");
+            WebRoute.Ticket b = getField(queued.getLast(), "ticket");
+            AccountRoute.select(151, AccountRoute.FOLLOW, false);
+            assertFalse(a.current());
+            assertTrue(b.current());
+            loader.cancelLoadHttpFile(url, 151);
+            assertFalse(loader.isLoadingHttpFile(url, 151));
+            assertTrue(loader.isLoadingHttpFile(url, 152));
+            assertEquals(1, queued.size());
+            loader.cancelLoadHttpFile(url, 152);
+            assertFalse(b.current());
+            assertTrue(queued.isEmpty());
+        } finally {
+            FileLoader.setMediaDirs(previous);
+            AccountRoute.logout(151);
+            AccountRoute.logout(152);
+        }
+    }
+
+    @Test public void stopBeforePublicationAndKeepOtherAccount() throws Exception {
+        new it.belloworld.mercurygram.ModulesHostTest().context();
+        SharedConfig.mg_useTor = false;
+        SharedConfig.loadProxyList();
+        URL url = new URL(null, "http://media.invalid/item", new URLStreamHandler() {
+            @Override protected Response openConnection(URL target) {
+                throw new AssertionError("直连账号未显式选择直连");
+            }
+            @Override protected Response openConnection(URL target, Proxy proxy) {
+                assertEquals(Proxy.NO_PROXY, proxy);
+                return new Response(target);
+            }
+        });
+        WebRoute.Resolver resolver = host -> new InetAddress[]{
+                InetAddress.getByAddress(new byte[]{(byte) 192, 0, 2, 1})};
+        AccountRoute.select(153, AccountRoute.DIRECT, false);
+        AccountRoute.select(154, AccountRoute.DIRECT, false);
+        WebRoute.Ticket task = WebRoute.capture(153, resolver);
+        WebRoute.Ticket other = WebRoute.capture(154, resolver);
+        Response a = (Response) task.open(url, null, false);
+        Response b = (Response) other.open(url, null, false);
+        try {
+            InputStream first = task.input(a);
+            assertEquals(1, first.read());
+            AccountRoute.apply(153);
+            assertFalse(a.closed);
+            AccountRoute.select(153, AccountRoute.FOLLOW, false);
+            assertTrue(a.closed);
+            assertEquals(0, a.versionAtClose);
+            assertTrue(AccountRoute.routeVersion(153) > 0);
+            assertThrows(WebRoute.Blocked.class, first::read);
+            assertThrows(WebRoute.Blocked.class, () -> task.open(url, null, false));
+            assertFalse(b.closed);
+            assertEquals(1, other.input(b).read());
+            AccountRoute.logout(154);
+            assertTrue(b.closed);
+        } finally {
+            task.release(a);
+            other.release(b);
+            AccountRoute.logout(153);
+        }
+    }
+
+    @Test public void missingPoolStopsOnlyItsSlotAndCannotReviveOldTickets() throws Exception {
+        new it.belloworld.mercurygram.ModulesHostTest().context();
+        SharedConfig.mg_useTor = false;
+        SharedConfig.loadProxyList();
+        assertTrue(AccountRoute.trySelect(171, AccountRoute.DIRECT, false));
+        assertTrue(AccountRoute.trySelect(172, AccountRoute.DIRECT, false));
+        WebRoute.Resolver reject = host -> { throw new AssertionError("已失效的任务不能解析域名"); };
+        URL url = new URL(null, "https://media.invalid/same", new URLStreamHandler() {
+            @Override protected Response openConnection(URL target) { throw new AssertionError("不能连接"); }
+            @Override protected Response openConnection(URL target, Proxy proxy) { throw new AssertionError("不能连接"); }
+        });
+        WebRoute.Ticket before = WebRoute.capture(171, reject);
+        WebRoute.Ticket other = WebRoute.capture(172, reject);
+        try {
+            assertTrue(before.current());
+            assertFalse(AccountRoute.trySelect(171, "airport.missing", false));
+            assertEquals(0, AccountRoute.routeVersion(171));
+            WebRoute.Ticket waiting = WebRoute.capture(171, reject);
+            assertThrows(WebRoute.Blocked.class, () -> before.open(url, null, false));
+            assertThrows(WebRoute.Blocked.class, () -> waiting.open(url, null, false));
+            assertTrue(other.current());
+            assertTrue(AccountRoute.trySelect(171, AccountRoute.DIRECT, false));
+            assertTrue(WebRoute.capture(171, reject).current());
+            assertFalse(before.current());
+            assertFalse(waiting.current());
+            assertTrue(other.current());
+        } finally {
+            AccountRoute.logout(171);
+            AccountRoute.logout(172);
+        }
+    }
+}

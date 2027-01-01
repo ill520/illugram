@@ -1,0 +1,344 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import java.util.*;
+import java.util.concurrent.*;
+import java.io.IOException;
+
+// 定时器和测试账号均在内存中。观察重试是否真的抵达节点边界。
+class AndroidUtilities {
+    record Task(long due, long order, Runnable action) {}
+    static long now, order;
+    static final Queue<Task> queue = new PriorityQueue<>(Comparator.comparingLong(Task::due)
+            .thenComparingLong(Task::order));
+    static void runOnUIThread(Runnable r) { runOnUIThread(r, 0); }
+    static void runOnUIThread(Runnable r, long delay) {
+        queue.add(new Task(now + delay, order++, r));
+    }
+    static void cancelRunOnUIThread(Runnable r) { queue.removeIf(task -> task.action == r); }
+    static void advance(long deadline) {
+        assert deadline >= now;
+        int budget = 1000;
+        while (!queue.isEmpty() && queue.peek().due <= deadline) {
+            if (--budget == 0) throw new AssertionError("定时检查没有收敛");
+            Task task = queue.remove();
+            now = task.due;
+            task.action.run();
+        }
+        now = deadline;
+    }
+}
+
+class ConnectionsManager {
+    static final int ConnectionStateConnectingToProxy = 4, ConnectionStateConnected = 3,
+            ConnectionStateUpdating = 5, ConnectionStateWaitingForNetwork = 2;
+    static final ConnectionsManager manager = new ConnectionsManager();
+    static ConnectionsManager getInstance(int slot) { assert slot == 1; return manager; }
+    int connectionState;
+    boolean isUpdating;
+    long lastPauseTime;
+    @CALLBACK@
+}
+
+class AccountRoute {
+    static String selected = "airport.synthetic";
+    static long version = 1;
+    static boolean pinned(int slot) { return selected != null; }
+    static String choice(int slot) { return selected; }
+    static long routeVersion(int slot) { return version; }
+    static boolean poolHeld(int slot) { return false; }
+    static boolean activationPending(int slot) { return false; }
+    static java.util.function.IntConsumer invalidated;
+    static void addRouteInvalidationListener(java.util.function.IntConsumer listener) { invalidated = listener; }
+}
+
+class AirportRoutes {
+    // 令后台宽限边界与 UI 延时使用同一虚拟时间，避免真实调度抖动。
+    static class System {
+        static long currentTimeMillis() { return 1_000_000L + AndroidUtilities.now; }
+    }
+    static final List<Long> checks = new ArrayList<>();
+    static final List<Long> retries = new ArrayList<>();
+    static boolean down;
+    static int detected;
+    static boolean hold;
+    static Runnable completion;
+    static boolean removing;
+    static boolean observingScreen;
+    static boolean connected = true;
+    static final Set<String> offline = new HashSet<>(), restoring = new HashSet<>();
+    static final Set<String> started = new HashSet<>(Set.of(AccountRoute.selected));
+    static boolean owns(int slot, String key) { return slot == 1 && started.contains(key); }
+    static class Session { String nodeId = "test"; boolean verifying; }
+    static final Map<String, Session> live = new HashMap<>(Map.of(AccountRoute.selected, new Session()));
+    static class Binding { int slot = 1; String id = "test"; }
+    static class Node {}
+    static class State {
+        long generation = 1;
+        Map<String, Binding> bindings = Map.of(AccountRoute.selected, new Binding());
+        Node node(String id) { return new Node(); }
+        boolean sameProbe(State current, String key, Binding binding) { return current == this; }
+    }
+    static class Obsolete extends IOException {}
+    static State copy() throws IOException { return new State(); }
+    static State current(State s) { return s; }
+    static boolean unchanged(Binding b, String key, Session session) { return live.get(key) == session; }
+    static boolean online() { return connected; }
+    static Object context() { return null; }
+    static void report(String reason) { throw new AssertionError(reason); }
+    static boolean disk(java.util.function.BooleanSupplier read) { return read.getAsBoolean(); }
+    static final Executor recovery = r -> {
+        if (hold) {
+            if (completion != null) throw new AssertionError("重复发起在途检查");
+            completion = r;
+        } else r.run();
+    };
+    static class AirportEngine {
+        static Runnable timed(Runnable r) { return r; }
+        static int probe(Object ctx, Node n, long generation) {
+            checks.add(AndroidUtilities.now);
+            return down ? -1 : 15;
+        }
+    }
+    static void screen(boolean on) {
+        ApplicationLoader.isScreenOn = on;
+        NotificationCenter.listener.event(NotificationCenter.screenStateChanged, 1);
+    }
+    static long watchTime() { return AndroidUtilities.now; }
+    static void applied(String key, Session session) { watchApplied(1, key, session); }
+    @WATCH@
+    static boolean isPool(String key) { return key != null && key.startsWith("airport."); }
+    static void retry(int slot, String key) {
+        assert slot == 1 && key.equals(AccountRoute.selected);
+        retries.add(AndroidUtilities.now);
+        if (!checks.contains(AndroidUtilities.now)) checks.add(AndroidUtilities.now);
+        if (down) detected++;
+    }
+}
+
+class UserConfig {
+    static int selectedAccount = 1;
+    static long user = 101;
+    static UserConfig getInstance(int slot) { return new UserConfig(); }
+    boolean hasLoginScreen() { return false; }
+    long getClientUserId() { return user; }
+    boolean isClientActivated() { return user != 0; }
+}
+class SharedConfig { static boolean mg_useTor; }
+class FeedReports { static void connectionChanged(int slot, int state) {} }
+class ApplicationLoader { static boolean isScreenOn = true; }
+class NotificationCenter {
+    interface Listener { void event(int id, int account, Object... args); }
+    static Listener listener;
+    static final int screenStateChanged = 2;
+    static NotificationCenter getGlobalInstance() { return new NotificationCenter(); }
+    void addObserver(Listener l, int id) { assert listener == null && id == screenStateChanged; listener = l; }
+    static final int didUpdateConnectionState = 1;
+    void postNotificationName(int id) {}
+}
+class AccountInstance {
+    static AccountInstance getInstance(int slot) { return new AccountInstance(); }
+    NotificationCenter getNotificationCenter() { return new NotificationCenter(); }
+}
+public class LiveRouteClock {
+    static void connecting() {
+        ConnectionsManager.onConnectionStateChanged(ConnectionsManager.ConnectionStateConnectingToProxy, 1);
+        AndroidUtilities.advance(AndroidUtilities.now);
+    }
+
+    static void reset() {
+        ConnectionsManager.onConnectionStateChanged(ConnectionsManager.ConnectionStateConnected, 1);
+        AndroidUtilities.advance(AndroidUtilities.now + 120000);
+        assert AndroidUtilities.queue.isEmpty() : "已连接后还在持续安排任务";
+        AndroidUtilities.now = 0;
+        AirportRoutes.checks.clear();
+        AirportRoutes.retries.clear();
+        AirportRoutes.detected = 0;
+        AirportRoutes.hold = AirportRoutes.down = AirportRoutes.removing = false;
+        AirportRoutes.connected = true;
+        AirportRoutes.completion = null;
+        ConnectionsManager.manager.lastPauseTime = 0;
+        AccountRoute.selected = "airport.synthetic";
+        AirportRoutes.live.clear();
+        AirportRoutes.live.put(AccountRoute.selected, new AirportRoutes.Session());
+        AirportRoutes.started.clear();
+        AirportRoutes.started.add(AccountRoute.selected);
+        AccountRoute.version = 1;
+        SharedConfig.mg_useTor = false;
+        UserConfig.user = 101;
+    }
+
+    static void stopped(String reason, Runnable change) {
+        reset();
+        connecting();
+        AndroidUtilities.advance(8000);
+        assert AirportRoutes.checks.equals(List.of(8000L));
+        change.run();
+        AndroidUtilities.advance(150000);
+        assert AirportRoutes.checks.equals(List.of(8000L)) : reason + "后旧任务仍在检查 " + AirportRoutes.checks;
+        assert AndroidUtilities.queue.isEmpty() : reason + "后旧任务未解除";
+    }
+
+    static void screenChanges() {
+        reset();
+        connecting();
+        AndroidUtilities.advance(7000);
+        AirportRoutes.screen(false);
+        AndroidUtilities.advance(8000);
+        assert AirportRoutes.retries.equals(List.of(8000L)) : "熄屏不应推迟更早的原定任务";
+        reset();
+        connecting();
+        AndroidUtilities.advance(9000);
+        ConnectionsManager.manager.lastPauseTime = AirportRoutes.System.currentTimeMillis();
+        AirportRoutes.screen(false);
+        AndroidUtilities.advance(12999);
+        assert AirportRoutes.checks.equals(List.of(8000L));
+        AndroidUtilities.advance(13000);
+        assert AirportRoutes.checks.equals(List.of(8000L, 13000L)) : "熄屏后未在宽限期内提前检查";
+        AndroidUtilities.advance(80000);
+        assert AirportRoutes.checks.equals(List.of(8000L, 13000L)) : "熄屏宽限期过后仍发起探测";
+        ConnectionsManager.manager.lastPauseTime = 0;
+        AirportRoutes.screen(true);
+        AndroidUtilities.advance(82000);
+        assert AirportRoutes.checks.equals(List.of(8000L, 13000L, 82000L)) : "亮屏恢复没有及时复查";
+        reset();
+        AirportRoutes.hold = true;
+        connecting();
+        AndroidUtilities.advance(9000);
+        AirportRoutes.screen(false);
+        AndroidUtilities.advance(13000);
+        AirportRoutes.screen(true);
+        AndroidUtilities.advance(17000);
+        assert AirportRoutes.checks.isEmpty() : "检查未结束时屏幕事件重复发起探测";
+        AccountRoute.invalidated.accept(1);
+        AirportRoutes.completion.run();
+        reset();
+    }
+
+    static void reselect() {
+        reset();
+        connecting();
+        AndroidUtilities.advance(8000);
+        AirportRoutes.live.clear();
+        AndroidUtilities.advance(23000);
+        assert AirportRoutes.retries.equals(List.of(8000L, 23000L)) : "当前入口失效后未尝试恢复";
+        reset();
+        connecting();
+        AndroidUtilities.advance(4000);
+        AccountRoute.invalidated.accept(1);
+        AccountRoute.selected = "airport.reselected";
+        AccountRoute.version++;
+        String key = AccountRoute.selected;
+        AirportRoutes.started.add(key);
+        AirportRoutes.Session selected = new AirportRoutes.Session();
+        AirportRoutes.live.put(key, selected);
+        AirportRoutes.applied(key, selected);
+        AndroidUtilities.advance(12000);
+        assert AirportRoutes.retries.equals(List.of(12000L)) : "手动改选后状态未变化，新线路没有复查";
+        AccountRoute.invalidated.accept(1);
+        AccountRoute.version++;
+        selected.verifying = true;
+        AirportRoutes.applied(key, selected);
+        AndroidUtilities.advance(12000);
+        selected.verifying = false;
+        AndroidUtilities.advance(27000);
+        assert AirportRoutes.checks.equals(List.of(12000L, 27000L)) : "内部重建后没有按 15 秒复查";
+        assert AirportRoutes.retries.equals(List.of(12000L)) : "内部重建重复触发首次恢复";
+        reset();
+        connecting();
+        AccountRoute.invalidated.accept(1);
+        AirportRoutes.applied(AccountRoute.selected, AirportRoutes.live.get(AccountRoute.selected));
+        UserConfig.user++;
+        AndroidUtilities.advance(60000);
+        assert AirportRoutes.checks.isEmpty() : "改选排队后切号，旧检查仍启动";
+        reset();
+        connecting();
+        AccountRoute.invalidated.accept(1);
+        AirportRoutes.applied(AccountRoute.selected, AirportRoutes.live.get(AccountRoute.selected));
+        AirportRoutes.live.put(AccountRoute.selected, new AirportRoutes.Session());
+        AndroidUtilities.advance(60000);
+        assert AirportRoutes.checks.isEmpty() : "改选排队后入口替换，旧检查仍启动";
+        reset();
+    }
+
+    public static void main(String[] args) {
+        connecting();
+        AndroidUtilities.advance(7999);
+        assert AirportRoutes.checks.isEmpty();
+        AndroidUtilities.advance(8000);
+        assert AirportRoutes.checks.equals(List.of(8000L)) : "首次重试应在第 8 秒执行一次";
+        assert AirportRoutes.retries.equals(List.of(8000L)) : "首次必须沿用原来的恢复";
+        AndroidUtilities.advance(9000);
+        AirportRoutes.down = true;
+        AndroidUtilities.advance(90000);
+        assert ConnectionsManager.manager.getConnectionState() == ConnectionsManager.ConnectionStateConnectingToProxy;
+        System.out.println("仅一次状态回调，第 8 秒节点正常，第 9 秒断线，观察至第 90 秒。检查时间（毫秒）"
+                + AirportRoutes.checks + "，断线后重试次数 " + AirportRoutes.detected);
+        assert AirportRoutes.detected > 0 : "持续连接代理且没有第二次状态回调时，首次正常后节点断线无人再查";
+        reset();
+        connecting();
+        AndroidUtilities.advance(3000);
+        connecting();
+        AndroidUtilities.advance(9000);
+        connecting();
+        AndroidUtilities.advance(173000);
+        assert AirportRoutes.checks.equals(List.of(8000L, 23000L, 53000L, 113000L, 173000L))
+                : "重复回调打乱退避间隔或叠加检查 " + AirportRoutes.checks;
+        assert AirportRoutes.retries.equals(List.of(8000L)) : "后续探测健康时不应反复重建";
+        stopped("已连接", () -> ConnectionsManager.onConnectionStateChanged(ConnectionsManager.ConnectionStateConnected, 1));
+        stopped("等待网络", () -> ConnectionsManager.onConnectionStateChanged(ConnectionsManager.ConnectionStateWaitingForNetwork, 1));
+        stopped("改选", () -> AccountRoute.selected = "airport.other");
+        stopped("换线", () -> AccountRoute.version++);
+        stopped("切换 Tor", () -> SharedConfig.mg_useTor = true);
+        stopped("退出", () -> UserConfig.user = 0);
+        stopped("更换账号", () -> UserConfig.user++);
+        stopped("移除", () -> AccountRoute.invalidated.accept(1));
+
+        reset();
+        AirportRoutes.connected = false;
+        AirportRoutes.down = true;
+        connecting();
+        AndroidUtilities.advance(22000);
+        assert AirportRoutes.checks.isEmpty() && AirportRoutes.detected == 0 : "整机离线时误判节点故障";
+        AirportRoutes.connected = true;
+        AndroidUtilities.advance(23000);
+        assert AirportRoutes.checks.equals(List.of(23000L)) && AirportRoutes.detected == 1 : "网络恢复后未继续检查";
+
+        reset();
+        UserConfig.user = 0;
+        connecting();
+        AndroidUtilities.advance(180000);
+        assert AirportRoutes.checks.equals(List.of(8000L)) : "登录前应只保留一次原有重试";
+
+        reset();
+        AirportRoutes.hold = true;
+        connecting();
+        AndroidUtilities.advance(8000);
+        connecting();
+        AndroidUtilities.advance(130000);
+        assert AirportRoutes.checks.isEmpty() : "检查未结束就叠加新任务";
+        assert AirportRoutes.completion != null;
+        AccountRoute.invalidated.accept(1);
+        AirportRoutes.completion.run();
+        AndroidUtilities.advance(260000);
+        assert AirportRoutes.checks.isEmpty() : "旧回调错误地重启了检查";
+
+        reset();
+        connecting();
+        ConnectionsManager.manager.lastPauseTime = AirportRoutes.System.currentTimeMillis() - 2000;
+        AndroidUtilities.advance(8000);
+        assert AirportRoutes.checks.isEmpty() : "达到后台 10 秒时应暂停检查";
+        AndroidUtilities.advance(200000);
+        assert AirportRoutes.checks.isEmpty() : "网络休眠时不应探测";
+        ConnectionsManager.manager.lastPauseTime = 0;
+        AndroidUtilities.advance(260000);
+        assert !AirportRoutes.checks.isEmpty() : "唤醒后连接状态不变，未自动恢复检查";
+        reset();
+        connecting();
+        ConnectionsManager.manager.lastPauseTime = AirportRoutes.System.currentTimeMillis() - 1999;
+        AndroidUtilities.advance(8000);
+        assert AirportRoutes.checks.equals(List.of(8000L)) : "后台 9999 毫秒时仍应检查";
+        reset();
+        screenChanges();
+        reselect();
+        System.out.println("退避、去重、停止条件、晚到回调和休眠恢复检查通过");
+    }
+}

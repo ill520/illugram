@@ -1,0 +1,955 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+@@ -151,6 +151,9 @@
+ import java.util.HashSet;
+
+ import it.belloworld.mercurygram.HiddenAccountHelper;
++import it.belloworld.mercurygram.ui.MercurygramSettingsActivity;
++import org.fluxgram.ui.SettingsRegistry;
++import org.fluxgram.ui.SettingsHub;
+ import it.belloworld.mercurygram.MgUpdateChecker;
+
+ public class SettingsActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate, ImageUpdater.ImageUpdaterDelegate, MainTabsActivity.TabFragmentDelegate, FactorAnimator.Target {
+@@ -797,6 +800,10 @@
+             items.add(UItem.asShadow(null));
+         }
+
++        // illgram 设置与其他设置共用首页首组及平板右侧导航。
++        boolean zh = MercurygramSettingsActivity.chinese();
++        items.add(SettingCell.Factory.of(100, 0xFF8F77FF, 0xFF6E5BD9, R.drawable.outline_profile_settings,
++                SettingsRegistry.pageTitle(zh), zh ? "聊天、消息与防撤回、下载与媒体" : "Chats, recalls, downloads and media"));
+         items.add(SettingCell.Factory.of(1, IconBackgroundColors.BLUE.top, IconBackgroundColors.BLUE.bottom, R.drawable.settings_account, getString(R.string.SettingsAccount), getString(R.string.SettingsAccountInfo)));
+         items.add(SettingCell.Factory.of(2, IconBackgroundColors.ORANGE.top, IconBackgroundColors.ORANGE.bottom, R.drawable.settings_chat, getString(R.string.SettingsChat), getString(R.string.SettingsChatInfo)));
+         items.add(SettingCell.Factory.of(3, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, R.drawable.settings_privacy, getString(R.string.SettingsPrivacySecurity), getString(R.string.SettingsPrivacySecurityInfo)));
+@@ -806,7 +813,6 @@
+         items.add(SettingCell.Factory.of(8, IconBackgroundColors.CYAN.top, IconBackgroundColors.CYAN.bottom, R.drawable.settings_devices, getString(R.string.SettingsDevices), getString(R.string.SettingsDevicesInfo)));
+         items.add(SettingCell.Factory.of(9, IconBackgroundColors.ORANGE_DEEP.top, IconBackgroundColors.ORANGE_DEEP.bottom, R.drawable.settings_power, getString(R.string.SettingsPowerSaving), getString(R.string.SettingsPowerSavingInfo)));
+         items.add(SettingCell.Factory.of(10, IconBackgroundColors.PURPLE.top, IconBackgroundColors.PURPLE.bottom, R.drawable.settings_language, getString(R.string.SettingsLanguage), LocaleController.getCurrentLanguageName()));
+-        items.add(SettingCell.Factory.of(100, 0xFF8F77FF, 0xFF6E5BD9, R.drawable.mg_settings, getString(R.string.MercurygramSettings), getString(R.string.MercurygramSettingsInfo)));
+
+         items.add(UItem.asShadow(null));
+         if (!walletAbove && getMessagesController().config.walletAvailable.get()) {
+@@ -942,7 +948,7 @@
+                 presentSettingFragment(new LanguageSelectActivity());
+                 break;
+             case 100:
+-                presentFragment(new it.belloworld.mercurygram.ui.MercurygramSettingsActivity());
++                presentSettingFragment(new it.belloworld.mercurygram.ui.MercurygramSettingsActivity(this));
+                 break;
+
+             case 11:
+@@ -1264,6 +1270,11 @@
+         return super.onBackPressed(invoked);
+     }
+
++    // invalidate 先于入队。等本轮事件结束，再排到同一写队列末尾读回结果。
++    public static void afterRecallWrite(Runnable refresh) {
++        AndroidUtilities.runOnUIThread(() -> RecallSettings.IO.execute(() -> AndroidUtilities.runOnUIThread(refresh)));
++    }
++
+     public static class SettingCell extends LinearLayout implements Theme.Colorable {
+
+         private final Theme.ResourcesProvider resourcesProvider;
+@@ -1334,6 +1345,45 @@
+             colors.add(Theme.key_windowBackgroundWhiteBlueText);
+         }
+
++        private org.telegram.ui.Components.Switch settingSwitch;
++        private SettingsRegistry boundSetting;
++
++        private void bindIllgram(UItem item) {
++            SettingsRegistry entry = item.object instanceof SettingsRegistry ? (SettingsRegistry) item.object : null;
++            boolean toggle = entry != null && entry.defaultOn != null;
++            if (toggle && settingSwitch == null) {
++                settingSwitch = new org.telegram.ui.Components.Switch(getContext(), resourcesProvider);
++                settingSwitch.setColors(Theme.key_switchTrack, Theme.key_switchTrackChecked,
++                        Theme.key_windowBackgroundWhite, Theme.key_windowBackgroundWhite);
++                settingSwitch.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
++                addView(settingSwitch, LocaleController.isRTL ? 0 : getChildCount(),
++                        LayoutHelper.createLinear(37, 20, Gravity.CENTER_VERTICAL,
++                                LocaleController.isRTL ? 20 : 0, 0, LocaleController.isRTL ? 0 : 20, 0));
++                setClipChildren(false);
++            }
++            if (settingSwitch != null) {
++                settingSwitch.setVisibility(toggle ? VISIBLE : GONE);
++                if (toggle) settingSwitch.setChecked(item.checked, entry == boundSetting);
++            }
++            if (entry != null || boundSetting != null) {
++                valueView.setMaxWidth(entry == null ? Integer.MAX_VALUE : dp(94));
++                valueView.setSingleLine(entry != null);
++                valueView.setEllipsize(entry == null ? null : TextUtils.TruncateAt.END);
++                setContentDescription(entry == null ? null : item.text + ", " + item.subtext
++                        + (TextUtils.isEmpty(item.textValue) ? "" : ", " + item.textValue));
++            }
++            boundSetting = entry;
++        }
++
++        @Override public void onInitializeAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeInfo info) {
++            super.onInitializeAccessibilityNodeInfo(info);
++            if (settingSwitch != null && settingSwitch.getVisibility() == VISIBLE) {
++                info.setClassName("android.widget.Switch");
++                info.setCheckable(true);
++                info.setChecked(settingSwitch.isChecked());
++            }
++        }
++
+         private boolean twoLines;
+
+         public void set(
+@@ -1363,6 +1413,12 @@
+
+         @Override
+         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
++            // 常规双行仍为 60dp。仅扩展行在译文换行时自适应，避免截断。
++            if (boundSetting != null && twoLines) {
++                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
++                setMeasuredDimension(getMeasuredWidth(), Math.max(dp(60), getMeasuredHeight() + dp(12)));
++                return;
++            }
+             super.onMeasure(
+                 MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.EXACTLY),
+                 MeasureSpec.makeMeasureSpec(dp(mini ? 44 : twoLines ? 60 : 50), MeasureSpec.EXACTLY)
+@@ -1437,6 +1493,54 @@
+                     item.subtext,
+                     item.textValue
+                 );
++                ((SettingCell) view).bindIllgram(item);
++            }
++
++            public static UItem illgram(SettingsRegistry entry, boolean zh, SettingsHub.State state) {
++                IconBackgroundColors color;
++                int icon;
++                switch (entry.group) {
++                    case CHAT: color = IconBackgroundColors.ORANGE; icon = R.drawable.settings_chat; break;
++                    case MESSAGES: color = IconBackgroundColors.BLUE; icon = R.drawable.settings_group; break;
++                    case MEDIA: color = IconBackgroundColors.BLUE_DEEP; icon = R.drawable.settings_data; break;
++                    case NOTIFICATIONS: color = IconBackgroundColors.RED; icon = R.drawable.settings_sounds; break;
++                    case APPEARANCE: color = IconBackgroundColors.PURPLE; icon = R.drawable.settings_features; break;
++                    case PRIVACY: color = IconBackgroundColors.GREEN; icon = R.drawable.settings_privacy; break;
++                    case ACCOUNTS_GROUP: color = IconBackgroundColors.BLUE; icon = R.drawable.settings_account; break;
++                    case DATA: color = IconBackgroundColors.CYAN; icon = R.drawable.settings_folders; break;
++                    default: color = IconBackgroundColors.PURPLE; icon = R.drawable.outline_profile_settings;
++                }
++                switch (entry) {
++                    case SEARCH: case DISABLE_GLOBAL_SEARCH: icon = R.drawable.outline_header_search; break;
++                    case REPORT: case SHOW_CHAR_COUNTER: case USE_SYSTEM_FONT: icon = R.drawable.outline_caption_24; break;
++                    case TODO: case BACKGROUND: icon = R.drawable.outline_message_time_24; break;
++                    case HIDE_CHAT_KEYBOARD: case DRAFTS: case DISABLE_AI_EDITOR: icon = R.drawable.outline_profile_edit_24; break;
++                    case DEFAULT_FOLDER: case HIDE_ALL_TAB: icon = R.drawable.settings_folders; break;
++                    case TRANSLATION: case TOR_SETTINGS: icon = R.drawable.settings_language; break;
++                    case RECALL: case REDUCE_TRACKING_FINGERPRINT: icon = R.drawable.outline_shield_check; break;
++                    case DELETE_FOR_ALL_DEFAULT: icon = R.drawable.outline_community_remove_24; break;
++                    case DISABLE_LINK_PREVIEWS: case CONFIRM_INTERNAL_LINKS: icon = R.drawable.settings_policy; break;
++                    case DISABLE_CLOUD_DRAFTS: icon = R.drawable.outline_saved_24; break;
++                    case INAPP_CAMERA: case HIDE_CAMERA_TILE: icon = R.drawable.outline_attach_camera_24; break;
++                    case REAR_ROUND_VIDEOS: icon = R.drawable.outline_profile_video_24; break;
++                    case DISABLE_LIVE_PHOTOS: icon = R.drawable.outline_profile_photo; break;
++                    case DISABLE_PROXIMITY_SENSOR: icon = R.drawable.settings_calls; break;
++                    case TRANSCRIPTION: icon = R.drawable.outline_profile_unmute_24; break;
++                    case HIDE_STORIES: icon = R.drawable.outline_profile_story; break;
++                    case HIDE_PREMIUM_PROMO: icon = R.drawable.settings_premium; break;
++                    case EMOJI_PACK: icon = R.drawable.outline_poll_emoji_24; break;
++                    case ACCOUNT_ORDER: icon = R.drawable.outline_groups_24; break;
++                    case HIDDEN_ACCOUNTS: case VAULT: case VAULT_LOCK: case PREFER_SECRET_CHATS:
++                        icon = R.drawable.outline_header_lock_24; break;
++                    case PERMISSIONS: icon = R.drawable.outline_shield_plain_24; break;
++                    case HIDE_PREVIEWS: icon = R.drawable.outline_profile_message_24; break;
++                }
++                UItem item = of(1 + entry.ordinal(), color.top, color.bottom, icon,
++                        entry.title(zh), entry.summary(zh), state.value);
++                item.object = entry;
++                item.checked = Boolean.TRUE.equals(state.checked);
++                item.enabled = entry != SettingsRegistry.VERSION;
++                return item;
+             }
+
+             public static UItem of(int id, int iconColorTop, int iconColorBottom, int icon, CharSequence title) {
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
+@@ -1,13 +1,27 @@
+ // Modified by Fluxgram on 2026-12-26.
+ package it.belloworld.mercurygram.ui;
+
++import static org.fluxgram.ui.SettingsHub.action;
++import static org.fluxgram.ui.SettingsHub.checked;
++import static org.fluxgram.ui.SettingsHub.value;
++
+ import android.app.Dialog;
++import android.widget.EditText;
++import android.widget.FrameLayout;
++import org.fluxgram.ui.NativeMenu;
++import org.fluxgram.ui.SettingsHub;
++import org.fluxgram.ui.SettingsRegistry;
++import org.telegram.ui.ActionBar.ActionBar;
++import org.telegram.ui.ActionBar.ActionBarMenuItem;
++import org.telegram.ui.Components.LayoutHelper;
++import org.telegram.ui.Components.RecyclerListView;
++import org.telegram.ui.Components.UniversalRecyclerView;
++import org.telegram.ui.IllgramMenuActivity;
++import org.telegram.ui.PrivateRecalls;
++import org.telegram.ui.SettingsActivity;
+ import android.content.Context;
+-import android.content.DialogInterface;
+ import android.view.View;
+ import android.widget.LinearLayout;
+-import android.widget.TextView;
+-import android.widget.Toast;
+
+ import org.telegram.messenger.AndroidUtilities;
+ import org.telegram.messenger.ApplicationLoader;
+@@ -21,7 +35,6 @@
+ import org.telegram.ui.Cells.RadioColorCell;
+ import org.telegram.ui.Components.UItem;
+ import org.telegram.ui.Components.UniversalAdapter;
+-import org.telegram.ui.Components.UniversalFragment;
+
+ import org.unifiedpush.android.connector.UnifiedPush;
+
+@@ -36,427 +49,326 @@
+ import it.belloworld.mercurygram.vault.MgVault;
+ import it.belloworld.mercurygram.vault.MgVaultDialogs;
+
+-public class MercurygramSettingsActivity extends UniversalFragment {
+-
+-    private static final int ID_HIDDEN_ACCOUNTS = 0;
+-    private static final int ID_HIDE_CHAT_KEYBOARD = 2;
+-    private static final int ID_HIDE_ALL_TAB = 3;
+-    private static final int ID_DEFAULT_FOLDER = 15;
+-    private static final int ID_USE_SYSTEM_FONT = 4;
+-    private static final int ID_CLEAR_SAVED_HISTORY = 6;
+-    private static final int ID_HIDE_STORIES = 7;
+-    private static final int ID_HIDE_PREMIUM_PROMO = 8;
+-    private static final int ID_DELETE_FOR_ALL_DEFAULT = 9;
+-    private static final int ID_REAR_ROUND_VIDEOS = 11;
+-    private static final int ID_DISABLE_LIVE_PHOTOS = 12;
+-    private static final int ID_DISABLE_LINK_PREVIEWS = 13;
+-    private static final int ID_PREFER_SECRET_CHATS = 14;
+-    private static final int ID_DISABLE_AUTO_UPDATE = 20;
+-    private static final int ID_ACCEPT_PRERELEASES = 21;
+-    private static final int ID_CHECK_FOR_UPDATES_NOW = 22;
+-    private static final int ID_UNIFIED_PUSH = 30;
+-    private static final int ID_REDUCE_TRACKING_FINGERPRINT = 40;
+-    private static final int ID_TOR_SETTINGS = 41;
+-    private static final int ID_DISABLE_GLOBAL_SEARCH = 44;
+-    private static final int ID_DISABLE_AI_EDITOR = 45;
+-    private static final int ID_DISABLE_AI_SUMMARY = 46;
+-    private static final int ID_DISABLE_INSTANT_VIEW = 47;
+-    private static final int ID_TRANSLATION = 50;
+-    private static final int ID_TRANSCRIPTION = 51;
+-    private static final int ID_EMOJI_PACK = 60;
+-    private static final int ID_STRIP_TRACKING_PARAMS = 61;
+-    private static final int ID_DISABLE_CLOUD_DRAFTS = 62;
+-    private static final int ID_CONFIRM_INTERNAL_LINKS = 63;
+-    private static final int ID_SHOW_CHAR_COUNTER = 64;
+-    private static final int ID_DISABLE_PROXIMITY_SENSOR = 65;
+-    private static final int ID_ACCOUNT_ORDER = 66;
+-    private static final int ID_SECRET_CHAT_ACCESSIBILITY = 67;
+-    private static final int ID_VAULT = 68;
+-    private static final int ID_VAULT_LOCK = 69;
+-    private static final int ID_INAPP_CAMERA = 70;
+-    private static final int ID_HIDE_CAMERA_TILE = 71;
++public class MercurygramSettingsActivity extends IllgramMenuActivity {
++    private final SettingsHub hub = new SettingsHub(this::read);
++    private UniversalRecyclerView listView;
++    private String query = "";
++
++    public MercurygramSettingsActivity(SettingsActivity source) {
++        this((org.telegram.ui.ActionBar.BaseFragment) source);
++    }
++
++    public MercurygramSettingsActivity(org.telegram.ui.ActionBar.BaseFragment source) {
++        super(source);
++    }
++
++    public static boolean chinese() {
++        return "zh".equals(org.fluxgram.ui.UiText.locale().getLanguage());
++    }
++
++    @Override protected boolean useSimpleActionBar() { return true; }
++    @Override protected RecyclerListView getListViewForSimpleGlass() { return listView; }
++    @Override public boolean isSupportEdgeToEdge() { return true; }
+
+     @Override
+-    protected CharSequence getTitle() {
+-        return LocaleController.getString(R.string.MercurygramSettings);
+-    }
+-
+-    @Override
+-    protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
+-        if (HiddenAccountHelper.shouldShowSettingsEntry(currentAccount)) {
+-            int hiddenCount = 0;
+-            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+-                if (HiddenAccountHelper.isAccountHidden(a)) {
+-                    hiddenCount++;
++    public View createView(Context context) {
++        setHasOwnBackground(true);
++        simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
++        simpleActionBar.setTitle(SettingsRegistry.pageTitle(chinese()));
++        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
++            @Override public void onItemClick(int id) {
++                if (id == -1) finishFragment();
++            }
++        });
++        query = "";
++        ActionBarMenuItem search = simpleActionBar.createMenu().addItem(0, R.drawable.outline_header_search)
++                .setIsSearchField(true).setActionBarMenuItemSearchListener(new ActionBarMenuItem.ActionBarMenuItemSearchListener() {
++                    @Override public void onSearchCollapse() { search(""); }
++                    @Override public void onTextChanged(EditText edit) { search(edit.getText().toString()); }
++                });
++        String hint = org.fluxgram.ui.UiText.pick("搜索设置", "Search settings");
++        search.setSearchFieldHint(hint);
++        search.setContentDescription(hint);
++        FrameLayout content = new FrameLayout(context);
++        listView = new UniversalRecyclerView(this, this::fillItems, this::onClick, null);
++        listView.setCaptureSectionsDecoratorAllowed(true);
++        listView.adapter.setApplyBackground(false);
++        listView.setSections();
++        listView.setSectionsDrawBackground(true);
++        listView.setClipToPadding(false);
++        content.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
++        return fragmentView = content;
++    }
++
++    @Override public boolean onBackPressed(boolean invoked) {
++        if (simpleActionBar != null && simpleActionBar.isSearchFieldVisible()) {
++            if (invoked) simpleActionBar.closeSearchField();
++            return false;
++        }
++        return super.onBackPressed(invoked);
++    }
++
++    private void search(String text) {
++        if (query.equals(text)) return;
++        query = text;
++        if (listView == null) return;
++        listView.adapter.update(false);
++        listView.layoutManager.scrollToPositionWithOffset(0, 0);
++    }
++
++    private void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
++        boolean zh = chinese();
++        if (query.isEmpty() && ApplicationLoader.applicationContext instanceof PrivateCopies)
++            org.telegram.ui.RecallNotice.add(items, this, this::refreshList);
++        for (SettingsHub.Row row : hub.rows(query)) {
++            SettingsRegistry entry = row.item;
++            if (row.firstInGroup) {
++                if (!items.isEmpty()) items.add(UItem.asShadow(null));
++                items.add(UItem.asHeader(entry.group.title(zh)));
++            }
++            UItem item = SettingsActivity.SettingCell.Factory.illgram(entry, zh, row.state);
++            items.add(item);
++            if (entry == SettingsRegistry.REDUCE_TRACKING_FINGERPRINT && SharedConfig.reduceTrackingFingerprint) {
++                String exhausted = collectExhaustedAccountNames();
++                if (exhausted != null) items.add(UItem.asShadow(LocaleController.formatString(
++                        "MercurygramReduceTrackingFingerprintExhaustedFooter",
++                        R.string.MercurygramReduceTrackingFingerprintExhaustedFooter, exhausted)));
++            }
++        }
++        items.add(UItem.asShadow(items.isEmpty() ? (org.fluxgram.ui.UiText.pick("没有匹配的设置，请换个关键词", "No matching settings. Try another word.")) : null));
++    }
++
++    private SettingsHub.State read(SettingsRegistry entry) {
++        if (entry.scope == SettingsRegistry.Scope.MODULE) {
++            return NativeMenu.integrated(entry) ? checked(NativeMenu.enabled(getParentActivity(), entry)) : null;
++        }
++        switch (entry) {
++            case HIDE_PREVIEWS: return checked(NativeMenu.hidePreviews(getParentActivity()));
++            case RECALL:
++                return ApplicationLoader.applicationContext instanceof PrivateCopies
++                        ? checked(PrivateRecalls.enabled(currentAccount)) : null;
++            case HIDDEN_ACCOUNTS:
++                if (!HiddenAccountHelper.shouldShowSettingsEntry(currentAccount)) return null;
++                int hidden = 0;
++                for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++                    if (HiddenAccountHelper.isAccountHidden(a)) hidden++;
+                 }
+-            }
+-            String value = hiddenCount > 0 ? Integer.toString(hiddenCount) : LocaleController.getString(R.string.IllgramUiPasswordOff);
+-            items.add(UItem.asButton(ID_HIDDEN_ACCOUNTS, R.drawable.msg2_secret, LocaleController.getString(R.string.HiddenAccounts), value));
+-            items.add(UItem.asShadow(null));
+-        }
+-        if (HiddenAccountHelper.getVisibleAccountsCount() > 1) {
+-            items.add(UItem.asButton(ID_ACCOUNT_ORDER, R.drawable.tabs_reorder, LocaleController.getString(R.string.MercurygramAccountOrder)));
+-            items.add(UItem.asShadow(null));
+-        }
+-
+-        // With several accounts logged in, state the default scope once; rows
+-        // backed by global SharedConfig carry their own "all accounts" label.
+-        if (MgSettingsScope.multiAccount()) {
+-            items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramScopeDefaultFooter)));
+-        }
+-
+-        items.add(UItem.asHeader(LocaleController.getString(R.string.MercurygramSettingsGeneral)));
+-        items.add(UItem.asCheck(ID_HIDE_CHAT_KEYBOARD, LocaleController.getString(R.string.HideChatKeyboard))
+-                .setChecked(getUserConfig().mg.hideChatKeyboard));
+-        items.add(UItem.asCheck(ID_HIDE_ALL_TAB, LocaleController.getString(R.string.HideAllTab))
+-                .setChecked(getUserConfig().mg.hideAllTab));
+-        items.add(UItem.asButton(ID_DEFAULT_FOLDER, LocaleController.getString(R.string.MercurygramDefaultFolder), defaultFolderLabel()));
+-        items.add(UItem.asCheck(ID_HIDE_STORIES, LocaleController.getString(R.string.MercurygramHideStories))
+-                .setChecked(getUserConfig().mg.hideStories));
+-        // Mercurygram: hide premium upsell promo (opt-in, UI-only, no gate removed)
+-        items.add(UItem.asCheck(ID_HIDE_PREMIUM_PROMO, LocaleController.getString(R.string.MercurygramHidePremiumPromo))
+-                .setChecked(getUserConfig().mg.hidePremiumPromo));
+-        items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramHidePremiumPromoAbout)));
+-        items.add(MgSettingsScope.globalCheck(ID_USE_SYSTEM_FONT, LocaleController.getString(R.string.MercurygramUseSystemFont))
+-                .setChecked(SharedConfig.useSystemFont));
+-        items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramUseSystemFontAbout)));
+-
+-        items.add(UItem.asCheck(ID_SHOW_CHAR_COUNTER, LocaleController.getString(R.string.MercurygramShowCharCounter))
+-                .setChecked(getUserConfig().mg.showCharCounter));
+-        items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramShowCharCounterAbout)));
+-
+-        items.add(UItem.asButton(ID_EMOJI_PACK,
+-                LocaleController.getString(R.string.MercurygramEmojiTitle),
+-                emojiPackShortLabel()));
+-        items.add(UItem.asShadow(MgSettingsScope.withAllAccountsNote(
+-                LocaleController.getString(R.string.MercurygramEmojiRowAbout))));
+-
+-        items.add(UItem.asCheck(ID_DELETE_FOR_ALL_DEFAULT,
+-                        LocaleController.getString(R.string.MercurygramDeleteForAllByDefault))
+-                .setChecked(getUserConfig().mg.deleteForAllByDefault));
+-        items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramDeleteForAllByDefaultAbout)));
+-
+-        if (MgMessageHistory.hasLegacyFile()) {
+-            items.add(UItem.asButton(ID_CLEAR_SAVED_HISTORY, LocaleController.getString(R.string.MercurygramClearSavedHistory), ""));
+-        }
+-
+-        items.add(UItem.asHeader(LocaleController.getString(R.string.MercurygramSettingsMedia)));
+-        items.add(UItem.asCheck(ID_REAR_ROUND_VIDEOS, LocaleController.getString(R.string.RearRoundVideos))
+-                .setChecked(getUserConfig().mg.rearRoundCamera));
+-        items.add(MgSettingsScope.globalCheck(ID_INAPP_CAMERA, LocaleController.getString(R.string.MercurygramInAppCamera))
+-                .setChecked(SharedConfig.inappCamera));
+-        if (!SharedConfig.inappCamera) {
+-            items.add(MgSettingsScope.globalCheck(ID_HIDE_CAMERA_TILE, LocaleController.getString(R.string.MercurygramHideCameraTile))
+-                    .setChecked(SharedConfig.mg_hideCameraTile));
+-        }
+-        items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramInAppCameraAbout)));
+-        items.add(UItem.asCheck(ID_DISABLE_LIVE_PHOTOS, LocaleController.getString(R.string.MercurygramDisableLivePhotos))
+-                .setChecked(getUserConfig().mg.disableLivePhotosByDefault));
+-        items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramDisableLivePhotosAbout)));
+-        items.add(MgSettingsScope.globalCheck(ID_DISABLE_PROXIMITY_SENSOR, LocaleController.getString(R.string.MercurygramDisableProximitySensor))
+-                .setChecked(SharedConfig.mg_disableProximitySensor));
+-        items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramDisableProximitySensorAbout)));
+-
+-        items.add(UItem.asHeader(LocaleController.getString(R.string.MercurygramSettingsPrivacy)));
+-        items.add(MgSettingsScope.globalCheck(ID_REDUCE_TRACKING_FINGERPRINT,
+-                        LocaleController.getString(R.string.MercurygramReduceTrackingFingerprint))
+-                .setChecked(SharedConfig.reduceTrackingFingerprint));
+-        String reduceAbout = LocaleController.getString(R.string.MercurygramReduceTrackingFingerprintAbout);
+-        // If any active account got force-disabled out of reduced mode by the
+-        // ladder-exhaustion path (native onReducedTempKeyExhausted), call it
+-        // out so the user can see the toggle is "on" while specific accounts
+-        // are actually running standard 24h temp keys.
+-        String exhaustedNames = collectExhaustedAccountNames();
+-        if (SharedConfig.reduceTrackingFingerprint && exhaustedNames != null) {
+-            reduceAbout = reduceAbout + "\n\n" + LocaleController.formatString(
+-                    "MercurygramReduceTrackingFingerprintExhaustedFooter",
+-                    R.string.MercurygramReduceTrackingFingerprintExhaustedFooter,
+-                    exhaustedNames);
+-        }
+-        items.add(UItem.asShadow(reduceAbout));
+-
+-        // Tor lives on its own screen so the proxy list can reach it too
+-        // (that screen is available before login, where Settings is not).
+-        if (!it.belloworld.mercurygram.tor.MgTorClient.isFdroidPreS()) {
+-            items.add(UItem.asButton(ID_TOR_SETTINGS,
+-                    LocaleController.getString(R.string.MercurygramTor),
+-                    LocaleController.getString(SharedConfig.mg_useTor
+-                            ? R.string.IllgramUiNotificationsOn : R.string.IllgramUiNotificationsOff)));
+-            items.add(UItem.asShadow(MgSettingsScope.withAllAccountsNote(
+-                    LocaleController.getString(R.string.MercurygramTorAbout))));
+-        }
+-
+-        items.add(UItem.asCheck(ID_DISABLE_GLOBAL_SEARCH,
+-                        LocaleController.getString(R.string.MercurygramDisableGlobalSearch))
+-                .setChecked(getUserConfig().mg.disableGlobalSearch));
+-        items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramDisableGlobalSearchAbout)));
+-
+-        items.add(UItem.asCheck(ID_DISABLE_AI_EDITOR,
+-                        LocaleController.getString(R.string.MercurygramDisableAiEditor))
+-                .setChecked(getUserConfig().mg.disableAiEditor));
+-        items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramDisableAiEditorAbout)));
+-
+-        items.add(UItem.asCheck(ID_DISABLE_AI_SUMMARY,
+-                        LocaleController.getString(R.string.MercurygramDisableAiSummary))
+-                .setChecked(getUserConfig().mg.disableAiSummary));
+-        items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramDisableAiSummaryAbout)));
+-
+-        items.add(UItem.asCheck(ID_DISABLE_INSTANT_VIEW,
+-                        LocaleController.getString(R.string.MercurygramDisableInstantView))
+-                .setChecked(getUserConfig().mg.disableInstantView));
+-        items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramDisableInstantViewAbout)));
+-
+-        items.add(UItem.asCheck(ID_DISABLE_LINK_PREVIEWS,
+-                        LocaleController.getString(R.string.MercurygramDisableLinkPreviews))
+-                .setChecked(getUserConfig().mg.disableLinkPreviews));
+-        items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramDisableLinkPreviewsAbout)));
+-
+-        items.add(UItem.asCheck(ID_STRIP_TRACKING_PARAMS,
+-                        LocaleController.getString(R.string.MercurygramStripTrackingParams))
+-                .setChecked(getUserConfig().mg.stripTrackingParams));
+-        items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramStripTrackingParamsAbout)));
+-
+-        items.add(UItem.asCheck(ID_DISABLE_CLOUD_DRAFTS,
+-                        LocaleController.getString(R.string.MercurygramDisableCloudDrafts))
+-                .setChecked(getUserConfig().mg.disableCloudDrafts));
+-        items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramDisableCloudDraftsAbout)));
+-
+-        items.add(UItem.asCheck(ID_CONFIRM_INTERNAL_LINKS,
+-                        LocaleController.getString(R.string.MercurygramConfirmInternalLinks))
+-                .setChecked(getUserConfig().mg.confirmInternalLinks));
+-        items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramConfirmInternalLinksAbout)));
+-
+-        items.add(UItem.asCheck(ID_PREFER_SECRET_CHATS,
+-                        LocaleController.getString(R.string.MercurygramPreferSecretChats))
+-                .setChecked(getUserConfig().mg.preferSecretChats));
+-        items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramPreferSecretChatsAbout)));
+-
+-        items.add(UItem.asCheck(ID_SECRET_CHAT_ACCESSIBILITY,
+-                        LocaleController.getString(R.string.MercurygramSecretChatAccessibility))
+-                .setChecked(getUserConfig().mg.secretChatAccessibility));
+-        items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramSecretChatAccessibilityAbout)));
+-
+-        boolean vaultUnlocked = MgVault.isUnlocked(currentAccount);
+-        items.add(UItem.asButton(ID_VAULT, LocaleController.getString(R.string.MercurygramVault),
+-                LocaleController.getString(vaultUnlocked ? R.string.MercurygramVaultUnlocked
+-                        : MgVault.channelId(currentAccount) != 0 ? R.string.MercurygramVaultLocked
+-                        : R.string.MercurygramVaultNone)));
+-        if (vaultUnlocked) {
+-            items.add(UItem.asButton(ID_VAULT_LOCK, LocaleController.getString(R.string.MercurygramVaultLock)));
+-        }
+-        items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramVaultAbout)));
+-
+-        items.add(UItem.asButton(ID_TRANSLATION,
+-                LocaleController.getString(R.string.MercurygramTranslationSettings),
+-                translationModeShortLabel()));
+-        items.add(UItem.asShadow(MgSettingsScope.withAllAccountsNote(
+-                LocaleController.getString(R.string.MercurygramTranslationRowAbout))));
+-
+-        items.add(UItem.asButton(ID_TRANSCRIPTION,
+-                LocaleController.getString(R.string.MercurygramTranscriptionTitle),
+-                transcriptionShortLabel()));
+-        items.add(UItem.asShadow(MgSettingsScope.withAllAccountsNote(
+-                LocaleController.getString(R.string.MercurygramTranscriptionEnableInfo))));
+-
+-        if (MgUpdateChecker.canSelfInstall()) {
+-            items.add(UItem.asHeader(LocaleController.getString(R.string.MercurygramSettingsUpdates)));
+-            items.add(MgSettingsScope.globalCheck(ID_DISABLE_AUTO_UPDATE, LocaleController.getString(R.string.MercurygramDisableAutoUpdate))
+-                    .setChecked(SharedConfig.disableAutoUpdate));
+-            items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramDisableAutoUpdateAbout)));
+-
+-            // Hidden on the .beta package — that channel already follows
+-            // /releases unconditionally, so the toggle would be meaningless.
+-            if (!MgUpdateChecker.isBetaChannel()) {
+-                items.add(MgSettingsScope.globalCheck(ID_ACCEPT_PRERELEASES,
+-                                LocaleController.getString(R.string.MercurygramAcceptPreReleaseUpdates))
+-                        .setChecked(SharedConfig.acceptPreReleaseUpdates));
+-                items.add(UItem.asShadow(LocaleController.getString(R.string.MercurygramAcceptPreReleaseUpdatesAbout)));
+-            }
+-
+-            String checkSubtitle = SharedConfig.mgLastUpdateCheckTime > 0
+-                    ? LocaleController.formatString("MercurygramCheckForUpdatesLastChecked",
+-                            R.string.MercurygramCheckForUpdatesLastChecked,
+-                            LocaleController.formatDateTime(SharedConfig.mgLastUpdateCheckTime / 1000, true))
+-                    : LocaleController.getString(R.string.MercurygramCheckForUpdatesNever);
+-            items.add(UItem.asButton(ID_CHECK_FOR_UPDATES_NOW,
+-                    LocaleController.getString(R.string.MercurygramCheckForUpdatesNow), checkSubtitle));
+-            items.add(UItem.asShadow(null));
+-        }
+-
+-        items.add(UItem.asHeader(LocaleController.getString(R.string.MercurygramSettingsNotifications)));
+-        CharSequence pushValue;
+-        if (SharedConfig.disableUnifiedPush) {
+-            pushValue = LocaleController.getString(R.string.IllgramUiNotificationsOff);
+-        } else {
+-            String distributor = UnifiedPush.getAckDistributor(ApplicationLoader.applicationContext);
+-            if (distributor == null) {
+-                distributor = UnifiedPush.getSavedDistributor(ApplicationLoader.applicationContext);
+-            }
+-            pushValue = distributor != null
+-                    ? MgEmbeddedFcmDistributor.label(distributor)
+-                    : LocaleController.getString(R.string.NotSet);
+-        }
+-        items.add(UItem.asButton(ID_UNIFIED_PUSH, LocaleController.getString(R.string.MercurygramUnifiedPush), pushValue));
+-        items.add(UItem.asShadow(null));
+-    }
+-
+-    @Override
+-    protected void onClick(UItem item, View view, int position, float x, float y) {
+-        switch (item.id) {
+-            case ID_HIDDEN_ACCOUNTS:
++                return value(hidden > 0 ? Integer.toString(hidden) : LocaleController.getString(R.string.IllgramUiPasswordOff));
++            case ACCOUNT_ORDER: return HiddenAccountHelper.getVisibleAccountsCount() > 1 ? action() : null;
++            case DEFAULT_FOLDER: return value(defaultFolderLabel());
++            case EMOJI_PACK: return value(emojiPackShortLabel());
++            case CLEAR_SAVED_HISTORY: return MgMessageHistory.hasLegacyFile() ? action() : null;
++            case TOR_SETTINGS:
++                return it.belloworld.mercurygram.tor.MgTorClient.isFdroidPreS() ? null
++                        : value(LocaleController.getString(SharedConfig.mg_useTor ? R.string.IllgramUiNotificationsOn : R.string.IllgramUiNotificationsOff));
++            case VAULT:
++                return value(LocaleController.getString(MgVault.isUnlocked(currentAccount) ? R.string.MercurygramVaultUnlocked
++                        : MgVault.channelId(currentAccount) != 0 ? R.string.MercurygramVaultLocked : R.string.MercurygramVaultNone));
++            case VAULT_LOCK: return MgVault.isUnlocked(currentAccount) ? action() : null;
++            case TRANSLATION: return value(translationModeShortLabel());
++            case TRANSCRIPTION: return value(transcriptionShortLabel());
++            case UNIFIED_PUSH: return value(pushValue());
++            case VERSION: return value(MgUpdateChecker.currentInstallVersion());
++            case USE_SYSTEM_FONT: return checked(SharedConfig.useSystemFont);
++            case INAPP_CAMERA: return checked(SharedConfig.inappCamera);
++            case HIDE_CAMERA_TILE: return SharedConfig.inappCamera ? null : checked(SharedConfig.mg_hideCameraTile);
++            case DISABLE_PROXIMITY_SENSOR: return checked(SharedConfig.mg_disableProximitySensor);
++            case REDUCE_TRACKING_FINGERPRINT: return checked(SharedConfig.reduceTrackingFingerprint);
++            case HIDE_CHAT_KEYBOARD: return checked(getUserConfig().mg.hideChatKeyboard);
++            case SHOW_CHAR_COUNTER: return checked(getUserConfig().mg.showCharCounter);
++            case HIDE_ALL_TAB: return checked(getUserConfig().mg.hideAllTab);
++            case HIDE_STORIES: return checked(getUserConfig().mg.hideStories);
++            case HIDE_PREMIUM_PROMO: return checked(getUserConfig().mg.hidePremiumPromo);
++            case DELETE_FOR_ALL_DEFAULT: return checked(getUserConfig().mg.deleteForAllByDefault);
++            case REAR_ROUND_VIDEOS: return checked(getUserConfig().mg.rearRoundCamera);
++            case DISABLE_LIVE_PHOTOS: return checked(getUserConfig().mg.disableLivePhotosByDefault);
++            case DISABLE_GLOBAL_SEARCH: return checked(getUserConfig().mg.disableGlobalSearch);
++            case DISABLE_AI_EDITOR: return checked(getUserConfig().mg.disableAiEditor);
++            case DISABLE_AI_SUMMARY: return checked(getUserConfig().mg.disableAiSummary);
++            case DISABLE_INSTANT_VIEW: return checked(getUserConfig().mg.disableInstantView);
++            case DISABLE_LINK_PREVIEWS: return checked(getUserConfig().mg.disableLinkPreviews);
++            case STRIP_TRACKING_PARAMS: return checked(getUserConfig().mg.stripTrackingParams);
++            case DISABLE_CLOUD_DRAFTS: return checked(getUserConfig().mg.disableCloudDrafts);
++            case CONFIRM_INTERNAL_LINKS: return checked(getUserConfig().mg.confirmInternalLinks);
++            case PREFER_SECRET_CHATS: return checked(getUserConfig().mg.preferSecretChats);
++            case SECRET_CHAT_ACCESSIBILITY: return checked(getUserConfig().mg.secretChatAccessibility);
++            case INBOX: case SEARCH: case REPORT: case TODO: case ACCOUNTS:
++            case PERMISSIONS: case BACKGROUND: return action();
++            case DRAFTS: return NativeMenu.enabled(getParentActivity(), SettingsRegistry.REVIEW) ? action() : null;
++            case ARCHIVE: return NativeMenu.enabled(getParentActivity(), SettingsRegistry.LOCAL_EXPORT) ? action() : null;
++            default: return null;
++        }
++    }
++
++    private CharSequence pushValue() {
++        if (SharedConfig.disableUnifiedPush) return LocaleController.getString(R.string.IllgramUiNotificationsOff);
++        String distributor = UnifiedPush.getAckDistributor(ApplicationLoader.applicationContext);
++        if (distributor == null) distributor = UnifiedPush.getSavedDistributor(ApplicationLoader.applicationContext);
++        return distributor != null ? MgEmbeddedFcmDistributor.label(distributor) : LocaleController.getString(R.string.NotSet);
++    }
++
++    private void onClick(UItem item, View view, int position, float x, float y) {
++        if (!(item.object instanceof SettingsRegistry) || !sameOwner(getParentActivity()) || getVisibleDialog() != null) return;
++        SettingsRegistry entry = (SettingsRegistry) item.object;
++        if (read(entry) == null) return;
++        if (NativeMenu.integrated(entry)) {
++            NativeMenu.toggle(getParentActivity(), entry);
++            refreshList();
++            return;
++        }
++        switch (entry) {
++            case RECALL:
++                if (allowPrivateCopies()) ((PrivateCopies) ApplicationLoader.applicationContext).openPrivateCopies(this);
++                break;
++            case INBOX: case SEARCH: case REPORT: case TODO: case ARCHIVE: case ACCOUNTS:
++            case PERMISSIONS: case BACKGROUND:
++                openSection(getParentActivity(), NativeMenu.Target.valueOf(entry.name()));
++                break;
++            case DRAFTS:
++                openSection(getParentActivity(), NativeMenu.Target.REVIEW);
++                break;
++            case HIDDEN_ACCOUNTS:
+                 presentFragment(new HiddenAccountsActivity());
+                 break;
+-            case ID_ACCOUNT_ORDER:
++            case ACCOUNT_ORDER:
+                 presentFragment(new MgAccountOrderActivity());
+                 break;
+-            case ID_VAULT:
++            case VAULT:
+                 MgVaultDialogs.openOrSetUp(this);
+                 break;
+-            case ID_VAULT_LOCK:
++            case VAULT_LOCK:
+                 MgVault.lock(currentAccount);
+                 refreshList();
+                 break;
+-            case ID_HIDE_CHAT_KEYBOARD:
++            case HIDE_CHAT_KEYBOARD:
+                 getUserConfig().mg.hideChatKeyboard = !getUserConfig().mg.hideChatKeyboard;
+                 getUserConfig().saveConfig(false);
+                 refreshList();
+                 break;
+-            case ID_SHOW_CHAR_COUNTER:
++            case SHOW_CHAR_COUNTER:
+                 getUserConfig().mg.showCharCounter = !getUserConfig().mg.showCharCounter;
+                 getUserConfig().saveConfig(false);
+                 refreshList();
+                 break;
+-            case ID_HIDE_ALL_TAB:
++            case HIDE_ALL_TAB:
+                 getUserConfig().mg.hideAllTab = !getUserConfig().mg.hideAllTab;
+                 getUserConfig().saveConfig(false);
+                 refreshList();
+                 break;
+-            case ID_DEFAULT_FOLDER:
++            case DEFAULT_FOLDER:
+                 handleDefaultFolderClick();
+                 break;
+-            case ID_USE_SYSTEM_FONT:
++            case USE_SYSTEM_FONT:
+                 SharedConfig.toggleUseSystemFont();
+                 refreshList();
+                 break;
+-            case ID_HIDE_STORIES:
++            case HIDE_STORIES:
+                 getUserConfig().mg.hideStories = !getUserConfig().mg.hideStories;
+                 getUserConfig().saveConfig(false);
+                 refreshList();
+                 break;
+             // Mercurygram: hide premium upsell promo (opt-in, UI-only, no gate removed)
+-            case ID_HIDE_PREMIUM_PROMO:
++            case HIDE_PREMIUM_PROMO:
+                 getUserConfig().mg.hidePremiumPromo = !getUserConfig().mg.hidePremiumPromo;
+                 getUserConfig().saveConfig(false);
+                 refreshList();
+                 break;
+-            case ID_DELETE_FOR_ALL_DEFAULT:
++            case DELETE_FOR_ALL_DEFAULT:
+                 getUserConfig().mg.deleteForAllByDefault = !getUserConfig().mg.deleteForAllByDefault;
+                 getUserConfig().saveConfig(false);
+                 refreshList();
+                 break;
+-            case ID_CLEAR_SAVED_HISTORY:
++            case CLEAR_SAVED_HISTORY:
+                 confirmClearSavedHistory();
+                 break;
+-            case ID_REAR_ROUND_VIDEOS:
++            case REAR_ROUND_VIDEOS:
+                 getUserConfig().mg.rearRoundCamera = !getUserConfig().mg.rearRoundCamera;
+                 getUserConfig().saveConfig(false);
+                 refreshList();
+                 break;
+-            case ID_DISABLE_LIVE_PHOTOS:
++            case DISABLE_LIVE_PHOTOS:
+                 getUserConfig().mg.disableLivePhotosByDefault = !getUserConfig().mg.disableLivePhotosByDefault;
+                 getUserConfig().saveConfig(false);
+                 refreshList();
+                 break;
+-            case ID_DISABLE_PROXIMITY_SENSOR:
++            case DISABLE_PROXIMITY_SENSOR:
+                 SharedConfig.toggleMgDisableProximitySensor();
+                 refreshList();
+                 break;
+-            case ID_INAPP_CAMERA:
++            case INAPP_CAMERA:
+                 SharedConfig.toggleInappCamera();
+                 refreshList();
+                 break;
+-            case ID_HIDE_CAMERA_TILE:
++            case HIDE_CAMERA_TILE:
+                 SharedConfig.toggleMgHideCameraTile();
+                 refreshList();
+                 break;
+-            case ID_DISABLE_AUTO_UPDATE:
+-                SharedConfig.toggleDisableAutoUpdate();
+-                refreshList();
+-                break;
+-            case ID_ACCEPT_PRERELEASES:
+-                handleAcceptPreReleasesClick();
+-                break;
+-            case ID_CHECK_FOR_UPDATES_NOW:
+-                MgUpdateChecker.checkForUpdates(true);
+-                showCheckingForUpdatesToast(getParentActivity());
+-                refreshList();
+-                break;
+-            case ID_UNIFIED_PUSH:
++            case UNIFIED_PUSH:
+                 presentFragment(new MgUnifiedPushSettingsActivity());
+                 break;
+-            case ID_REDUCE_TRACKING_FINGERPRINT:
++            case REDUCE_TRACKING_FINGERPRINT:
+                 handleReduceTrackingFingerprintClick();
+                 break;
+-            case ID_TOR_SETTINGS:
++            case TOR_SETTINGS:
+                 presentFragment(new MgTorSettingsActivity());
+                 break;
+-            case ID_DISABLE_GLOBAL_SEARCH:
++            case DISABLE_GLOBAL_SEARCH:
+                 getUserConfig().mg.disableGlobalSearch = !getUserConfig().mg.disableGlobalSearch;
+                 getUserConfig().saveConfig(false);
+                 refreshList();
+                 break;
+-            case ID_DISABLE_AI_EDITOR:
++            case DISABLE_AI_EDITOR:
+                 getUserConfig().mg.disableAiEditor = !getUserConfig().mg.disableAiEditor;
+                 getUserConfig().saveConfig(false);
+                 refreshList();
+                 break;
+-            case ID_DISABLE_AI_SUMMARY:
++            case DISABLE_AI_SUMMARY:
+                 getUserConfig().mg.disableAiSummary = !getUserConfig().mg.disableAiSummary;
+                 getUserConfig().saveConfig(false);
+                 refreshList();
+                 break;
+-            case ID_DISABLE_INSTANT_VIEW:
++            case DISABLE_INSTANT_VIEW:
+                 getUserConfig().mg.disableInstantView = !getUserConfig().mg.disableInstantView;
+                 getUserConfig().saveConfig(false);
+                 refreshList();
+                 break;
+-            case ID_DISABLE_LINK_PREVIEWS:
++            case DISABLE_LINK_PREVIEWS:
+                 getUserConfig().mg.disableLinkPreviews = !getUserConfig().mg.disableLinkPreviews;
+                 getUserConfig().saveConfig(false);
+                 refreshList();
+                 break;
+-            case ID_STRIP_TRACKING_PARAMS:
++            case STRIP_TRACKING_PARAMS:
+                 getUserConfig().mg.stripTrackingParams = !getUserConfig().mg.stripTrackingParams;
+                 getUserConfig().saveConfig(false);
+                 refreshList();
+                 break;
+-            case ID_DISABLE_CLOUD_DRAFTS:
++            case DISABLE_CLOUD_DRAFTS:
+                 getUserConfig().mg.disableCloudDrafts = !getUserConfig().mg.disableCloudDrafts;
+                 getUserConfig().saveConfig(false);
+                 refreshList();
+                 break;
+-            case ID_CONFIRM_INTERNAL_LINKS:
++            case CONFIRM_INTERNAL_LINKS:
+                 getUserConfig().mg.confirmInternalLinks = !getUserConfig().mg.confirmInternalLinks;
+                 getUserConfig().saveConfig(false);
+                 refreshList();
+                 break;
+-            case ID_PREFER_SECRET_CHATS:
++            case PREFER_SECRET_CHATS:
+                 getUserConfig().mg.preferSecretChats = !getUserConfig().mg.preferSecretChats;
+                 getUserConfig().saveConfig(false);
+                 refreshList();
+                 break;
+-            case ID_SECRET_CHAT_ACCESSIBILITY:
++            case SECRET_CHAT_ACCESSIBILITY:
+                 getUserConfig().mg.secretChatAccessibility = !getUserConfig().mg.secretChatAccessibility;
+                 getUserConfig().saveConfig(false);
+                 refreshList();
+                 break;
+-            case ID_TRANSCRIPTION:
++            case TRANSCRIPTION:
+                 presentFragment(new MercurygramTranscriptionSettingsActivity());
+                 break;
+-            case ID_TRANSLATION:
++            case TRANSLATION:
+                 presentFragment(new MercurygramTranslationSettingsActivity());
+                 break;
+-            case ID_EMOJI_PACK:
++            case EMOJI_PACK:
+                 presentFragment(new MercurygramEmojiSettingsActivity());
+                 break;
+         }
+@@ -514,72 +426,31 @@
+         }
+     }
+
+-    @Override
+-    protected boolean onLongClick(UItem item, View view, int position, float x, float y) {
+-        return false;
+-    }
+-
+-    @Override
+-    public void onResume() {
++    // 撤回设置在独立串行队列保存，确认完成后再读真实状态。
++    private final PrivateRecalls.Listener recallListener = (slot, peer, ids) -> {
++        if (slot == currentAccount && peer == 0) SettingsActivity.afterRecallWrite(() -> {
++            if (!isPaused() && listView != null && listView.isAttachedToWindow()) refreshList();
++        });
++    };
++
++    @Override public void onResume() {
+         super.onResume();
+-        // The Translation row's subtitle reflects mg_translateMode, which the
+-        // user can change in the sub-screen. Refresh on return so the new
+-        // engine label shows immediately instead of after a full reopen.
++        PrivateRecalls.observe(recallListener);
+         refreshList();
+     }
+
++    @Override public void onPause() {
++        PrivateRecalls.detach(recallListener);
++        super.onPause();
++    }
++
++    @Override public void onFragmentDestroy() {
++        PrivateRecalls.detach(recallListener);
++        super.onFragmentDestroy();
++    }
++
+     private void refreshList() {
+-        if (listView != null && listView.adapter != null) {
+-            listView.adapter.update(true);
+-        }
+-    }
+-
+-    private void showCheckingForUpdatesToast(Context context) {
+-        Toast.makeText(context,
+-                LocaleController.getString(R.string.MercurygramCheckForUpdatesToast),
+-                Toast.LENGTH_SHORT).show();
+-    }
+-
+-    private void handleAcceptPreReleasesClick() {
+-        // Post-stable betas (X.Y.Z.W.K) share MG_VC with X.Y.Z.W and can be
+-        // rolled back; toggling off triggers the download of that stable.
+-        if (SharedConfig.acceptPreReleaseUpdates) {
+-            MgUpdateChecker.setPreReleaseOptIn(false);
+-            // Fetching the stable is a network round trip, so the toast is the
+-            // only immediate feedback -- and only when a rollback really
+-            // started: a stable or a pre-stable X.Y.Z.0.K has none to return
+-            // to, and the unchecked row is the whole outcome there.
+-            if (MgUpdateChecker.checkForDowngradeToStable()) {
+-                showCheckingForUpdatesToast(getParentActivity());
+-            }
+-            refreshList();
+-            return;
+-        }
+-        Context context = getParentActivity();
+-        if (context == null) {
+-            return;
+-        }
+-        AlertDialog dialog = new AlertDialog.Builder(context)
+-                .setTitle(LocaleController.getString(R.string.MercurygramAcceptPreReleaseUpdatesWarningTitle))
+-                .setMessage(LocaleController.getString(R.string.MercurygramAcceptPreReleaseUpdatesWarningMessage))
+-                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
+-                .setPositiveButton(LocaleController.getString(R.string.MercurygramAcceptPreReleaseUpdatesEnable),
+-                        (d, which) -> {
+-                            MgUpdateChecker.setPreReleaseOptIn(true);
+-                            // Opting in is only meaningful once a pre-release is
+-                            // actually offered, and the periodic check is up to an
+-                            // hour away (never, with auto-update off), so force one
+-                            // now -- same forced call the "check now" row makes.
+-                            MgUpdateChecker.checkForUpdates(true);
+-                            showCheckingForUpdatesToast(context);
+-                            refreshList();
+-                        })
+-                .create();
+-        showDialog(dialog);
+-        TextView positive = (TextView) dialog.getButton(DialogInterface.BUTTON_POSITIVE);
+-        if (positive != null) {
+-            positive.setTextColor(getThemedColor(Theme.key_text_RedBold));
+-        }
++        if (listView != null) listView.adapter.update(true);
+     }
+
+     private String defaultFolderLabel() {
+@@ -663,6 +534,7 @@
+                             // user with a result from a prior cycle. Native
+                             // ladder state is already cleared by the toggle's
+                             // setReducedTempKeyMode(false→true) path.
++                            if (!sameOwner(context)) return;
+                             clearReducedTrackingExhaustedFlags();
+                             SharedConfig.toggleReduceTrackingFingerprint();
+                             refreshList();
+@@ -704,6 +576,7 @@
+                 .setMessage(LocaleController.getString(R.string.MercurygramClearSavedHistoryConfirm))
+                 .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
+                 .setPositiveButton(LocaleController.getString(R.string.IllgramUiDelete), (dialog, which) -> {
++                    if (!sameOwner(context)) return;
+                     MgMessageHistory.getInstance().clearAll();
+                     refreshList();
+                 })

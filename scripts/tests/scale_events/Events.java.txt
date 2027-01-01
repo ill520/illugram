@@ -1,0 +1,331 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// 测试时将真实宿主方法插入下方占位处，全部输入为合成数据。
+import java.io.*;
+import java.nio.file.Files;
+import java.util.*;
+
+class Events {
+    public static void main(String[] args) throws Exception {
+        switch (args[0]) {
+            case "history": case "stickers": imports(args[0].equals("history")); break;
+            case "music": music(); break;
+            default: ImageLoader.instance.download(args[0]);
+        }
+    }
+
+    static void imports(boolean history) {
+        SendMessagesHelper a = SendMessagesHelper.getInstance(0);
+        a.stickers = true;
+        ImportingService service = new ImportingService();
+        service.onStartCommand(null, 0, 1);
+        UserConfig.MAX_ACCOUNT_COUNT = 200;
+        SendMessagesHelper b = SendMessagesHelper.getInstance(199);
+        b.history = history;
+        b.stickers = !history;
+        service.onStartCommand(null, 0, 2);
+        service.onStartCommand(null, 0, 3);
+        a.stickers = false;
+        NotificationCenter.getInstance(0).emit(NotificationCenter.stickersImportProgressChanged);
+        assert !service.stopped : "后启动的导入未完成，服务提前退出";
+        b.history = b.stickers = false;
+        NotificationCenter.getInstance(199).emit(history ?
+                NotificationCenter.historyImportProgressChanged : NotificationCenter.stickersImportProgressChanged);
+        assert service.stopped : "新增账号导入完成后服务未退出";
+        UserConfig.MAX_ACCOUNT_COUNT = 1;
+        service.onDestroy();
+        NotificationCenter.checkReleased();
+        assert SendMessagesHelper.Instance.size() == 2 : "导入服务创建了无关账号";
+        UserConfig.MAX_ACCOUNT_COUNT = 200;
+        b.history = true;
+        ImportingService again = new ImportingService();
+        again.onStartCommand(null, 0, 4);
+        assert !again.stopped;
+        b.history = false;
+        NotificationCenter.getInstance(199).emit(NotificationCenter.historyImportProgressChanged);
+        assert again.stopped;
+        again.onDestroy();
+        NotificationCenter.checkReleased();
+    }
+
+    static void music() {
+        MusicPlayerService service = new MusicPlayerService();
+        service.onCreate();
+        service.onStartCommand(null, 0, 1);
+        NotificationCenter.getInstance(0).emit(NotificationCenter.messagePlayingDidSeek, 1, 0.5f);
+        assert service.progress == 5000;
+        UserConfig.MAX_ACCOUNT_COUNT = 200;
+        MediaController.playing = new MessageObject(199);
+        NotificationCenter.getInstance(0).emit(NotificationCenter.messagePlayingDidSeek, 1, 0.2f);
+        assert service.progress == 5000 : "切歌后新启动指令到达前，旧账号覆盖进度";
+        service.onStartCommand(null, 0, 2);
+        service.onStartCommand(null, 0, 3);
+        NotificationCenter.getInstance(199).emit(NotificationCenter.messagePlayingDidSeek, 2, 0.9f);
+        assert service.progress == 9000 : "新增账号收不到播放进度";
+        NotificationCenter.getInstance(0).emit(NotificationCenter.messagePlayingDidSeek, 1, 0.2f);
+        assert service.progress == 9000 : "旧账号进度覆盖了当前账号";
+        UserConfig.MAX_ACCOUNT_COUNT = 1;
+        service.onDestroy();
+        NotificationCenter.checkReleased();
+    }
+}
+
+class ImageLoader {
+    static final ImageLoader instance = new ImageLoader();
+    static ImageLoader getInstance() { return instance; }
+    static String getHttpUrlExtension(String url, String fallback) { return "jpg"; }
+    static final String URL = "https://example.invalid/a.jpg";
+    static File cached(int account, String name) { return /* 缓存查询 */; }
+    Float progress(int account) { return /* 指定账号进度 */; }
+    static final List<HttpFileTask> running = new ArrayList<>();
+    final Map<String, long[]> fileProgresses = new HashMap<>();
+    static void track(Object task) { running.add((HttpFileTask)task); }
+    // 下载调度
+
+    HttpFileTask load(int slot) {
+        loadHttpFile(URL, "file", slot);
+        return running.get(running.size() - 1);
+    }
+
+    File partial(HttpFileTask task) throws IOException {
+        return task.prepare(task.finalFile, "." + task.ext);
+    }
+
+    void finish(HttpFileTask task, String content) throws IOException {
+        Files.writeString(partial(task).toPath(), content);
+        task.onPostExecute(true);
+    }
+
+    void download(String scenario) throws Exception {
+        HttpFileTask a = load(0);
+        assert load(0) == a && running.size() == 1 : "同账号重复请求未合并";
+        SendMessagesHelper b = SendMessagesHelper.getInstance(199);
+        NotificationCenter first = NotificationCenter.getInstance(0);
+        NotificationCenter second = NotificationCenter.getInstance(199);
+        if (scenario.equals("parallel")) {
+            String name = Utilities.MD5(URL) + ".jpg";
+            File old = new File(".", name);
+            Files.writeString(old.toPath(), "legacy");
+            assert cached(199, name).equals(old);
+            HttpFileTask other = load(199);
+            assert running.size() == 2 : "同网址第二账号未启动";
+            assert !partial(a).equals(partial(other)) : "临时文件冲突";
+            finish(other, "B");
+            finish(a, "A");
+            assert first.loaded().equals("A") && second.loaded().equals("B") : "完成文件串号";
+            assert Files.readString(cached(199, name).toPath()).equals("B");
+            assert Files.readString(old.toPath()).equals("legacy");
+        } else if (scenario.equals("queue")) {
+            HttpFileTask other = load(199);
+            a.reportProgress(1, 4);
+            other.reportProgress(3, 4);
+            assert getFileProgress(URL) == 0.25f : "第二账号进度覆盖第一账号";
+            assert progress(199) == 0.75f : "显示账号与选中账号不同时进度串号";
+            load(201);
+            assert running.size() == 2 && httpFileLoadTasks.size() == 1 : "第三个任务未正确排队";
+            SendMessagesHelper.getInstance(201).cancel(URL);
+            UserConfig.selectedAccount = 199;
+            assert getFileProgress(URL) == 0.75f;
+            b.cancel(URL);
+            other.onCancelled();
+            other.reportProgress(4, 4);
+            assert getFileProgress(URL) == null : "取消后残留进度";
+            finish(a, "A");
+            assert running.size() == 2 && currentHttpFileLoadTasksCount == 0;
+            assert first.events.equals(List.of(NotificationCenter.fileLoadProgressChanged, NotificationCenter.httpFileDidLoad));
+            assert second.events.equals(List.of(NotificationCenter.fileLoadProgressChanged));
+        } else if (scenario.equals("cancel")) {
+            load(199);
+            b.cancel(URL);
+            assert !a.cancelled : "第二账号取消了第一账号的下载";
+            finish(a, "A");
+            assert first.loaded().equals("A") && second.events.isEmpty();
+        } else if (scenario.equals("resend")) {
+            SendMessagesHelper.getInstance(0).cancel(URL);
+            HttpFileTask replacement = load(0);
+            a.onCancelled();
+            assert first.events.isEmpty() : "取消回调被误报为下载成功";
+            assert load(0) == replacement : "迟到回调删除了重发任务";
+            finish(replacement, "new");
+            assert first.loaded().equals("new");
+        } else if (scenario.equals("switch")) {
+            HttpFileTask other = load(199);
+            File stale = partial(a);
+            a.onPostExecute(false);
+            assert !stale.exists() && AndroidUtilities.pending.size() == 1;
+            a.ticket.cancel();
+            AndroidUtilities.pending.remove(0).run();
+            assert running.size() == 2 && !isLoadingHttpFile(URL, 0);
+            assert isLoadingHttpFile(URL, 199) && other.current();
+            finish(other, "B");
+            assert first.events.equals(List.of(NotificationCenter.httpFileDidFailedLoad));
+            assert second.loaded().equals("B");
+        } else if (scenario.equals("retry")) {
+            a.onPostExecute(false);
+            b.cancel(URL);
+            assert AndroidUtilities.pending.size() == 1 : "其他账号取消了重试";
+            AndroidUtilities.pending.remove(0).run();
+            HttpFileTask retry = running.get(1);
+            assert retry.currentAccount == 0;
+            SendMessagesHelper.getInstance(0).cancel(URL);
+            assert retry.cancelled : "运行中重试没有被取消";
+            retry.onCancelled();
+            HttpFileTask other = load(199);
+            other.onPostExecute(false);
+            Runnable late = AndroidUtilities.pending.get(0);
+            b.cancel(URL);
+            assert AndroidUtilities.pending.isEmpty();
+            HttpFileTask replacement = load(199);
+            late.run();
+            assert running.size() == 4 : "已取消的重试又入队";
+            replacement.canRetry = false;
+            replacement.onPostExecute(false);
+            assert second.events.equals(List.of(NotificationCenter.httpFileDidFailedLoad)) && first.events.isEmpty();
+        } else {
+            throw new AssertionError(scenario);
+        }
+        assert retryHttpsTasks.isEmpty() && httpFileLoadTasksByKeys.isEmpty() && httpFileLoadTasks.isEmpty();
+    }
+}
+
+class SendMessagesHelper {
+    static class Slots extends HashMap<Integer, SendMessagesHelper> {
+        Iterable<SendMessagesHelper> allocated() { return values(); }
+    }
+    static final Slots Instance = new Slots();
+    static SendMessagesHelper getInstance(int slot) { return Instance.computeIfAbsent(slot, SendMessagesHelper::new); }
+    final int currentAccount;
+    SendMessagesHelper(int slot) { currentAccount = slot; }
+    boolean history, stickers;
+    boolean isImportingHistory() { return history; }
+    boolean isImportingStickers() { return stickers; }
+    // 已创建账号
+    static File completed(Object... args) {
+        String path = (String) args[0];
+        // 完成文件
+        return cacheFile;
+    }
+    void cancel(String key) {
+        // 发送取消
+    }
+}
+
+class NotificationCenter {
+    interface NotificationCenterDelegate { void didReceivedNotification(int id, int account, Object... args); }
+    static final int historyImportProgressChanged = 1, stickersImportProgressChanged = 2,
+            messagePlayingPlayStateChanged = 3, messagePlayingDidSeek = 4, httpFileDidLoad = 5,
+            httpFileDidFailedLoad = 6, fileLoaded = 7, fileLoadProgressChanged = 8;
+    static final Map<Integer, NotificationCenter> centers = new HashMap<>();
+    static NotificationCenter getInstance(int slot) { return centers.computeIfAbsent(slot, NotificationCenter::new); }
+    static void checkReleased() {
+        assert centers.size() == 2 : "创建了无关事件中心";
+        for (NotificationCenter center : centers.values()) assert center.listeners.isEmpty() : "服务销毁后仍保留订阅";
+    }
+    final int slot;
+    NotificationCenter(int slot) { this.slot = slot; }
+    final Map<Integer, NotificationCenterDelegate> listeners = new HashMap<>();
+    final List<Integer> events = new ArrayList<>();
+    String file;
+    void addObserver(NotificationCenterDelegate listener, int type) {
+        assert listeners.put(type, listener) == null : "重复订阅";
+    }
+    void removeObserver(NotificationCenterDelegate listener, int type) {
+        assert listeners.remove(type) == listener : "移除未注册的监听";
+    }
+    void emit(int type, Object... args) {
+        if (listeners.containsKey(type)) listeners.get(type).didReceivedNotification(type, slot, args);
+    }
+    void postNotificationName(int type, Object... args) {
+        events.add(type);
+        assert args[0].equals(ImageLoader.URL);
+        if (type == httpFileDidLoad) file = SendMessagesHelper.completed(args).toString();
+    }
+    String loaded() throws IOException {
+        assert events.equals(List.of(httpFileDidLoad)) : "完成事件次数错误";
+        return Files.readString(new File(file).toPath());
+    }
+}
+
+// 这里只驱动队列，真实线路切换和断流在 WebRouteHostTest 验证。
+class WebRoute {
+    static Ticket capture(int slot) { return new Ticket(); }
+    static class Ticket {
+        boolean valid = true;
+        boolean current() { return valid; }
+        void cancel() { valid = false; }
+    }
+}
+class AsyncTask<A, B, C> {
+    static final Object THREAD_POOL_EXECUTOR = null;
+    boolean cancelled;
+    void cancel(boolean interrupt) { cancelled = true; }
+    boolean isCancelled() { return cancelled; }
+    protected void onPostExecute(C result) {}
+    protected void onCancelled() {}
+    void executeOnExecutor(Object executor, Object... args) { ImageLoader.track(this); }
+}
+class AndroidUtilities {
+    static final List<Runnable> pending = new ArrayList<>();
+    static void runOnUIThread(Runnable task) { task.run(); }
+    static void runOnUIThread(Runnable task, long ms) { pending.add(task); }
+    static void cancelRunOnUIThread(Runnable task) { pending.remove(task); }
+}
+class FileLoader {
+    static int MEDIA_DIR_CACHE = 1;
+    static File getDirectory(int type) { return new File("."); }
+}
+class Utilities {
+    static final Utilities stageQueue = new Utilities();
+    void postRunnable(Runnable r) { r.run(); }
+    static String MD5(String value) { return Integer.toString(value.hashCode()); }
+}
+class SystemClock { static long elapsedRealtime() { return 100; } }
+class UserConfig {
+    static int MAX_ACCOUNT_COUNT = 1, selectedAccount = 0;
+    static boolean isAccountSlotInUse(int a) { return a == 0 || a == 199; }
+}
+
+// 导入服务
+
+class MusicPlayerService extends Service implements NotificationCenter.NotificationCenterDelegate {
+    AudioManager audioManager;
+    RemoteControlClient remoteControlClient;
+    long progress;
+    String loadingFilePath;
+    void createNotification(MessageObject message, boolean force) {}
+    void updatePlaybackState(long value) { progress = value; }
+    // 播放服务
+
+class MediaController {
+    static MessageObject playing = new MessageObject(0);
+    static MediaController getInstance() { return new MediaController(); }
+    MessageObject getPlayingMessageObject() { return playing; }
+    boolean isMessagePaused() { return false; }
+    void cleanupPlayer(boolean a, boolean b) {}
+}
+class MessageObject {
+    int currentAccount, audioPlayerDuration = 10;
+    MessageObject(int slot) { currentAccount = slot; }
+}
+class Service {
+    static int START_STICKY, START_NOT_STICKY, AUDIO_SERVICE;
+    boolean stopped;
+    void stopSelf() { stopped = true; }
+    void onDestroy() {}
+    void onTimeout(int startId, int fgsType) {}
+    void stopForeground(boolean remove) {}
+    String getPackageName() { return ""; }
+    Object getSystemService(int service) { return null; }
+}
+class AudioManager {}
+class RemoteControlClient {
+    static int PLAYSTATE_PAUSED, PLAYSTATE_PLAYING;
+    void setPlaybackState(int state, long progress, float speed) {}
+}
+class Build { static class VERSION { static int SDK_INT; } }
+class Intent { String getAction() { return ""; } }
+class IBinder {}
+class BuildVars { static boolean LOGS_ENABLED; }
+class FileLog {
+    static void d(String message) {}
+    static void e(String message) { throw new AssertionError(message); }
+}

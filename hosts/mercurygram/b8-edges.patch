@@ -1,0 +1,39 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
+@@ -20890,9 +20890,17 @@
+         }
+     }
+
++    // illgram 2026-12-30. Adapted from NextAlone/Nagram 1b847be656c35aec4c0d62387be7eeaa8b1c755d,
++    // PhotoViewer.java:21142-21162. Copyright Nikolai Kudashov, 2013-2018. GPL-2.0-or-later.
++    private boolean illgramKeepPhoto() {
++        return !isCurrentVideo && !centerImageIsVideo && !centerImageIsLivePhoto && photoViewerWebView == null
++                && (currentMessageObject == null || currentMessageObject.isPhoto() && !currentMessageObject.isSponsored())
++                && IllgramFeatures.on("edges") && !AndroidUtilities.isAccessibilityScreenReaderEnabled();
++    }
++
+     @Override
+     public boolean onDown(MotionEvent e) {
+-        if (!doubleTap && checkImageView.getVisibility() != View.VISIBLE && !drawPressedDrawable[0] && !drawPressedDrawable[1]) {
++        if (!doubleTap && checkImageView.getVisibility() != View.VISIBLE && !drawPressedDrawable[0] && !drawPressedDrawable[1] && !illgramKeepPhoto()) {
+             float x = e.getX();
+             int side = Math.min(135, containerView.getMeasuredWidth() / 8);
+             if (x < side) {
+@@ -20912,6 +20920,7 @@
+
+     @Override
+     public boolean canDoubleTap(MotionEvent e) {
++        if (illgramKeepPhoto()) return true;
+         if (checkImageView.getVisibility() != View.VISIBLE && !drawPressedDrawable[0] && !drawPressedDrawable[1]) {
+             float x = e.getX();
+             int side = Math.min(135, containerView.getMeasuredWidth() / 8);
+@@ -21016,7 +21025,7 @@
+         float x = e.getX();
+         float y = e.getY();
+         if (checkImageView.getVisibility() != View.VISIBLE) {
+-            if (SharedConfig.nextMediaTap && sendPhotoType != SELECT_TYPE_STICKER && y > ActionBar.getCurrentActionBarHeight() + AndroidUtilities.statusBarHeight + dp(40)) {
++            if (SharedConfig.nextMediaTap && !illgramKeepPhoto() && sendPhotoType != SELECT_TYPE_STICKER && y > ActionBar.getCurrentActionBarHeight() + AndroidUtilities.statusBarHeight + dp(40)) {
+                 int side = Math.min(135, containerView.getMeasuredWidth() / 8);
+                 if (x < side) {
+                     if (leftImage.hasImageSet()) {

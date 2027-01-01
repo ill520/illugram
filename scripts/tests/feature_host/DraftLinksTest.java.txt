@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+package org.telegram.ui;
+
+import static org.junit.Assert.*;
+
+import android.net.Uri;
+import it.belloworld.mercurygram.MgUrlCleaner;
+import it.belloworld.mercurygram.ModulesHostTest;
+import java.lang.reflect.Method;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import org.telegram.messenger.MediaDataController;
+import org.telegram.messenger.MessageSuggestionParams;
+import org.telegram.messenger.utils.tlutils.AmountUtils;
+import org.telegram.tgnet.TLRPC;
+
+/** 只构造报价对象，调用宿主判重和网址清理函数，不保存草稿或打开网址。 */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34, manifest = Config.NONE, application = android.app.Application.class)
+public class DraftLinksTest {
+    @Before public void setup() {
+        new ModulesHostTest().context();
+    }
+
+    private static TLRPC.SuggestedPost offer(long stars) {
+        return MessageSuggestionParams.of(
+                AmountUtils.Amount.fromDecimal(stars, AmountUtils.Currency.STARS), 0).toTl();
+    }
+
+    private static boolean same(TLRPC.SuggestedPost a, TLRPC.SuggestedPost b) throws Exception {
+        Method compare = MediaDataController.class.getDeclaredMethod(
+                "suggestedPostEquals", TLRPC.SuggestedPost.class, TLRPC.SuggestedPost.class);
+        compare.setAccessible(true);
+        return (Boolean) compare.invoke(null, a, b);
+    }
+
+    @Test public void changedOfferIsDifferent() throws Exception {
+        assertFalse("只修改报价也应保存", same(offer(100), offer(50)));
+        assertFalse("取消报价也应保存", same(offer(100), offer(0)));
+    }
+
+    @Test public void equalOffersAreUnchanged() throws Exception {
+        TLRPC.SuggestedPost first = offer(100), second = offer(100);
+        assertNotSame(first, second);
+        assertNotSame(first.price, second.price);
+        assertTrue("重建相同报价不应触发保存", same(first, second));
+        assertTrue(same(offer(0), offer(0)));
+    }
+
+    @Test public void scheduleAndStatusStillMatter() throws Exception {
+        TLRPC.SuggestedPost original = offer(100), edited = offer(100);
+        assertTrue(same(null, null));
+        assertFalse(same(original, null));
+        edited.schedule_date = 123;
+        assertFalse(same(original, edited));
+        edited.schedule_date = 0;
+        edited.accepted = true;
+        assertFalse(same(original, edited));
+        edited.accepted = false;
+        edited.rejected = true;
+        assertFalse(same(original, edited));
+    }
+
+    private static void checkQuery(String domain, String key, boolean drop) {
+        String base = "https://" + domain + "/books?";
+        String filter = key + "=android&";
+        String tail = "sort=date&q=a+b%2Bc#part";
+        Uri original = Uri.parse(base + filter + "utm_source=demo&" + tail);
+        assertEquals(domain, base + (drop ? "" : filter) + tail, MgUrlCleaner.stripTracking(original).toString());
+    }
+
+    @Test public void unrelatedDomainsKeepTheirFilters() {
+        checkQuery("amazon.example.org", "tag", false);
+        checkQuery("books.amazon.co.uk.example.org", "tag", false);
+        checkQuery("shop.google.example.org", "ved", false);
+        checkQuery("ebay.example.org", "_from", false);
+        checkQuery("notamazon.com", "tag", false);
+    }
+
+    @Test public void siteAndSubdomainsStillRemoveTracking() {
+        checkQuery("amazon.com", "tag", true);
+        checkQuery("www.amazon.co.uk", "tag", true);
+        checkQuery("www.google.de", "ved", true);
+        checkQuery("ebay.com.au", "_from", true);
+    }
+
+    @Test public void noTrackingLeavesOriginalUriIntact() {
+        Uri original = Uri.parse("https://example.org/books?tag=android&sort=date#part");
+        assertSame(original, MgUrlCleaner.stripTracking(original));
+    }
+}

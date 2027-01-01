@@ -1,0 +1,461 @@
+diff --git a/TMessagesProj/build.gradle b/TMessagesProj/build.gradle
+index d671696..abec33c 100644
+--- a/TMessagesProj/build.gradle
++++ b/TMessagesProj/build.gradle
+@@ -72,7 +72,8 @@ dependencies {
+     compileOnly 'org.checkerframework:checker-qual:2.5.2'
+     compileOnly 'org.checkerframework:checker-compat-qual:2.5.0'
+ 
+-    implementation 'com.googlecode.mp4parser:isoparser:1.0.6'
++    // Fluxgram 2026-12-26. Keep ISO parsing in Java without the AspectJ runtime.
++    implementation project(':TMessagesProj_Modules:fluxmp4')
+     implementation 'com.stripe:stripe-android:2.0.2'
+     implementation 'com.google.code.gson:gson:2.11.0'
+     implementation 'com.google.guava:guava:31.1-android'
+@@ -106,7 +107,7 @@ dependencies {
+     // connects leaves the connector's internal event queue stuck for the whole process (no
+     // endpoint, no messages).
+     implementation 'org.unifiedpush.android:connector:3.3.6'
+-    implementation 'org.maplibre.gl:android-sdk:13.8.0'
++    implementation 'org.maplibre.gl:android-sdk-opengl:13.8.0'
+ 
+     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
+ }
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/map/MgMapSnapshot.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/map/MgMapSnapshot.java
+deleted file mode 100644
+index fa8a7af..0000000
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/map/MgMapSnapshot.java
++++ /dev/null
+@@ -1,278 +0,0 @@
+-package it.belloworld.mercurygram.map;
+-
+-import android.content.Context;
+-import android.graphics.Bitmap;
+-import android.graphics.BitmapFactory;
+-import android.graphics.Canvas;
+-
+-import androidx.core.util.Consumer;
+-
+-import org.maplibre.android.MapLibre;
+-import org.maplibre.android.camera.CameraPosition;
+-import org.maplibre.android.geometry.LatLng;
+-import org.maplibre.android.snapshotter.MapSnapshotter;
+-import org.telegram.messenger.AndroidUtilities;
+-import org.telegram.messenger.FileLoader;
+-import org.telegram.messenger.FileLog;
+-import org.telegram.messenger.R;
+-import org.telegram.messenger.Utilities;
+-
+-import java.io.File;
+-import java.io.FileOutputStream;
+-import java.util.ArrayDeque;
+-import java.util.ArrayList;
+-import java.util.HashMap;
+-
+-/**
+- * Renders the static location preview shown in chat bubbles on-device with
+- * MapLibre's {@link MapSnapshotter}, using the same OpenFreeMap vector style as
+- * the interactive map ({@code MapLibreMapsProvider}). No third-party static-map
+- * service is contacted, only {@code tiles.openfreemap.org}. The result is cached
+- * on disk under Telegram's managed media-cache dir (so it is counted and freed by
+- * Settings &gt; Data and Storage and "Clear cache") and in memory so scrolling does
+- * not re-render or re-fetch.
+- *
+- * <p>The bookkeeping maps below are touched only on the UI thread; the only work
+- * pushed to {@link Utilities#globalQueue} is disk I/O, which hops back via
+- * {@link AndroidUtilities#runOnUIThread}. The cross-thread {@link #ready} cache is
+- * a {@link java.util.concurrent.ConcurrentHashMap}.
+- */
+-public final class MgMapSnapshot {
+-
+-    // Same OpenFreeMap style used by MapLibreMapsProvider for the interactive map.
+-    private static final String STYLE_POSITRON = "https://tiles.openfreemap.org/styles/positron";
+-    private static final int ZOOM = 15;
+-    // Cap concurrent native snapshotters so heavy scrolling can't exhaust GL/native memory.
+-    private static final int MAX_CONCURRENT = 2;
+-
+-    /** One in-flight render: the callers waiting on it plus its (nullable) snapshotter. */
+-    private static final class Render {
+-        final ArrayList<Consumer<String>> waiters = new ArrayList<>();
+-        MapSnapshotter snapshotter;
+-    }
+-
+-    // UI-thread only.
+-    private static final HashMap<String, Render> renders = new HashMap<>();
+-    private static final ArrayDeque<Runnable> queue = new ArrayDeque<>();
+-    private static int activeCount = 0;
+-
+-    // Cross-thread memory cache: key -> ready PNG path. Lets repeated binds skip disk I/O entirely.
+-    private static final java.util.concurrent.ConcurrentHashMap<String, String> ready = new java.util.concurrent.ConcurrentHashMap<>();
+-
+-    private static volatile Bitmap pinCache;
+-
+-    private MgMapSnapshot() {
+-    }
+-
+-    /**
+-     * Returns the cached PNG path for the given location, rendering it if needed.
+-     * {@code onReady} is invoked on the UI thread with the file path on success;
+-     * it is not invoked on failure (the caller keeps showing its placeholder).
+-     * Must be called on the UI thread.
+-     */
+-    public static void get(Context context, double lat, double lon, int wPx, int hPx, Consumer<String> onReady) {
+-        if (context == null || onReady == null) {
+-            return;
+-        }
+-        final String key = cacheKey(lat, lon, wPx, hPx);
+-        final String mem = ready.get(key);
+-        if (mem != null) {
+-            onReady.accept(mem);
+-            return;
+-        }
+-        // Join an already in-flight render directly (renders is UI-thread only) to skip a disk hop.
+-        Render r = renders.get(key);
+-        if (r != null) {
+-            r.waiters.add(onReady);
+-            return;
+-        }
+-        final Context app = context.getApplicationContext();
+-        // Move the existence check off the UI thread to avoid scroll jank.
+-        Utilities.globalQueue.postRunnable(() -> {
+-            final File file = cacheFile(key);
+-            if (file.exists() && file.length() > 0) {
+-                final String path = file.getAbsolutePath();
+-                ready.put(key, path);
+-                AndroidUtilities.runOnUIThread(() -> onReady.accept(path));
+-                return;
+-            }
+-            AndroidUtilities.runOnUIThread(() -> enqueueRender(app, lat, lon, wPx, hPx, key, file, onReady));
+-        });
+-    }
+-
+-    private static void enqueueRender(Context app, double lat, double lon, int wPx, int hPx, String key, File file, Consumer<String> onReady) {
+-        Render r = renders.get(key);
+-        if (r != null) {
+-            r.waiters.add(onReady);
+-            return;
+-        }
+-        r = new Render();
+-        r.waiters.add(onReady);
+-        renders.put(key, r);
+-
+-        Runnable starter = () -> doStart(app, lat, lon, wPx, hPx, key, file);
+-        if (activeCount >= MAX_CONCURRENT) {
+-            queue.add(starter);
+-        } else {
+-            activeCount++;
+-            starter.run();
+-        }
+-    }
+-
+-    private static void doStart(Context app, double lat, double lon, int wPx, int hPx, String key, File file) {
+-        try {
+-            MapLibre.getInstance(app);
+-
+-            float ratio = Math.max(1f, AndroidUtilities.density);
+-            int wDp = Math.max(1, Math.round(wPx / ratio));
+-            int hDp = Math.max(1, Math.round(hPx / ratio));
+-
+-            CameraPosition camera = new CameraPosition.Builder()
+-                    .target(new LatLng(lat, lon))
+-                    .zoom(ZOOM)
+-                    .build();
+-            MapSnapshotter.Options options = new MapSnapshotter.Options(wDp, hDp)
+-                    .withStyle(STYLE_POSITRON)
+-                    .withCameraPosition(camera)
+-                    .withPixelRatio(ratio)
+-                    .withLogo(false)
+-                    .withAttribution(false);
+-
+-            MapSnapshotter snapshotter = new MapSnapshotter(app, options);
+-            Render r = renders.get(key);
+-            if (r != null) {
+-                r.snapshotter = snapshotter;
+-            }
+-            snapshotter.start(
+-                    snapshot -> onSnapshotReady(app, key, file, snapshot.getBitmap()),
+-                    error -> {
+-                        FileLog.e("MgMapSnapshot render failed: " + error);
+-                        finishFailure(key);
+-                    });
+-        } catch (Throwable e) {
+-            FileLog.e(e);
+-            finishFailure(key);
+-        }
+-    }
+-
+-    private static void onSnapshotReady(Context app, String key, File file, Bitmap bitmap) {
+-        releaseSnapshotter(key);
+-        if (bitmap == null) {
+-            finishFailure(key);
+-            return;
+-        }
+-        drawMarker(app, bitmap);
+-        Utilities.globalQueue.postRunnable(() -> {
+-            boolean ok = writePngAtomic(bitmap, file);
+-            try {
+-                bitmap.recycle();
+-            } catch (Throwable ignore) {
+-            }
+-            AndroidUtilities.runOnUIThread(() -> finishSuccess(key, ok ? file.getAbsolutePath() : null));
+-        });
+-    }
+-
+-    private static void finishSuccess(String key, String path) {
+-        Render r = renders.remove(key);
+-        releaseSlot();
+-        if (path == null) {
+-            return;
+-        }
+-        ready.put(key, path);
+-        if (r != null) {
+-            for (int i = 0; i < r.waiters.size(); i++) {
+-                r.waiters.get(i).accept(path);
+-            }
+-        }
+-    }
+-
+-    private static void finishFailure(String key) {
+-        releaseSnapshotter(key);
+-        // Drop the render so a later re-bind can retry (e.g. after network recovers).
+-        renders.remove(key);
+-        releaseSlot();
+-    }
+-
+-    private static void releaseSnapshotter(String key) {
+-        Render r = renders.get(key);
+-        if (r != null && r.snapshotter != null) {
+-            try {
+-                r.snapshotter.cancel();
+-            } catch (Throwable ignore) {
+-            }
+-            r.snapshotter = null;
+-        }
+-    }
+-
+-    private static void releaseSlot() {
+-        if (activeCount > 0) {
+-            activeCount--;
+-        }
+-        if (!queue.isEmpty() && activeCount < MAX_CONCURRENT) {
+-            activeCount++;
+-            queue.poll().run();
+-        }
+-    }
+-
+-    private static void drawMarker(Context context, Bitmap target) {
+-        try {
+-            Bitmap pin = pinCache;
+-            if (pin == null || pin.isRecycled()) {
+-                pin = BitmapFactory.decodeResource(context.getResources(), R.drawable.map_pin);
+-                pinCache = pin;
+-            }
+-            if (pin == null) {
+-                return;
+-            }
+-            Canvas canvas = new Canvas(target);
+-            // Pin tip points down; anchor its bottom-center at the bitmap centre (the camera target).
+-            float x = (target.getWidth() - pin.getWidth()) / 2f;
+-            float y = target.getHeight() / 2f - pin.getHeight();
+-            canvas.drawBitmap(pin, x, y, null);
+-        } catch (Throwable e) {
+-            FileLog.e(e);
+-        }
+-    }
+-
+-    private static boolean writePngAtomic(Bitmap bitmap, File file) {
+-        File tmp = null;
+-        try {
+-            File parent = file.getParentFile();
+-            if (parent != null && !parent.exists()) {
+-                parent.mkdirs();
+-            }
+-            tmp = new File(file.getParentFile(), file.getName() + ".tmp");
+-            try (FileOutputStream out = new FileOutputStream(tmp)) {
+-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+-            }
+-            if (tmp.renameTo(file)) {
+-                return true;
+-            }
+-            tmp.delete();
+-            return false;
+-        } catch (Throwable e) {
+-            FileLog.e(e);
+-            if (tmp != null) {
+-                tmp.delete();
+-            }
+-            return false;
+-        }
+-    }
+-
+-    private static File cacheFile(String key) {
+-        // Flat file in Telegram's managed media-cache dir so it's counted and freed by the
+-        // app's own cache management (not a separate, invisible cache).
+-        return new File(FileLoader.getDirectory(FileLoader.MEDIA_DIR_CACHE), "mgmap_" + key + ".png");
+-    }
+-
+-    private static String cacheKey(double lat, double lon, int wPx, int hPx) {
+-        // Integer microdegrees keep the key stable without per-bind String.format/boxing.
+-        return new StringBuilder(40)
+-                .append(Math.round(lat * 1e6)).append('_')
+-                .append(Math.round(lon * 1e6)).append('_')
+-                .append(ZOOM).append('_')
+-                .append(wPx).append('_')
+-                .append(hPx)
+-                .toString();
+-    }
+-}
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MapLibreMapsProvider.java b/TMessagesProj/src/main/java/org/telegram/messenger/MapLibreMapsProvider.java
+index 37202c4..652b878 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MapLibreMapsProvider.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MapLibreMapsProvider.java
+@@ -145,6 +145,9 @@ public class MapLibreMapsProvider implements IMapsProvider {
+         // Guard: don't forward onCameraIdle until the camera has been intentionally moved.
+         // MapLibre fires onCameraIdle immediately on style load (camera at 0,0), which would
+         // trigger geocoding of "Atlantic Ocean" before the real position is applied.
++        // Fluxgram 2026-12-26. Keep map credits above the Telegram location sheet.
++        private final int[] sourceMargins;
++        private final int[] logoMargins;
+         private boolean hasCameraMoved = false;
+         private Runnable onCameraIdleListener;
+         private Runnable onCameraMoveListener;
+@@ -159,6 +162,13 @@ public class MapLibreMapsProvider implements IMapsProvider {
+         MapLibreMapImpl(MapView mapView, MapLibreMap mapLibreMap) {
+             this.mapView = mapView;
+             this.mapLibreMap = mapLibreMap;
++            org.maplibre.android.maps.UiSettings controls = mapLibreMap.getUiSettings();
++            controls.setAttributionEnabled(true);
++            controls.setLogoEnabled(true);
++            sourceMargins = new int[] {controls.getAttributionMarginLeft(), controls.getAttributionMarginTop(),
++                    controls.getAttributionMarginRight(), controls.getAttributionMarginBottom()};
++            logoMargins = new int[] {controls.getLogoMarginLeft(), controls.getLogoMarginTop(),
++                    controls.getLogoMarginRight(), controls.getLogoMarginBottom()};
+             mapLibreMap.addOnCameraIdleListener(() -> {
+                 if (hasCameraMoved && onCameraIdleListener != null) onCameraIdleListener.run();
+             });
+@@ -392,7 +402,16 @@ public class MapLibreMapsProvider implements IMapsProvider {
+         }
+ 
+         @Override
+-        public void setPadding(int left, int top, int right, int bottom) {}
++        public void setPadding(int left, int top, int right, int bottom) {
++            // Input is in physical pixels. Never add to a margin from an earlier layout.
++            org.maplibre.android.maps.UiSettings controls = mapLibreMap.getUiSettings();
++            int l = Math.max(0, left), t = Math.max(0, top);
++            int r = Math.max(0, right), b = Math.max(0, bottom);
++            controls.setAttributionMargins(sourceMargins[0] + l, sourceMargins[1] + t,
++                    sourceMargins[2] + r, sourceMargins[3] + b);
++            controls.setLogoMargins(logoMargins[0] + l, logoMargins[1] + t,
++                    logoMargins[2] + r, logoMargins[3] + b);
++        }
+ 
+         @Override
+         public void setMapStyle(IMapStyleOptions style) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/video/VideoAds.java b/TMessagesProj/src/main/java/org/telegram/messenger/video/VideoAds.java
+index 94da6e2..02d9caf 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/video/VideoAds.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/video/VideoAds.java
+@@ -32,7 +32,7 @@ import android.widget.TextView;
+ import androidx.annotation.NonNull;
+ import androidx.annotation.Nullable;
+ 
+-import org.aspectj.lang.annotation.AdviceName;
++// Fluxgram 2026-12-26. Removed the unused AspectJ annotation import.
+ import org.telegram.messenger.AndroidUtilities;
+ import org.telegram.messenger.ApplicationLoader;
+ import org.telegram.messenger.BuildVars;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
+index fbe0e1e..a99c7d9 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
+@@ -101,7 +101,6 @@ import androidx.core.content.ContextCompat;
+ import androidx.core.graphics.ColorUtils;
+ import androidx.core.math.MathUtils;
+ 
+-import it.belloworld.mercurygram.map.MgMapSnapshot;
+ 
+ import org.telegram.PhoneFormat.PhoneFormat;
+ import org.telegram.messenger.AccountInstance;
+@@ -8950,18 +8949,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+                             photoImage.setImage(ImageLocation.getForWebFile(location.currentWebFile), null, lastLocation, null, location.loadingThumb, messageObject, 0);
+                         }
+                     } else if (location.currentMapProvider == 5) {
+-                        // Mercurygram: render the preview on-device from OpenFreeMap (no third-party static-map service).
+-                        // Reset/show the placeholder synchronously (like every sibling branch) so a recycled
+-                        // cell never keeps a stale map while the async render runs or if it fails.
++                        // Fluxgram 2026-12-26. No uncredited tiles or tile requests on passive bind.
++                        // Keep the local location illustration. Tapping still opens the interactive map.
+                         photoImage.setImage((String) null, null, location.loadingThumb, null, 0);
+-                        final java.lang.ref.WeakReference<ChatMessageCell> cellRef = new java.lang.ref.WeakReference<>(this);
+-                        final MessageObject mapMessageObject = messageObject;
+-                        MgMapSnapshot.get(getContext(), lat, lon, photoWidth, photoHeight, path -> {
+-                            ChatMessageCell cell = cellRef.get();
+-                            if (cell != null && cell.currentMessageObject == mapMessageObject && cell.location != null && cell.location.currentMapProvider == 5) {
+-                                cell.photoImage.setImage(path, null, cell.location.loadingThumb, null, 0);
+-                            }
+-                        });
+                     } else {
+                         if (location.currentMapProvider == 3 || location.currentMapProvider == 4) {
+                             ImageLoader.getInstance().addTestWebFile(location.currentUrl, location.currentWebFile);
+diff --git a/TMessagesProj_Modules/fluxmp4/build.gradle b/TMessagesProj_Modules/fluxmp4/build.gradle
+new file mode 100644
+index 0000000..6f73115
+--- /dev/null
++++ b/TMessagesProj_Modules/fluxmp4/build.gradle
+@@ -0,0 +1,43 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Source-only media adapter. Android SDK is a compile-time stub. No AspectJ runtime.
++import java.security.MessageDigest
++apply plugin: 'java-library'
++
++def sdk = System.getenv('ANDROID_HOME') ?: System.getenv('ANDROID_SDK_ROOT')
++if (!sdk) throw new GradleException('Set ANDROID_HOME for the Android compile-time API')
++def platform = new File(sdk, 'platforms/android-36/android.jar')
++if (!platform.isFile()) throw new GradleException('Missing Android platform 36')
++
++def archive = file('isoparser-1.0.6.src.zip')
++def generated = layout.buildDirectory.dir('source')
++def expandSources = tasks.register('expandIsoSources', Sync) {
++    inputs.file(archive)
++    from(zipTree(archive))
++    into(generated)
++    doFirst {
++        def sha = MessageDigest.getInstance('SHA-256').digest(archive.bytes).encodeHex().toString()
++        if (sha != 'ea8acc906cc5db7442faee7a2013ade3c928bfd8b4d8bf6b05ec1a9f51152f40') {
++            throw new GradleException('Unexpected isoparser source archive')
++        }
++    }
++}
++
++java {
++    sourceCompatibility = JavaVersion.VERSION_1_8
++    targetCompatibility = JavaVersion.VERSION_1_8
++}
++dependencies { compileOnly files(platform) }
++sourceSets {
++    main.java.srcDir(generated.map { it.dir('java') })
++    main.resources.srcDir(generated.map { it.dir('resources') })
++}
++tasks.named('compileJava') {
++    dependsOn expandSources
++    options.encoding = 'UTF-8'
++    options.compilerArgs.addAll(['-proc:none', '-Xlint:-options'])
++}
++tasks.named('processResources') { dependsOn expandSources }
++tasks.named('jar') {
++    preserveFileTimestamps = false
++    reproducibleFileOrder = true
++}
+diff --git a/settings.gradle b/settings.gradle
+index b8884af..53ed7cb 100644
+--- a/settings.gradle
++++ b/settings.gradle
+@@ -23,6 +23,8 @@ include ':TMessagesProj_AppTests'
+ include ':TMessagesProj_PluginTor'
+ // Third-party modules, kept in TMessagesProj_Modules (media3 is an included build there, below).
+ include ':TMessagesProj_Modules:webrtc'
++// Fluxgram 2026-12-26. Android subset built from the bundled source archive, without AspectJ.
++include ':TMessagesProj_Modules:fluxmp4'
+ 
+ // TMessagesProj depends on the jlatexmath project, which lives in the
+ // TMessagesProj_Modules/jlatexmath submodule. Settings are evaluated before

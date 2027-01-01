@@ -1,0 +1,9 @@
+<resources>
+  <style name="Diagnostic" parent="android:style/Theme.Material.Light.NoActionBar">
+    <item name="android:fontFamily">sans</item>
+    <item name="android:colorAccent">#126699</item>
+    <item name="android:colorPrimary">#2277AB</item>
+    <item name="android:statusBarColor">#206C9C</item>
+    <item name="android:windowBackground">#EEF3F7</item>
+  </style>
+</resources>

@@ -1,0 +1,116 @@
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgChatGhostController.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgChatGhostController.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgChatGhostController.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgChatGhostController.java
+@@ -21,4 +21,5 @@
+ import org.telegram.ui.ChatActivity;
+ import org.telegram.ui.PrivateRecalls;
++import org.telegram.ui.RecallMedia;
+
+ /** The host deletes its own messages normally. This controller draws detached local text only. */
+@@ -109,5 +110,9 @@
+             accepted = true;
+         }
+-        if (accepted) PrivateRecalls.observe(this);
++        boolean media = ((PrivateRecalls.RemoteIds) ids).hasMedia(host.getCurrentAccount(), host.getDialogId());
++        if (accepted || media) PrivateRecalls.observe(this);
++        // The IO callback may already have fired while the native message was still present.
++        // Re-check committed rows after native removal, including the first batch after opt-in.
++        if (media) AndroidUtilities.runOnUIThread(this::prime);
+         return accepted;
+     }
+@@ -200,8 +205,11 @@
+         if (destroyed || host.getCurrentAccount() != UserConfig.selectedAccount || host.isPaused()
+                 || host.getChatMode() != ChatActivity.MODE_DEFAULT || host.isThreadChat() || host.isTopic
+-                || item == null || item.getDialogId() != host.getDialogId()
++                || item == null || item.messageOwner == null || item.currentAccount != host.getCurrentAccount()
++                || item.getDialogId() != host.getDialogId()
+                 || host.mgMessagesDict0().get(item.getId()) != item) return false;
+         if (item.mgDeletedGhost)
+-            return item.illgramRecallKind == 0 && available() && PrivateRecalls.editsEnabled(host.getCurrentAccount());
++            return (item.illgramRecallKind == 0 || item.illgramRecallKind == org.fluxgram.ui.RecallAttachment.PHOTO)
++                    && !item.scheduled && !item.isRestrictedMessage && item.mgVaultText == null
++                    && available() && PrivateRecalls.editsEnabled(host.getCurrentAccount());
+         return PrivateRecalls.editCandidate(host.getCurrentAccount(), host.getDialogId(), item);
+     }
+@@ -237,17 +245,49 @@
+
+     public void confirmRemove(MessageObject item) {
+-        if (!available() || item == null || !item.mgDeletedGhost || host.isPaused()
+-                || host.getParentActivity() == null || host.getVisibleDialog() != null) return;
+         int slot = host.getCurrentAccount();
+         long peer = host.getDialogId();
++        boolean media = item != null && (item.illgramRecallKind == org.fluxgram.ui.RecallAttachment.PHOTO
++                || item.illgramRecallKind == org.fluxgram.ui.RecallAttachment.FILE);
++        if (!available() || item == null || !item.mgDeletedGhost || host.isPaused()
++                || host.getParentActivity() == null || host.getVisibleDialog() != null) {
++            RecallMedia.openFailed(host, slot, peer, media);
++            return;
++        }
+         int id = item.getId();
+-        AlertDialog prompt = new AlertDialog(host.getParentActivity(), AlertDialog.ALERT_TYPE_MESSAGE);
++        boolean[] save = {false};
++        AlertDialog.Builder builder = new AlertDialog.Builder(host.getParentActivity());
++        if (media) {
++            builder.setItems(new CharSequence[]{UiText.pick("保存到手机", "Save to device")}, (d, index) -> {
++                if (index != 0 || host.getVisibleDialog() != d || !((AlertDialog) d).isShowing()
++                        || !available() || host.isPaused() || host.getCurrentAccount() != slot
++                        || host.getDialogId() != peer || host.mgMessagesDict0().get(id) != item) {
++                    RecallMedia.saveFailed(host, slot, peer);
++                    return;
++                }
++                save[0] = true;
++                d.dismiss();
++            });
++        }
++        AlertDialog prompt = builder.create();
+         prompt.setTitle(UiText.pick("清除这条本机副本？", "Clear this local copy?"));
+         prompt.setMessage(UiText.pick("这条消息的本机副本和编辑记录将无法恢复。", "The local copy of this message and its edit history will be permanently deleted."));
+-        if (canShowHistory(item)) prompt.setNeutralButton(UiText.pick("编辑记录", "Edit history"), (d, which) -> {
+-            if (host.getVisibleDialog() != d || !d.isShowing()) return;
+-            d.dismiss();
+-            AndroidUtilities.runOnUIThread(() -> showHistory(item));
+-        });
++        if (media) {
++            prompt.setTitle(item.illgramRecallKind == org.fluxgram.ui.RecallAttachment.PHOTO ? UiText.pick("照片 · 本机副本", "Photo · Local copy") : UiText.pick("文件 · 本机副本", "File · Local copy"));
++            prompt.setMessage(UiText.pick("可在本机预览。清除后将无法恢复。", "You can preview this copy on this device. Deleting it is permanent."));
++        }
++        // 按钮会自动关闭弹窗。仅记录这次选择，等退场动画和宿主的关闭回调都结束。
++        boolean[] open = {false};
++        if (media || canShowHistory(item)) {
++            prompt.setNeutralButton(media ? UiText.pick("预览", "Preview") : UiText.pick("编辑记录", "Edit history"), (d, which) -> {
++                if (host.getVisibleDialog() != d || !d.isShowing() || !available() || host.isPaused()
++                        || host.getCurrentAccount() != slot || host.getDialogId() != peer
++                        || host.mgMessagesDict0().get(id) != item) {
++                    RecallMedia.openFailed(host, slot, peer, media);
++                    return;
++                }
++                open[0] = true;
++                d.dismiss();
++            });
++        }
+         prompt.setNegativeButton(UiText.pick("取消", "Cancel"), null);
+         prompt.setPositiveButton(UiText.pick("清除副本", "Clear copies"), (d, which) -> {
+@@ -257,5 +297,22 @@
+             PrivateRecalls.remove(slot, peer, java.util.Collections.singleton(id));
+         });
+-        host.showDialog(prompt);
++        if (host.showDialog(prompt, dismissed -> {
++            if (!open[0] && !save[0]) return;
++            boolean export = save[0];
++            save[0] = false;
++            open[0] = false;
++            AndroidUtilities.runOnUIThread(() -> {
++                if (!available() || host.isPaused() || host.getVisibleDialog() != null
++                        || host.getCurrentAccount() != slot || host.getDialogId() != peer
++                        || host.mgMessagesDict0().get(id) != item || !item.mgDeletedGhost) {
++                    if (export) RecallMedia.saveFailed(host, slot, peer);
++                    else RecallMedia.openFailed(host, slot, peer, media);
++                    return;
++                }
++                if (export) RecallMedia.confirmSave(host, item);
++                else if (media) RecallMedia.preview(host, item);
++                else showHistory(item);
++            });
++        }) == null) RecallMedia.openFailed(host, slot, peer, media);
+     }
+ }

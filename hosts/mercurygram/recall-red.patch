@@ -1,0 +1,42 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
+index 9634e57..ccdb283 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
+@@ -1678,4 +1678,11 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+     public int signWidth;
+     CharSequence currentTimeString;
++    // illgram 2027-01-01：只改字色，沿用时间行在当前帧的透明度。
++    private static final CharacterStyle RECALL_RED = new CharacterStyle() {
++        @Override
++        public void updateDrawState(TextPaint paint) {
++            paint.setColor(Color.argb(paint.getAlpha(), 255, 0, 0));
++        }
++    };
+     boolean drawTime = true;
+     boolean forceNotDrawTime;
+@@ -15886,7 +15893,8 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+         }
+         timeString = timeString(currentMessageObject, messageObject, edited, currentMessagesGroup != null ? currentMessagesGroup.getMaxEditDate() : messageObject.messageOwner.edit_date);
++        String recallPrefix = null;
+         if (currentMessageObject.mgDeletedGhost && currentMessageObject.illgramRecallTime > 0) {
+-            // Modified by illgram on 2026-12-30. Measure the suffix with the native edited-time label.
+-            timeString += UiText.pick(" （已撤回 ", " (deleted ") + android.text.format.DateFormat.format("HH:mm", currentMessageObject.illgramRecallTime) + UiText.pick("）", ")");
++            recallPrefix = UiText.pick(" （已撤回 ", " (deleted ");
++            timeString += recallPrefix + android.text.format.DateFormat.format("HH:mm", currentMessageObject.illgramRecallTime) + UiText.pick("）", ")");
+         } else if (currentMessageObject.mgDeletedGhost) {
+             timeString = getString(R.string.MercurygramSavedMessagesDeleted) + " · " + timeString;
+@@ -15906,4 +15914,14 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+             currentTimeString = timeString;
+         }
++        // 署名此时尚未拼入，避免给作者名里的同名文字上色。
++        if (recallPrefix != null) {
++            int start = currentTimeString.toString().lastIndexOf(recallPrefix);
++            if (start >= 0) {
++                SpannableString styled = new SpannableString(currentTimeString);
++                // 两种语言都跳过开头的空格和左括号，末尾空格也保留原色。
++                styled.setSpan(RECALL_RED, start + 2, start + recallPrefix.length() - 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
++                currentTimeString = styled;
++            }
++        }
+         if (currentMessageObject.isStakedDice()) {
+             currentTimeString = TextUtils.concat("💎", StarsIntroActivity.formatTON(currentMessageObject.getStakedDiceAmount()), "  ", currentTimeString);

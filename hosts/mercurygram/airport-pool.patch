@@ -1,0 +1,2822 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/voip/CallRouteConsent.java b/TMessagesProj/src/main/java/org/telegram/messenger/voip/CallRouteConsent.java
+index 65821d9..c8cbb38 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/voip/CallRouteConsent.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/voip/CallRouteConsent.java
+@@ -11,6 +11,7 @@ import org.telegram.messenger.LocaleController;
+ import org.telegram.messenger.SharedConfig;
+ import org.telegram.messenger.UserConfig;
+ import org.telegram.tgnet.AccountRoute;
++import org.telegram.tgnet.AirportRoutes;
+ import org.telegram.ui.ActionBar.AlertDialog;
+ import org.telegram.ui.LaunchActivity;
+ import org.telegram.utils.proxy.ProxySettings;
+@@ -25,6 +26,7 @@ public final class CallRouteConsent {
+     private boolean closed;
+ 
+     public static boolean protectedRoute(int account) {
++        if (AirportRoutes.callState(account) != AirportRoutes.CallState.OTHER) return true;
+         if (SharedConfig.mg_useTor) return true;
+         String choice = AccountRoute.choice(account);
+         return AccountRoute.FOLLOW.equals(choice) ? AccountRoute.globalEnabled() : !AccountRoute.DIRECT.equals(choice);
+@@ -38,6 +40,9 @@ public final class CallRouteConsent {
+     /** 供线路变化监听比较，仅存内存。指定代理用已有条目标识，全局代理按宿主方法取摘要。 */
+     public static String routeKey(int account) {
+         String owner = account + "/" + UserConfig.getInstance(account).getClientUserId() + "/";
++        if (AirportRoutes.callState(account) != AirportRoutes.CallState.OTHER) {
++            return owner + "airport/" + AirportRoutes.callGeneration(account);
++        }
+         if (SharedConfig.mg_useTor) return owner + "tor/" + MgTorClient.readyCallPort();
+         String choice = AccountRoute.choice(account);
+         if (AccountRoute.FOLLOW.equals(choice)) {
+@@ -71,22 +76,24 @@ public final class CallRouteConsent {
+     }
+ 
+     // 通知接听先触发服务，再把 Activity 带回前台。超时只取消，不能视为同意。
+-    private void waitForActivity(int account, long userId, boolean group, Runnable retry, Runnable cancel) {
++    private void waitForActivity(int account, long userId, boolean group, Runnable retry, Runnable cancel,
++                                 String airportKey) {
+         long deadline = SystemClock.elapsedRealtime() + 3000;
+         waiting = new Runnable() {
+             @Override
+             public void run() {
+                 if (closed || waiting != this) return;
+                 long remaining = deadline - SystemClock.elapsedRealtime();
+-                if (remaining <= 0 || userId != UserConfig.getInstance(account).getClientUserId()) {
++                if (remaining <= 0 || userId != UserConfig.getInstance(account).getClientUserId()
++                        || airportKey != null && !airportKey.equals(routeKey(account) + "/" + group)) {
+                     waiting = null;
+                     unavailable(cancel);
+                 } else if (foreground() == null) {
+                     AndroidUtilities.runOnUIThread(this, Math.min(150, remaining));
+                 } else {
+                     waiting = null;
+-                    // 等待期间可能换了代理。回到前台后按当前线路重新判断，再决定是否继续。
+-                    if (allow(account, group, retry, cancel)) retry.run();
++                    // 机场通知必须保留发起时的账号与节点会话，不能因换成直连而跳过确认。
++                    if (allow(account, group, retry, cancel, airportKey)) retry.run();
+                 }
+             }
+         };
+@@ -94,12 +101,32 @@ public final class CallRouteConsent {
+     }
+ 
+     public boolean allow(int account, boolean group, Runnable retry, Runnable cancel) {
++        return allow(account, group, retry, cancel, null);
++    }
++
++    private boolean allow(int account, boolean group, Runnable retry, Runnable cancel, String airportKey) {
+         if (closed || waiting != null) return false;
+-        if (pending == null && !requiresConsent(account, group)) {
++        AirportRoutes.CallState state = AirportRoutes.callState(account);
++        boolean airport = state == AirportRoutes.CallState.CONFIRM;
++        long session = airport ? AirportRoutes.callGeneration(account) : 0;
++        if (state == AirportRoutes.CallState.WAIT || airport && session == 0 || airportKey != null && !airport) {
++            approved = null;
++            if (pending != null) requested = null;
++            else unavailable(cancel);
++            return false;
++        }
++        if (pending == null && !airport && !requiresConsent(account, group)
++                && AirportRoutes.callState(account) == AirportRoutes.CallState.OTHER) {
+             approved = null;
+             return true;
+         }
+         String key = routeKey(account) + "/" + group;
++        if (airportKey != null && !airportKey.equals(key) || state != AirportRoutes.callState(account)
++                || airport && session != AirportRoutes.callGeneration(account)) {
++            approved = requested = null;
++            if (pending == null) unavailable(cancel);
++            return false;
++        }
+         if (pending != null) {
+             if (!key.equals(requested)) requested = null;
+             return false;
+@@ -109,14 +136,17 @@ public final class CallRouteConsent {
+         long userId = UserConfig.getInstance(account).getClientUserId();
+         LaunchActivity activity = foreground();
+         if (activity == null && userId != 0) {
+-            waitForActivity(account, userId, group, retry, cancel);
++            waitForActivity(account, userId, group, retry, cancel, airport ? key : null);
+             return false;
+         }
+         if (userId == 0) {
+             unavailable(cancel);
+             return false;
+         }
+-        String message = SharedConfig.mg_useTor
++        String message = airport
++                ? text("这次通话不走机场节点，对方或 Telegram 可能看到你的网络地址。",
++                       "This call will not use your subscription node. The other party or Telegram may see your network address.")
++                : SharedConfig.mg_useTor
+                 ? text("这次通话不走 Tor，对方或 Telegram 可能看到你的网络地址。",
+                        "This call will not use Tor. The other party or Telegram may see your network address.")
+                 : text("这次通话不走代理，对方或 Telegram 可能看到你的网络地址。",
+@@ -145,8 +175,14 @@ public final class CallRouteConsent {
+                             unavailable(cancel);
+                             return;
+                         }
++                        if (airport && (!current || session != AirportRoutes.callGeneration(account)
++                                || AirportRoutes.callState(account) != AirportRoutes.CallState.CONFIRM
++                                || !key.equals(routeKey(account) + "/" + group))) {
++                            unavailable(cancel);
++                            return;
++                        }
+                         if (current) approved = key;
+-                        if (allow(account, group, retry, cancel)) retry.run();
++                        if (allow(account, group, retry, cancel, airport ? key : null)) retry.run();
+                     }).create();
+             pending.show();
+             if (pending.isShowing()) return false;
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/voip/VoIPService.java b/TMessagesProj/src/main/java/org/telegram/messenger/voip/VoIPService.java
+index ccfdd75..cc235a8 100755
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/voip/VoIPService.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/voip/VoIPService.java
+@@ -1183,6 +1183,12 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
+ 	private final CallRouteConsent routeConsent = new CallRouteConsent();
+ 	private volatile String activeCallRoute;
+ 	private volatile boolean routeClosed;
++	// 节点重建不会改写偏好。等切线完成后在主线程复核原会话。
++	private final java.util.function.IntConsumer callTransportListener = slot -> {
++		if (slot == currentAccount && activeCallRoute != null && !routeClosed) {
++			AndroidUtilities.runOnUIThread(() -> verifyCallRoute());
++		}
++	};
+ 	private final SharedPreferences.OnSharedPreferenceChangeListener callRouteListener = (prefs, key) -> {
+ 		if (key == null || key.equals("mg_useTor") || key.startsWith("proxy_")
+ 				|| key.equals("illgram.accountRoute." + currentAccount)) verifyCallRoute();
+@@ -4589,6 +4595,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
+ 		releaseRouteStart();
+ 		routeConsent.close();
+ 		getSharedPreferences("mainconfig", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(callRouteListener);
++		org.telegram.tgnet.AccountRoute.removeRouteInvalidationListener(callTransportListener);
+ 		getSharedPreferences("userconfing", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(callRouteListener);
+ 		if (BuildVars.LOGS_ENABLED) {
+ 			FileLog.d("=============== VoIPService STOPPING ===============");
+@@ -5100,6 +5107,7 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
+ 	public void onCreate() {
+ 		super.onCreate();
+ 		getSharedPreferences("mainconfig", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(callRouteListener);
++		org.telegram.tgnet.AccountRoute.addRouteInvalidationListener(callTransportListener);
+ 		getSharedPreferences("userconfing", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(callRouteListener);
+ 		if (BuildVars.LOGS_ENABLED) {
+ 			FileLog.d("=============== VoIPService STARTING ===============");
+diff --git a/TMessagesProj/src/main/java/org/telegram/tgnet/AccountRoute.java b/TMessagesProj/src/main/java/org/telegram/tgnet/AccountRoute.java
+index 19390c6..bb360d8 100644
+--- a/TMessagesProj/src/main/java/org/telegram/tgnet/AccountRoute.java
++++ b/TMessagesProj/src/main/java/org/telegram/tgnet/AccountRoute.java
+@@ -33,6 +33,58 @@ public final class AccountRoute {
+     private static final java.util.Set<Integer> waiting = ConcurrentHashMap.newKeySet();
+     // 页面打开时记录实际入口。读取失败后重选也不能借用其他入口的进度。
+     private static final ConcurrentHashMap<Integer, Boolean> entryTypes = new ConcurrentHashMap<>();
++    private static final class Version {
++        final String fingerprint;
++        final long value = serial.incrementAndGet();
++        Version(String fingerprint) { this.fingerprint = fingerprint; }
++    }
++    private static final java.util.concurrent.atomic.AtomicLong serial = new java.util.concurrent.atomic.AtomicLong();
++    private static final ConcurrentHashMap<Integer, Version> versions = new ConcurrentHashMap<>();
++    private static final java.util.concurrent.CopyOnWriteArrayList<java.util.function.IntConsumer> listeners =
++            new java.util.concurrent.CopyOnWriteArrayList<>();
++
++    public static long routeVersion(int slot) {
++        Version v = versions.get(slot);
++        return slot < 0 || v == null || waiting.contains(slot) || poolHeld(slot) || activationPending(slot) ? 0 : v.value;
++    }
++
++    public static void addRouteInvalidationListener(java.util.function.IntConsumer listener) {
++        if (listener != null) listeners.addIfAbsent(listener);
++    }
++
++    public static void removeRouteInvalidationListener(java.util.function.IntConsumer listener) {
++        listeners.remove(listener);
++    }
++
++    private static void invalidate(int slot) {
++        if (versions.remove(slot) == null) return;
++        for (java.util.function.IntConsumer listener : listeners) {
++            try { listener.accept(slot); }
++            catch (RuntimeException failed) { org.telegram.ui.AirportPoolActivity.notice("wait"); }
++        }
++    }
++
++    static synchronized void invalidatePool(int slot, String key) {
++        if (!SharedConfig.mg_useTor && key.equals(choice(slot))) invalidate(slot);
++    }
++
++    // 先同步撤销旧下载，再写入本槽。JNI 返回前不发布新版本。
++    static synchronized void applyTransport(int slot, ProxySettings p, String address, int port,
++                                           String user, String password, String secret) {
++        String fingerprint = (SharedConfig.mg_useTor ? "tor/" : choice(slot) + "/")
++                + (p == null ? DIRECT : id(p)) + "/" + port;
++        Version old = versions.get(slot);
++        boolean changed = old == null || !old.fingerprint.equals(fingerprint);
++        if (changed) invalidate(slot);
++        try {
++            ConnectionsManager.native_setProxySettings(slot, address, port, user, password, secret);
++        } catch (RuntimeException | Error failed) {
++            invalidate(slot);
++            throw failed;
++        }
++        if (changed && !waiting.contains(slot) && !activationPending(slot)) versions.put(slot, new Version(fingerprint));
++    }
++
+     private static final long LOGIN_LIMIT = 24L * 60 * 60 * 1000;
+     private static final String LOGIN_TOKEN = "illgram_login";
+     private static final Object READ_ERROR = new Object();
+@@ -174,14 +226,20 @@ public final class AccountRoute {
+             if (saved == READ_ERROR || login.token.equals(saved)
+                     && !clearProgress(slot, login.adding, login.token, false)) return false;
+         }
+-        return DevicePrivacy.clearLoggedOut(slot) && save(slot, FOLLOW, true)
+-                && prefs().edit().remove(LOGGED_OUT + slot).commit();
++        String previous = formalChoice(slot);
++        if (!DevicePrivacy.clearLoggedOut(slot) || !save(slot, FOLLOW, true)
++                || !AirportRoutes.guard(slot, false) || !prefs().edit().remove(LOGGED_OUT + slot).commit()) return false;
++        AirportRoutes.release(slot, previous);
++        if (login != null && !java.util.Objects.equals(previous, login.key)) AirportRoutes.release(slot, login.key);
++        return true;
+     }
+ 
+-    private static boolean available(String key) {
++    private static boolean available(int slot, String key) {
+         if (key == null) return false;
+         boolean pinned = mode(key) == LoginPolicy.Choice.PINNED;
+-        if (pinned && lookup(key) == null) return false;
++        boolean pool = AirportRoutes.isPool(key);
++        if (pool && !AirportRoutes.owns(slot, key)) return false;
++        if (pinned && !(pool && SharedConfig.mg_useTor) && lookup(key) == null) return false;
+         LoginPolicy.Route route = preview(LoginPolicy.environment(true, mode(key), false), pinned);
+         if (route == LoginPolicy.Route.TOR) {
+             ProxySettings proxy = ProxySettings.fromSharedPreferences(prefs());
+@@ -212,12 +270,22 @@ public final class AccountRoute {
+             abandonLogin(slot);
+             return false;
+         }
+-        pending.put(slot, login.key);
++        if (!login.key.equals(pending.get(slot))) invalidate(slot);
++        String previous = pending.put(slot, login.key);
+         if (login.token == null) pendingTokens.remove(slot);
+         else pendingTokens.put(slot, login.token);
+-        if (!login.matched || !available(login.key)) return waitForChoice(slot);
++        if (login.matched && !AirportRoutes.guard(slot, AirportRoutes.isPool(login.key))) return waitForChoice(slot);
++        if (login.matched && !login.key.equals(previous)) AirportRoutes.release(slot, previous);
++        if (login.matched && AirportRoutes.isPool(login.key)) {
++            if (SharedConfig.mg_useTor) {
++                if (AirportRoutes.owns(slot, login.key)) AirportRoutes.suspend(slot, login.key);
++                else AirportRoutes.loadOwner(slot, login.key);
++            } else AirportRoutes.start(slot, login.key);
++        }
++        if (!login.matched || !available(slot, login.key)) return waitForChoice(slot);
+         waiting.remove(slot);
+         apply(slot);
++        if (!waiting.contains(slot)) poolHolds.remove(slot);
+         return !waiting.contains(slot);
+     }
+ 
+@@ -324,7 +392,7 @@ public final class AccountRoute {
+     }
+ 
+     private static boolean saveLogin(int slot, String key, boolean random, boolean adding, LoginEdit edit) {
+-        if (slot < 0 || active(slot) || activationPending(slot) || !canReuse(slot) || !available(key)) return false;
++        if (slot < 0 || active(slot) || activationPending(slot) || !canReuse(slot) || !available(slot, key)) return false;
+         Login previous = read(slot);
+         Pairing mismatch = edit == null ? null : edit.mismatch;
+         if (mismatch == null && !paired(slot, adding, previous)) return waitForChoice(slot);
+@@ -346,6 +414,9 @@ public final class AccountRoute {
+         }
+         String token = previous == null || previous.token == null || mismatch != null ? newToken() : previous.token;
+         String fields = started + "|" + (adding ? "1" : "0") + "|" + key + "|" + token;
++        if (previous != null && (poolHeld(slot) || AirportRoutes.isPool(previous.key) || AirportRoutes.isPool(key))) {
++            beginPoolChange(slot);
++        }
+         if (reset) {
+             if (!DevicePrivacy.resetLogin(slot, fields, random)) return waitForChoice(slot);
+             edit.damaged = null;
+@@ -365,6 +436,13 @@ public final class AccountRoute {
+         return true;
+     }
+ 
++    static synchronized void airportReady(int slot, String key) {
++        if (!waiting.contains(slot) || !key.equals(pending.get(slot)) || active(slot)) return;
++        Login login = read(slot);
++        if (login == null || login == UNREADABLE || !key.equals(login.key)) return;
++        if (restore(slot, login)) ConnectionsManager.resumeLoginInit(slot);
++    }
++
+     public static synchronized boolean beginLogin(int slot, boolean adding) {
+         if (slot < 0 || active(slot) || activationPending(slot)) return false;
+         if (!canReuse(slot)) return waitForChoice(slot);
+@@ -404,7 +482,7 @@ public final class AccountRoute {
+             abandonLogin(slot);
+             return false;
+         }
+-        if (!login.matched || !available(login.key)) return waitForChoice(slot);
++        if (!login.matched || !available(slot, login.key)) return waitForChoice(slot);
+         return login.key.equals(pending.get(slot));
+     }
+ 
+@@ -415,6 +493,7 @@ public final class AccountRoute {
+             profileUnavailable(slot);
+             return false;
+         }
++        if (active(slot) && AirportRoutes.isPool(formalChoice(slot))) apply(slot);
+         return canAutoStart(slot);
+     }
+ 
+@@ -430,22 +509,46 @@ public final class AccountRoute {
+             }
+             if (pending.containsKey(slot) || UserConfig.getInstance(slot).pendingLoginToken() != null
+                     || previous != null) return false;
+-            return available(SharedConfig.mg_useTor ? FOLLOW : key);
++            return !poolHeld(slot) && !AirportRoutes.guarded(slot)
++                    && available(slot, SharedConfig.mg_useTor && !AirportRoutes.isPool(key) ? FOLLOW : key);
+         }
+         Login login = read(slot);
+         if (login == null) {
+             return slot == UserConfig.selectedAccount && !pending.containsKey(slot)
+-                    && !orphanedAddition(slot) && paired(slot, false, null) && available(FOLLOW);
++                    && !orphanedAddition(slot) && paired(slot, false, null) && available(slot, FOLLOW);
+         }
+         return login != UNREADABLE && login.matched && !login.expired() && !wrongEntry(slot, login.adding)
+                 && (!login.adding || Boolean.TRUE.equals(entryTypes.get(slot)))
+                 && login.key.equals(pending.get(slot)) && java.util.Objects.equals(login.token, pendingTokens.get(slot))
+-                && paired(slot, login.adding, login) && available(login.key);
++                && paired(slot, login.adding, login) && available(slot, login.key);
++    }
++
++    private static final java.util.Set<Integer> poolHolds = ConcurrentHashMap.newKeySet();
++    private static final ConcurrentHashMap<Integer, Object> dispatch = new ConcurrentHashMap<>();
++
++    static Object dispatchLock(int slot) {
++        return dispatch.computeIfAbsent(slot, ignored -> new Object());
++    }
++
++    public static boolean poolHeld(int slot) {
++        return poolHolds.contains(slot);
+     }
+ 
+-    // 常规已登录请求不加锁、不读取登录环境。
++    // 只与同槽最后一次 JNI 入队互斥，持久化和请求回调均在这把锁之外。
++    private static void beginPoolChange(int slot) {
++        invalidate(slot);
++        synchronized (dispatchLock(slot)) {
++            poolHolds.add(slot);
++            waiting.add(slot);
++            block(slot);
++        }
++        AirportRoutes.invalidateConsent(slot);
++    }
++
++    // 常规已登录请求的初筛不读取登录环境。
+     static boolean allowRequest(int slot) {
+-        return !waiting.contains(slot) && !activationPending(slot) && (!pending.containsKey(slot) || loginReady(slot));
++        return !poolHeld(slot) && !waiting.contains(slot) && !activationPending(slot) && !AirportRoutes.waitingForMatch(slot)
++                && (!pending.containsKey(slot) || loginReady(slot));
+     }
+ 
+     static boolean waiting(int slot) {
+@@ -553,15 +656,24 @@ public final class AccountRoute {
+         // 单条记录损坏时，只在入口明确时清理。整表读不出则保留原文件。
+         if (owner == null && raw != null) owner = entryTypes.get(slot);
+         if (owner == null && raw != null && orphanedAddition(slot)) owner = true;
++        invalidate(slot);
+         waiting.add(slot);
+         editPeriods.remove(slot);
+         pendingTokens.remove(slot);
+-        if (pending.remove(slot) != null) block(slot);
++        String key = pending.remove(slot);
++        if (key != null) {
++            block(slot);
++            AirportRoutes.suspend(slot, key);
++        }
+         if (owner != null && (login != UNREADABLE || raw != null)) {
+             Object expected = mismatch != null ? mismatch.progress
+                     : raw != null ? DevicePrivacy.loginToken(slot) : login.token;
+             if (clearProgress(slot, owner, expected, mismatch == null)
+                     && DevicePrivacy.updateLogin(slot, null, false, false)) {
++                if (!AirportRoutes.guard(slot, false)) org.telegram.ui.AirportPoolActivity.notice("storage");
++                AirportRoutes.release(slot, key);
++                if (login != null && !java.util.Objects.equals(key, login.key)) AirportRoutes.release(slot, login.key);
++                poolHolds.remove(slot);
+                 entryTypes.remove(slot);
+                 pairingWait.remove(slot);
+                 return;
+@@ -606,8 +718,23 @@ public final class AccountRoute {
+         }
+     }
+ 
++    // 正式键尚未成功写入的登录记录不能回落到旧线路。只认可已有的机场登录标识。
++    private static String incompletePool(int slot) {
++        if (!AirportRoutes.guarded(slot) || !active(slot)) return null;
++        Login login = read(slot);
++        return login != null && login != UNREADABLE && AirportRoutes.isPool(login.key) ? login.key : "airport.wait";
++    }
++
++    static synchronized boolean keepPoolBinding(int slot, String key) {
++        String formal = formalChoice(slot);
++        if (formal == null || key.equals(pending.get(slot)) || key.equals(formal)) return true;
++        Login login = read(slot);
++        return login == UNREADABLE || login != null && key.equals(login.key);
++    }
++
+     public static String choice(int slot) {
+         String login = pending.get(slot);
++        if (login == null) login = incompletePool(slot);
+         if (login != null) return login;
+         String saved = formalChoice(slot);
+         if (saved == null) return "unavailable";
+@@ -651,6 +778,7 @@ public final class AccountRoute {
+     }
+ 
+     public static ProxySettings lookup(String key) {
++        if (AirportRoutes.isPool(key)) return AirportRoutes.lookup(key);
+         SharedConfig.loadProxyList();
+         for (SharedConfig.ProxyInfo item : SharedConfig.proxyList) {
+             if (!item.mgInternal && usable(item.settings) && id(item.settings).equals(key)) return item.settings;
+@@ -658,6 +786,10 @@ public final class AccountRoute {
+         return null;
+     }
+ 
++    public static boolean selectChecked(int slot, String key, boolean login) {
++        return trySelect(slot, key, login);
++    }
++
+     public static void select(int slot, String key, boolean login) {
+         trySelect(slot, key, login);
+     }
+@@ -668,7 +800,12 @@ public final class AccountRoute {
+             if (!active(slot)) waitForChoice(slot);
+             return false;
+         }
+-        if (slot < 0 || !available(key)) return false;
++        if (slot < 0 || key == null) return false;
++        String previous = choice(slot);
++        boolean changingPool = poolHeld(slot) || AirportRoutes.isPool(previous) || AirportRoutes.isPool(key);
++        if (changingPool) beginPoolChange(slot);
++        if (!available(slot, key)) return false;
++        if (!key.equals(previous)) invalidate(slot);
+         if (active(slot) && !dropBrokenLogin(slot, key)) {
+             profileUnavailable(slot);
+             return false;
+@@ -682,18 +819,20 @@ public final class AccountRoute {
+             profileUnavailable(slot);
+             return false;
+         }
+-        String previous = choice(slot);
+         // 两次提交之间中断时，临时表仍指向上一次确认的选择。冷启据此补齐正式键。
+         if (activation != null) activation.routeSaved = false;
+         if (!save(slot, key, true) || current != null && !DevicePrivacy.updateLogin(slot,
+                 current.started + "|" + (current.adding ? "1" : "0") + "|" + key + "|"
+                         + (current.token == null ? newToken() : current.token), false, true)) {
++            // 写盘失败时偏好内存可能已改变。保留旧入口，暂停到重新确认。
++            if (changingPool && !save(slot, previous, false)) org.telegram.ui.AirportPoolActivity.notice("storage");
+             pending.put(slot, previous);
+             profileUnavailable(slot);
+             return false;
+         }
+         if (current != null) pending.put(slot, key);
+         else pending.remove(slot);
++        if (!key.equals(previous)) AirportRoutes.release(slot, previous);
+         if (activation != null) {
+             activation.routeSaved = true;
+             if (active(slot)) UserConfig.getInstance(slot).saveConfig(true);
+@@ -703,8 +842,10 @@ public final class AccountRoute {
+             profileUnavailable(slot);
+             return false;
+         }
++        if (!AirportRoutes.guard(slot, false)) return waitForChoice(slot);
+         waiting.remove(slot);
+         apply(slot);
++        if (!waiting.contains(slot)) poolHolds.remove(slot);
+         ConnectionsManager.resumeLoginInit(slot);
+         return !waiting.contains(slot);
+     }
+@@ -802,6 +943,7 @@ public final class AccountRoute {
+         String token = key == null ? null : pendingTokens.get(slot);
+         if (token == null && login != null) token = login.token;
+         Activation activation = new Activation(token == null ? "legacy" : token);
++        invalidate(slot);
+         activating.put(slot, activation);
+         login = DevicePrivacy.reloadForLoginEdit() ? read(slot) : UNREADABLE;
+         activation.routeSaved = activation.matches(login) && login.key.equals(key)
+@@ -828,7 +970,7 @@ public final class AccountRoute {
+         if (!config.clearPendingLoginToken()) return false;
+         // 此后若原子替换成功、回读失败，重试从盘补核即可，无需重复提交账号。
+         activating.remove(slot);
+-        if (!DevicePrivacy.updateLogin(slot, null, false, true)) return false;
++        if (!AirportRoutes.guard(slot, false) || !DevicePrivacy.updateLogin(slot, null, false, true)) return false;
+         pending.remove(slot);
+         pendingTokens.remove(slot);
+         pairingWait.remove(slot);
+@@ -848,10 +990,14 @@ public final class AccountRoute {
+             return;
+         }
+         apply(slot);
++        if (!waiting.contains(slot)) poolHolds.remove(slot);
+         ConnectionsManager.resumeLoginInit(slot);
+     }
+ 
+     public static synchronized void logout(int slot) {
++        invalidate(slot);
++        poolHolds.remove(slot);
++        if (slot >= 0) AirportRoutes.suspend(slot, choice(slot));
+         activating.remove(slot);
+         pairingWait.remove(slot);
+         ConnectionsManager.cancelLoginStorageRetry(slot);
+@@ -887,13 +1033,14 @@ public final class AccountRoute {
+         abandonLogin(slot);
+     }
+ 
+-    private static void block(int slot) {
++    static synchronized void block(int slot) {
++        invalidate(slot);
+         ConnectionsManager.native_setProxySettings(slot, "127.0.0.1", 1, "", "", "");
+     }
+ 
+     private static void write(int slot, ProxySettings p) {
+         if (p == null) block(slot);
+-        else ConnectionsManager.native_setProxySettings(slot, p.getAddress(), p.getPort(),
++        else applyTransport(slot, p, p.getAddress(), p.getPort(),
+                 p.getUser(), p.getPassword(), p.getSecret());
+     }
+ 
+@@ -909,16 +1056,33 @@ public final class AccountRoute {
+     }
+ 
+     public static synchronized boolean applyOverride(int slot) {
++        if (incompletePool(slot) != null) { waitForChoice(slot); return true; }
++        String key = choice(slot);
++        if (SharedConfig.mg_useTor && AirportRoutes.isPool(key)) {
++            if (!AirportRoutes.owns(slot, key)) {
++                AirportRoutes.loadOwner(slot, key);
++                block(slot);
++                return true;
++            }
++            if (AirportRoutes.lookup(key) != null) invalidate(slot);
++            AirportRoutes.suspend(slot, key);
++            if (!poolHeld(slot) && waiting.contains(slot) && key.equals(pending.get(slot))
++                    && available(slot, key)) airportReady(slot, key);
++        }
+         if (waiting.contains(slot)) {
+             block(slot);
+             return true;
+         }
+-        String key = choice(slot);
+         LoginPolicy.Choice choice = mode(key);
+         if (choice == LoginPolicy.Choice.FOLLOW || SharedConfig.mg_useTor) return false;
++        if (AirportRoutes.isPool(key)) {
++            if (!active(slot) && !key.equals(pending.get(slot))) { block(slot); return true; }
++            AirportRoutes.start(slot, key);
++            if (!AirportRoutes.owns(slot, key)) { block(slot); return true; }
++        }
+         ProxySettings proxy = choice == LoginPolicy.Choice.PINNED ? lookup(key) : null;
+         LoginPolicy.Route route = LoginPolicy.environment(true, choice, false).route(false, false, false, proxy != null);
+-        if (route == LoginPolicy.Route.DIRECT) ConnectionsManager.native_setProxySettings(slot, "", 1080, "", "", "");
++        if (route == LoginPolicy.Route.DIRECT) applyTransport(slot, null, "", 1080, "", "", "");
+         else if (route == LoginPolicy.Route.PINNED) write(slot, proxy);
+         else if (pending.containsKey(slot)) waitForChoice(slot);
+         else block(slot);
+@@ -927,11 +1091,14 @@ public final class AccountRoute {
+ 
+     private static boolean restoreActive(int slot) {
+         String formal = formalChoice(slot);
+-        if (activationPending(slot) || formal == null || waiting.contains(slot) && !DevicePrivacy.reloadForLoginEdit()
++        if (poolHeld(slot) || activationPending(slot) || formal == null || waiting.contains(slot) && !DevicePrivacy.reloadForLoginEdit()
+                 || !DevicePrivacy.profileReady(slot)) return false;
+         String token = UserConfig.getInstance(slot).pendingLoginToken();
+         Login login = read(slot);
+         if (login == UNREADABLE || token != null && !new Activation(token).matches(login)) return false;
++        // 正式线路还没写入且没有账号激活标记时，必须由用户确认，不能回落到旧的直连。
++        if (AirportRoutes.guarded(slot) && (login == null || !AirportRoutes.isPool(login.key)
++                || token == null && !login.key.equals(formal))) return false;
+         if (login != null) {
+             if (!login.matched) return false;
+             // 旧版成功激活后可能残留临时记录，后续换线只更新正式键。
+@@ -952,6 +1119,8 @@ public final class AccountRoute {
+ 
+     public static synchronized void initialize(int slot) {
+         if (active(slot)) {
++            AirportRoutes.resumeUpdates();
++            if (poolHeld(slot)) { waitForChoice(slot); return; }
+             // 退出未完成就被中断，账号仍在，撤去清理标记。
+             if (prefs().contains(LOGGED_OUT + slot)) prefs().edit().remove(LOGGED_OUT + slot).commit();
+             if (!restoreActive(slot)) {
+@@ -979,7 +1148,7 @@ public final class AccountRoute {
+         } else if (login != null) {
+             restore(slot, login);
+         } else if (pending.containsKey(slot) || slot != UserConfig.selectedAccount && !SharedConfig.mg_useTor
+-                || !available(FOLLOW)) {
++                || !available(slot, FOLLOW)) {
+             waitForChoice(slot);
+         } else {
+             waiting.remove(slot);
+@@ -997,13 +1166,13 @@ public final class AccountRoute {
+                 enabled, p.getAddress(), p.getPort())) {
+             block(slot);
+         } else if (route == LoginPolicy.Route.DIRECT) {
+-            ConnectionsManager.native_setProxySettings(slot, "", 1080, "", "", "");
++            applyTransport(slot, null, "", 1080, "", "", "");
+         } else if (route == LoginPolicy.Route.WAIT || !p.isValid()) {
+             block(slot);
+         } else if (p.getType() == ProxySettings.Type.WEB) {
+             int port = WebProxyTransport.start(p.getAddress(), p.getSecret());
+-            if (port == 0 && waitForWeb(slot)) return;
+-            ConnectionsManager.native_setProxySettings(slot, "127.0.0.1", port == 0 ? 9 : port, "", "", p.getSecret());
++            if (port == 0) { if (!waitForWeb(slot)) block(slot); return; }
++            applyTransport(slot, p, "127.0.0.1", port, "", "", p.getSecret());
+         } else {
+             write(slot, p);
+         }
+@@ -1019,15 +1188,30 @@ public final class AccountRoute {
+ 
+     // HTTP 没有按账号提供认证回调，不能污染进程级 Authenticator。
+     public static URLConnection open(URL url, int slot) throws IOException {
+-        if (!loginReady(slot)) throw new IOException("登录环境不可用 / Login environment unavailable");
+-        boolean tor = SharedConfig.mg_useTor;
+-        String key = choice(slot);
+-        if (!tor && FOLLOW.equals(key)) return url.openConnection();
+-        if (!tor && DIRECT.equals(key)) return url.openConnection(Proxy.NO_PROXY);
+-        ProxySettings p = tor ? torProxy() : lookup(key);
+-        if (p == null || p.getType() != ProxySettings.Type.SOCKS5 || !p.getUser().isEmpty() || !p.getPassword().isEmpty())
+-            throw new IOException("当前代理无法下载网页文件 / HTTP download unavailable with this proxy");
+-        return url.openConnection(new Proxy(Proxy.Type.SOCKS, new InetSocketAddress(p.getAddress(), p.getPort())));
++        final boolean follow, direct;
++        final String host;
++        final int port;
++        // 选择与暂停状态取自同一时刻，地址解析和连接创建都在锁外完成。
++        synchronized (AccountRoute.class) {
++            if (poolHeld(slot) || !loginReady(slot)) throw new IOException("登录环境不可用 / Login environment unavailable");
++            boolean tor = SharedConfig.mg_useTor;
++            String key = choice(slot);
++            follow = !tor && FOLLOW.equals(key);
++            direct = !tor && DIRECT.equals(key);
++            if (follow || direct) {
++                host = null;
++                port = 0;
++            } else {
++                ProxySettings p = tor ? torProxy() : lookup(key);
++                if (p == null || p.getType() != ProxySettings.Type.SOCKS5 || !p.getUser().isEmpty() || !p.getPassword().isEmpty())
++                    throw new IOException("当前代理无法下载网页文件 / HTTP download unavailable with this proxy");
++                host = p.getAddress();
++                port = p.getPort();
++            }
++        }
++        if (follow) return url.openConnection();
++        if (direct) return url.openConnection(Proxy.NO_PROXY);
++        return url.openConnection(new Proxy(Proxy.Type.SOCKS, new InetSocketAddress(host, port)));
+     }
+ 
+     public static Instance.Proxy callProxy(int slot) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/tgnet/AirportEngine.java b/TMessagesProj/src/main/java/org/telegram/tgnet/AirportEngine.java
+new file mode 100644
+index 0000000..4e7f262
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/tgnet/AirportEngine.java
+@@ -0,0 +1,395 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++package org.telegram.tgnet;
++
++import android.content.Context;
++import org.fluxgram.core.AirportPool;
++import org.fluxgram.core.AirportPool.Node;
++
++import java.io.*;
++import java.net.*;
++import java.nio.charset.StandardCharsets;
++import java.security.SecureRandom;
++import java.util.Arrays;
++import java.util.ArrayList;
++import java.util.concurrent.*;
++import javax.net.ssl.SSLSocket;
++
++/** 独立的受限进程。每个租约一个本机入口，只有后台线程可启动或探测。 */
++public final class AirportEngine {
++    private static final String ADDRESS = "127.0.0.1";
++    private static final String TARGET = "api.telegram.org";
++    private static final SecureRandom RANDOM = new SecureRandom();
++    private static final int OPEN_MS = 6000, PROBE_MS = 7500;
++    // 三路并发测速以外保留余量。系统 DNS 可能不响应中断，满员立即失败，禁止积压任务。
++    private static final ThreadPoolExecutor IO = new ThreadPoolExecutor(0, 6, 30, TimeUnit.SECONDS,
++            new SynchronousQueue<>(), job -> {
++                Thread thread = new Thread(job, "ill-pool-io");
++                thread.setDaemon(true);
++                return thread;
++            });
++    private AirportEngine() {}
++    private static IOException error() { return new IOException("POOL_ENGINE"); }
++
++    interface Operation<T> { T run(Budget budget) throws Exception; }
++
++    static final class Budget {
++        private final long deadline;
++        private final ArrayList<Closeable> resources = new ArrayList<>();
++        private boolean cancelled;
++
++        Budget(int ms) { deadline = deadline(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(ms)); }
++
++        synchronized void check() throws IOException {
++            if (cancelled || deadline - System.nanoTime() <= 0 || Thread.currentThread().isInterrupted())
++                throw error();
++        }
++
++        <T extends Closeable> T keep(T resource) throws IOException {
++            synchronized (this) {
++                if (!cancelled && deadline - System.nanoTime() > 0 && !Thread.currentThread().isInterrupted()) {
++                    if (!resources.contains(resource)) resources.add(resource);
++                    return resource;
++                }
++            }
++            resource.close();
++            throw error();
++        }
++
++        void cancel() {
++            synchronized (this) { cancelled = true; }
++            // 标记后不再有新增资源，迟到的租约在 keep 中直接关闭。
++            for (int i = resources.size() - 1; i >= 0; i--) {
++                try { resources.get(i).close(); }
++                catch (IOException | RuntimeException ignored) { /* 保留本次失败，继续关闭其余资源。 */ }
++            }
++        }
++    }
++
++    // 从入队开始计时，订阅、探测和建入口共用同一次操作的截止时间。
++    private static final ThreadLocal<Long> limit = new ThreadLocal<>();
++    static Runnable timed(Runnable action) {
++        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(24);
++        return () -> {
++            limit.set(end);
++            try { action.run(); }
++            finally { limit.remove(); }
++        };
++    }
++
++    static long deadline(long local) {
++        Long end = limit.get();
++        return end == null ? local : Math.min(end, local);
++    }
++
++    static <T> T bounded(int ms, Operation<T> operation) throws IOException {
++        Budget budget = new Budget(ms);
++        budget.check();
++        Future<T> task;
++        try {
++            task = IO.submit(() -> {
++                budget.check();
++                T value = operation.run(budget);
++                if (value instanceof Closeable) budget.keep((Closeable)value);
++                return value;
++            });
++        } catch (RejectedExecutionException busy) { throw error(); }
++        boolean delivered = false;
++        try {
++            T value = task.get(budget.deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
++            budget.check();
++            delivered = true;
++            return value;
++        } catch (InterruptedException interrupted) {
++            Thread.currentThread().interrupt();
++            throw error();
++        } catch (ExecutionException | TimeoutException | CancellationException failed) { throw error(); }
++        finally {
++            if (!delivered) {
++                task.cancel(true);
++                budget.cancel();
++            }
++        }
++    }
++
++    private static String token() {
++        byte[] bytes = new byte[20];
++        RANDOM.nextBytes(bytes);
++        StringBuilder value = new StringBuilder();
++        for (byte b : bytes) value.append(Integer.toHexString(256 + (b & 255)).substring(1));
++        return value.toString();
++    }
++
++    private static String quote(String src) throws IOException {
++        if (src.length() > 4096) throw error();
++        StringBuilder result = new StringBuilder("\"");
++        for (int i=0; i<src.length(); i++) {
++            char c = src.charAt(i);
++            if (Character.isISOControl(c)) throw error();
++            if (c == '"' || c == '\\') result.append('\\');
++            result.append(c);
++        }
++        return result.append('"').toString();
++    }
++
++    static String resolvedConfig(Node n, int port, String user, String password, InetAddress[] answers) throws IOException {
++        if (answers.length == 0) throw error();
++        for (InetAddress ip : answers) if (!AirportSubscription.allowed(ip)) throw error();
++        return config(n, port, user, password, answers[0].getHostAddress());
++    }
++
++    // 仅接受已解析字段。拒绝自定义 JSON、任意协议、证书跳过和外部配置。
++    static String config(Node n, int port, String user, String password) throws IOException {
++        return config(n, port, user, password, n.host);
++    }
++
++    private static String config(Node n, int port, String user, String password, String address) throws IOException {
++        if (!n.host.matches("[a-zA-Z0-9.:-]{1,253}") || n.port < 1 || n.port > 65535 ||
++                !n.sni.matches("[a-zA-Z0-9.:-]{0,253}") || !n.hostHeader.matches("[a-zA-Z0-9.:-]{0,259}") ||
++                (!n.path.isEmpty() && (!n.path.startsWith("/") || n.path.startsWith("//") || n.path.contains("://"))) ||
++                n.serviceName.contains("://") || !n.fingerprint.matches("[a-zA-Z0-9_-]{0,40}") ||
++                (n.type.equals("hysteria2") != n.network.equals("hysteria"))) throw error();
++        String settings = "\"address\":" + quote(address) + ",\"port\":" + n.port;
++        String authority = n.hostHeader.isEmpty() ? n.host : n.hostHeader;
++        String protocol;
++        switch (n.type) {
++            case "ss":
++                if (n.password.isEmpty() || !n.network.equals("tcp") || n.tls) throw error();
++                protocol = "shadowsocks";
++                settings += ",\"method\":" + quote(n.cipher) + ",\"password\":" + quote(n.password);
++                break;
++            case "vmess":
++                if (n.alterId != 0 || n.user.isEmpty()) throw error();
++                protocol = "vmess";
++                settings += ",\"id\":" + quote(n.user) + ",\"security\":" + quote(n.cipher.isEmpty() ? "auto" : n.cipher);
++                break;
++            case "vless":
++                if (!n.tls || n.user.isEmpty() || (!n.flow.isEmpty() &&
++                        (!"xtls-rprx-vision".equals(n.flow) || !"tcp".equals(n.network)))) throw error();
++                protocol = "vless";
++                settings += ",\"id\":" + quote(n.user) + ",\"encryption\":\"none\",\"flow\":" + quote(n.flow);
++                break;
++            case "trojan":
++                if (!n.tls || n.password.isEmpty()) throw error();
++                protocol = "trojan";
++                settings += ",\"password\":" + quote(n.password);
++                break;
++            case "hysteria2":
++                if (!n.tls || n.password.isEmpty()) throw error();
++                protocol = "hysteria";
++                settings += ",\"version\":2";
++                break;
++            default: throw error();
++        }
++        String stream = "\"network\":" + quote(n.network);
++        switch (n.network) {
++            case "tcp": break;
++            case "grpc":
++                stream += ",\"grpcSettings\":{\"serviceName\":" + quote(n.serviceName) +
++                        ",\"authority\":" + quote(authority) + "}";
++                break;
++            case "ws":
++                String path = n.path.isEmpty() ? "/" : n.path;
++                if (!AirportPool.safeWebSocketPath(path)) throw error();
++                stream += ",\"wsSettings\":{\"path\":" + quote(path) +
++                        ",\"host\":" + quote(authority) + "}";
++                break;
++            case "hysteria":
++                stream += ",\"hysteriaSettings\":{\"version\":2,\"auth\":" + quote(n.password) + "}";
++                break;
++            default: throw error();
++        }
++        if (!n.publicKey.isEmpty()) {
++            if (!protocol.equals("vless") || n.network.equals("ws") || n.sni.isEmpty()) throw error();
++            stream += ",\"security\":\"reality\",\"realitySettings\":{\"serverName\":" + quote(n.sni) +
++                    ",\"shortId\":" + quote(n.shortId) + ",\"password\":" + quote(n.publicKey) +
++                    ",\"fingerprint\":" + quote(n.fingerprint.isEmpty() ? "chrome" : n.fingerprint) + "}";
++        } else if (n.tls) {
++            stream += ",\"security\":\"tls\",\"tlsSettings\":{\"serverName\":" + quote(n.sni.isEmpty() ? n.host : n.sni) +
++                    (n.fingerprint.isEmpty() ? "" : ",\"fingerprint\":" + quote(n.fingerprint)) + "}";
++        }
++        return "{\"log\":{\"loglevel\":\"none\"},\"inbounds\":[{\"listen\":\"127.0.0.1\",\"port\":" + port +
++                ",\"protocol\":\"socks\",\"settings\":{\"auth\":\"password\",\"accounts\":[{\"user\":" + quote(user) +
++                ",\"pass\":" + quote(password) + "}],\"udp\":false}}],\"outbounds\":[{\"protocol\":" + quote(protocol) +
++                ",\"settings\":{" + settings + "},\"streamSettings\":{" + stream + "}}]}";
++    }
++
++    private static boolean running(Process process) {
++        try { process.exitValue(); return false; }
++        catch (IllegalThreadStateException alive) { return true; }
++    }
++
++    private static final ScheduledExecutorService shutdown = Executors.newScheduledThreadPool(2, job -> {
++        Thread thread = new Thread(job, "ill-pool-close");
++        thread.setDaemon(true);
++        return thread;
++    });
++    private static final java.util.concurrent.atomic.AtomicInteger unconfirmed = new java.util.concurrent.atomic.AtomicInteger();
++
++    private static void stop(Process child) {
++        shutdown.execute(child::destroy);
++        // closed 只代表租约不可用，必须核实子进程退出。兼容不提供强制终止 API 的旧系统。
++        shutdown.schedule(() -> {
++            if (!running(child)) return;
++            try { Process.class.getMethod("destroyForcibly").invoke(child); }
++            catch (ReflectiveOperationException | RuntimeException unsupported) { child.destroy(); }
++        }, 600, TimeUnit.MILLISECONDS);
++        shutdown.schedule(() -> {
++            if (running(child)) unconfirmed.incrementAndGet();
++        }, 1500, TimeUnit.MILLISECONDS);
++    }
++
++    public static final class Lease implements Closeable {
++        public final String host = ADDRESS, user, password;
++        public final int port;
++        private final Process process;
++        private boolean closed, exited;
++        private Runnable listener;
++
++        private Lease(Process process, int port, String user, String password) {
++            this.process = process;
++            this.port = port;
++            this.user = user;
++            this.password = password;
++        }
++
++        public synchronized boolean isAlive() { return !closed && !exited && running(process); }
++
++        public void onExit(Runnable callback) {
++            synchronized (this) {
++                if (closed) return;
++                if (!exited) { listener = callback; return; }
++            }
++            callback.run();
++        }
++
++        private void watch() {
++            try { process.waitFor(); }
++            catch (InterruptedException interrupted) {
++                stop(process);
++                Thread.currentThread().interrupt();
++            }
++            Runnable notify;
++            synchronized (this) {
++                exited = true;
++                notify = closed ? null : listener;
++                listener = null;
++            }
++            if (notify != null) notify.run();
++        }
++
++        @Override public synchronized void close() {
++            if (closed) return;
++            closed = true;
++            listener = null;
++            stop(process);
++        }
++    }
++
++    public static Lease open(Context context, Node node) throws IOException {
++        return bounded(OPEN_MS, budget -> start(context, node, budget));
++    }
++
++    private static Lease start(Context context, Node node, Budget budget) throws IOException {
++        Process child = null;
++        try {
++            String dir = context.getApplicationInfo().nativeLibraryDir;
++            if (dir == null || !new File(dir).isAbsolute()) throw error();
++            File binary = new File(dir, "libillairport.so");
++            if (!binary.isFile() || !binary.canExecute()) throw error();
++            String user = token(), pass = token();
++            int port;
++            try (ServerSocket reserved = new ServerSocket(0, 1, InetAddress.getByName(ADDRESS))) {
++                port = reserved.getLocalPort();
++            }
++            InetAddress[] answers = InetAddress.getAllByName(node.host);
++            budget.check();
++            byte[] json = resolvedConfig(node, port, user, pass, answers).getBytes(StandardCharsets.UTF_8);
++            ProcessBuilder command = new ProcessBuilder(binary.getPath(), "run", "-format", "json", "-config", "stdin:");
++            command.environment().clear();
++            command.redirectErrorStream(true);
++            Lease lease;
++            try {
++                budget.check();
++                child = command.start();
++                lease = budget.keep(new Lease(child, port, user, pass));
++                try (OutputStream input = child.getOutputStream()) { input.write(json); }
++            } finally { Arrays.fill(json, (byte)0); }
++            // 子进程绑定成功后才回报就绪，防止端口被抢占时泄露认证串。
++            long deadline = System.nanoTime() + 5000000000L;
++            try (InputStream output = child.getInputStream()) {
++                while (output.available() == 0) {
++                    if (!running(child) || deadline - System.nanoTime() <= 0) throw error();
++                    Thread.sleep(20);
++                }
++                if (output.read() != 'R' || !running(child)) throw error();
++            }
++            budget.check();
++            try (Socket socket = budget.keep(connect(port))) { authenticate(socket, user, pass); }
++            if (!lease.isAlive()) throw error();
++            new Thread(lease::watch, "ill-pool-exit").start();
++            child = null;
++            return lease;
++        } catch (InterruptedException interrupted) {
++            Thread.currentThread().interrupt();
++            throw error();
++        } catch (Exception ignored) { throw error(); }
++        finally { if (child != null) stop(child); }
++    }
++
++    static Socket connect(int port) throws IOException {
++        Socket socket = new Socket(Proxy.NO_PROXY);
++        try {
++            socket.connect(new InetSocketAddress(ADDRESS,port), 1200);
++            socket.setSoTimeout(4000);
++            return socket;
++        } catch (IOException failed) {
++            socket.close();
++            throw error();
++        }
++    }
++
++    private static void authenticate(Socket socket, String user, String password) throws IOException {
++        DataInputStream in = new DataInputStream(socket.getInputStream());
++        DataOutputStream out = new DataOutputStream(socket.getOutputStream());
++        out.write(new byte[]{5,1,2});
++        if (in.readUnsignedShort() != 0x0502) throw error();
++        out.writeByte(1);
++        out.writeByte(user.length());
++        out.writeBytes(user);
++        out.writeByte(password.length());
++        out.writeBytes(password);
++        if (in.readUnsignedShort() != 0x0100) throw error();
++    }
++
++    static void tunnel(Socket socket, String user, String password) throws IOException {
++        authenticate(socket, user, password);
++        DataInputStream in = new DataInputStream(socket.getInputStream());
++        DataOutputStream out = new DataOutputStream(socket.getOutputStream());
++        out.writeInt(0x05010003);
++        out.writeByte(TARGET.length());
++        out.writeBytes(TARGET);
++        out.writeShort(443);
++        if (in.readUnsignedShort() != 0x0500 || in.readUnsignedByte() != 0) throw error();
++        int type = in.readUnsignedByte();
++        int length = type == 1 ? 4 : type == 4 ? 16 : type == 3 ? in.readUnsignedByte() : 0;
++        if (length == 0) throw error();
++        in.readFully(new byte[length + 2]);
++    }
++
++    public static int probe(Context context, Node node) {
++        try {
++            // 探活共用同一时限，启动时不再向池中嵌套提交。
++            return bounded(PROBE_MS, budget -> {
++                try (Lease lease = start(context, node, budget);
++                     Socket socket = budget.keep(connect(lease.port))) {
++                    long start = System.nanoTime();
++                    tunnel(socket, lease.user, lease.password);
++                    try (SSLSocket secure = AirportSubscription.tls(socket, TARGET, 443)) {
++                        if (!lease.isAlive() || !secure.getSession().isValid()) return -1;
++                        return (int)Math.max(1, (System.nanoTime() - start) / 1000000L);
++                    }
++                }
++            });
++        } catch (IOException unavailable) { return -1; }
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/tgnet/AirportRoutes.java b/TMessagesProj/src/main/java/org/telegram/tgnet/AirportRoutes.java
+new file mode 100644
+index 0000000..ae0bf1a
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/tgnet/AirportRoutes.java
+@@ -0,0 +1,942 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++package org.telegram.tgnet;
++
++import android.content.Context;
++import android.content.SharedPreferences;
++import android.net.Uri;
++import java.io.*;
++import java.nio.ByteBuffer;
++import java.nio.charset.StandardCharsets;
++import java.util.*;
++import java.util.concurrent.*;
++import java.util.concurrent.atomic.AtomicBoolean;
++import java.util.concurrent.atomic.AtomicLong;
++import java.util.concurrent.atomic.AtomicReference;
++import java.util.function.Consumer;
++import org.fluxgram.core.AirportPool;
++import org.fluxgram.core.AirportPool.*;
++import org.telegram.messenger.AndroidUtilities;
++import org.telegram.messenger.ApplicationLoader;
++import org.telegram.messenger.SharedConfig;
++import org.telegram.messenger.UserConfig;
++import org.telegram.ui.AirportPoolActivity;
++import org.telegram.utils.proxy.ProxySettings;
++
++/** 单队列更新密封快照。连接线程只查内存，绝不等网络、文件或密钥库。 */
++public final class AirportRoutes {
++    private AirportRoutes() {}
++    private static final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
++    private static ExecutorService limited(int size, int queue) {
++        return new ThreadPoolExecutor(size, size, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(queue));
++    }
++    private static final ExecutorService checks = limited(3, 12);
++    private static final ExecutorService network = limited(2, 6);
++    private static final ExecutorService recovery = limited(2, 16);
++    private static final AtomicLong imports = new AtomicLong();
++
++    private static final class Obsolete extends IOException {}
++
++    // 仅网络协调线程等待短事务。存储线程不等待探测、订阅或租约。
++    private static <T> T disk(Callable<T> action) throws IOException {
++        try { return worker.submit(action).get(); }
++        catch (InterruptedException interrupted) {
++            Thread.currentThread().interrupt();
++            throw new IOException();
++        } catch (ExecutionException failed) {
++            Throwable cause = failed.getCause();
++            if (cause instanceof IOException) throw (IOException) cause;
++            throw new IOException();
++        }
++    }
++
++    private static State copy() throws IOException {
++        return disk(() -> {
++            State from = load(), s = new State();
++            s.pool = from.pool;
++            s.url = from.url;
++            s.ms.putAll(from.ms);
++            s.checked.putAll(from.checked);
++            s.bindings.putAll(from.bindings);
++            return s;
++        });
++    }
++
++    private static State current(State snapshot) throws IOException {
++        State now = load();
++        if (snapshot.pool != now.pool) throw new Obsolete();
++        return now;
++    }
++    private static final ExecutorService documents = new ThreadPoolExecutor(0, 1, 10, TimeUnit.SECONDS,
++            new SynchronousQueue<>());
++    private static final ScheduledExecutorService watchdog = Executors.newSingleThreadScheduledExecutor();
++    private static final AtomicLong generations = new AtomicLong();
++    private static final class Session {
++        final AirportEngine.Lease lease;
++        final String nodeId;
++        volatile boolean probeFailed, verifying, connectionFailed;
++        volatile long version = generations.incrementAndGet();
++        Session(AirportEngine.Lease lease, String nodeId) {
++            this.lease = lease;
++            this.nodeId = nodeId;
++        }
++    }
++    private static final ConcurrentMap<String, Session> live = new ConcurrentHashMap<>();
++    private static final Set<String> restoring = ConcurrentHashMap.newKeySet();
++    private static final Set<String> started = ConcurrentHashMap.newKeySet();
++    private static final AtomicBoolean updatesStarted = new AtomicBoolean();
++    private static final String PREFIX = "airport.";
++    private static final long PERIOD = TimeUnit.HOURS.toMillis(12);
++    private static final long EXPIRY = TimeUnit.HOURS.toMillis(24);
++    private static ScheduledFuture<?> alarm;
++    private static State state;
++    private static volatile Snapshot view = new Snapshot(new State());
++    private static Context context() { return ApplicationLoader.applicationContext; }
++    public static boolean isPool(String key) { return key != null && key.startsWith(PREFIX); }
++    public static boolean blocksCalls(int slot) {
++        return callState(slot) == CallState.WAIT;
++    }
++    static void invalidateConsent(int slot) {
++        String key = AccountRoute.choice(slot);
++        Session session = live.get(key);
++        if (session != null && owns(slot, key)) session.version = generations.incrementAndGet();
++    }
++    public enum CallState { OTHER, WAIT, CONFIRM }
++    public static CallState callState(int slot) {
++        if (slot < 0) return CallState.OTHER;
++        if (AccountRoute.poolHeld(slot)) return CallState.WAIT;
++        if (SharedConfig.mg_useTor) return CallState.OTHER;
++        if (!isPool(AccountRoute.choice(slot))) return CallState.OTHER;
++        return callGeneration(slot) == 0 ? CallState.WAIT : CallState.CONFIRM;
++    }
++    // 只在进程内递增。入口重启或切换节点时，即使绑定键不变也不能沿用旧授权。
++    public static long callGeneration(int slot) {
++        if (slot < 0 || SharedConfig.mg_useTor || AccountRoute.poolHeld(slot)
++                || AccountRoute.waiting(slot) || AccountRoute.activationPending(slot) || guarded(slot) || !UserConfig.getInstance(slot).isClientActivated()) return 0;
++        String key = AccountRoute.choice(slot);
++        Session current = live.get(key);
++        if (current == null || !owns(slot, key) || !current.nodeId.equals(view.boundIds.get(key))
++                || !current.lease.isAlive()) return 0;
++        if (current.probeFailed || current.connectionFailed || !key.equals(AccountRoute.choice(slot)) || current != live.get(key)
++                || AccountRoute.poolHeld(slot) || AccountRoute.waiting(slot)) return 0;
++        return current.version;
++    }
++    static boolean owns(int slot, String key) { return Integer.valueOf(slot).equals(view.owners.get(key)); }
++    static boolean waitingForMatch(int slot) {
++        Snapshot s = view;
++        return !SharedConfig.mg_useTor && s.missingSlots.contains(slot) && s.missing(AccountRoute.choice(slot));
++    }
++    public static Snapshot snapshot() { return view; }
++
++    // 只记该槽是否尚未完成机场登录的正式线路交接。独立于登录文件，不保存代理标识和任何凭据。
++    static boolean guarded(int slot) {
++        try { return markers().getBoolean("promotion." + slot, false); }
++        catch (ClassCastException corrupt) { return true; }
++    }
++
++    static boolean guard(int slot, boolean enabled) {
++        boolean prior = guarded(slot);
++        if (prior == enabled) return true;
++        String key = "promotion." + slot;
++        try {
++            SharedPreferences.Editor edit = markers().edit();
++            if ((enabled ? edit.putBoolean(key, true) : edit.remove(key)).commit()
++                    && guarded(slot) == enabled) return true;
++        } catch (RuntimeException unavailable) {
++            // commit 失败也可能已改变进程内偏好，恢复原保护位后报告失败。
++        }
++        markers().edit().putBoolean(key, prior).apply();
++        return false;
++    }
++
++    public static final class Row {
++        public final String id, name, region, type;
++        public final long latency;
++        private Row(Node node, Long delay) {
++            id = node.id;
++            name = node.name;
++            region = node.region;
++            type = node.type;
++            latency = delay == null ? -2 : delay;
++        }
++    }
++
++    public static final class Snapshot {
++        public final List<Row> rows;
++        public final Summary summary;
++        public final long remaining, expires;
++        public final boolean scheduled, remote;
++        private final Map<String,String> labels;
++        private final Map<String,Integer> owners = new HashMap<>();
++        private final Map<String,String> boundIds = new HashMap<>();
++        private final Set<Integer> missingSlots = new HashSet<>();
++        private Snapshot(State source) {
++            List<Row> list = new ArrayList<>();
++            Map<String,Node> byId = new HashMap<>();
++            for (Node n : source.nodes()) {
++                list.add(new Row(n, source.ms.get(n.id)));
++                byId.put(n.id, n);
++            }
++            rows = Collections.unmodifiableList(list);
++            summary = source.pool == null ? null : source.pool.summary;
++            Usage info = AirportPool.usage(source.usage);
++            remaining = info.remainingBytes;
++            expires = info.expireSeconds;
++            scheduled = source.scheduled;
++            remote = !source.url.isEmpty();
++            labels = new HashMap<>();
++            for (Map.Entry<String, Binding> entry : source.bindings.entrySet()) {
++                Binding binding = entry.getValue();
++                owners.put(entry.getKey(), binding.slot);
++                Node node = byId.get(binding.id);
++                if (node != null && node.matchesBinding(binding.region)) {
++                    labels.put(entry.getKey(), node.name);
++                    boundIds.put(entry.getKey(), node.id);
++                } else {
++                    missingSlots.add(binding.slot);
++                }
++            }
++        }
++        public String label(String key) { return labels.get(key); }
++        public boolean missing(String key) { return owners.containsKey(key) && !boundIds.containsKey(key); }
++    }
++
++    private static final class Binding {
++        final int slot;
++        final Mode mode;
++        final String request, id, region;
++        Binding(int slot, Mode mode, String request, String id, String region) {
++            this.slot = slot;
++            this.mode = mode;
++            this.request = request;
++            this.id = id;
++            this.region = region;
++        }
++        Binding with(Node n) {
++            return new Binding(slot, mode, mode == Mode.NODE ? n.id : request, n.id, id.equals(n.id) ? region : n.region);
++        }
++    }
++
++    private static final class State {
++        String source = "", url = "", usage = "";
++        ImportResult pool;
++        long updated;
++        boolean scheduled;
++        Map<String, Long> ms = new HashMap<>();
++        Map<String, Long> checked = new HashMap<>();
++        Map<String, Binding> bindings = new LinkedHashMap<>();
++        List<Node> nodes() { return pool == null ? Collections.emptyList() : pool.nodes; }
++        Node node(String id) {
++            for (Node n : nodes()) if (n.id.equals(id)) return n;
++            return null;
++        }
++    }
++
++    private static String read(DataInputStream in) throws IOException {
++        int n = in.readInt();
++        if (n < 0 || n > AirportPool.MAX_BYTES || n > in.available()) throw new IOException();
++        byte[] raw = new byte[n];
++        in.readFully(raw);
++        return decode(raw);
++    }
++
++    private static void write(DataOutputStream out, String value) throws IOException {
++        byte[] raw = value.getBytes(StandardCharsets.UTF_8);
++        if (raw.length > AirportPool.MAX_BYTES) throw new IOException();
++        out.writeInt(raw.length);
++        out.write(raw);
++    }
++
++    private static String decode(byte[] data) throws IOException {
++        if (data.length > AirportPool.MAX_BYTES) throw new IOException();
++        return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString();
++    }
++
++    private static State load() throws IOException {
++        if (state != null) return state;
++        State s = new State();
++        byte[] plain = AirportVault.read(context());
++        try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(plain))) {
++            if (plain.length != 0) {
++                if (in.readInt() != 1) throw new IOException();
++                s.source = read(in);
++                s.url = read(in);
++                s.usage = read(in);
++                s.updated = in.readLong();
++                s.scheduled = in.readBoolean();
++                s.pool = AirportPool.parse(s.source, s.url);
++                if (s.nodes().isEmpty()) throw new IOException();
++                int count = in.readInt();
++                if (count < 0 || count > in.available() / 24) throw new IOException();
++                for (int i = 0; i < count; i++) {
++                    String k = read(in);
++                    Binding b = new Binding(in.readInt(), Mode.valueOf(read(in)), read(in), read(in), read(in));
++                    if (!isPool(k) || b.slot < 0 || s.bindings.put(k, b) != null) throw new IOException();
++                }
++                if (in.available() != 0) throw new IOException();
++            }
++        } catch (IllegalArgumentException invalid) {
++            throw new IOException();
++        } finally {
++            Arrays.fill(plain, (byte) 0);
++        }
++        // 重启后只回收确认不再被正式账号或登录环境引用的草稿。读取失败则保留。
++        boolean removed = s.bindings.entrySet().removeIf(e -> !AccountRoute.keepPoolBinding(e.getValue().slot, e.getKey()));
++        if (removed) save(s);
++        else publish(s);
++        return s;
++    }
++
++    private static void save(State s) throws IOException {
++        ByteArrayOutputStream raw = new ByteArrayOutputStream();
++        try (DataOutputStream out = new DataOutputStream(raw)) {
++            out.writeInt(1);
++            write(out, s.source);
++            write(out, s.url);
++            write(out, s.usage);
++            out.writeLong(s.updated);
++            out.writeBoolean(s.scheduled);
++            out.writeInt(s.bindings.size());
++            for (Map.Entry<String, Binding> entry : s.bindings.entrySet()) {
++                Binding b = entry.getValue();
++                write(out, entry.getKey());
++                out.writeInt(b.slot);
++                write(out, b.mode.name());
++                write(out, b.request);
++                write(out, b.id);
++                write(out, b.region);
++            }
++        }
++        byte[] bytes = raw.toByteArray();
++        try { AirportVault.write(context(), bytes); }
++        finally { Arrays.fill(bytes, (byte) 0); }
++        publish(s);
++    }
++
++    private static void publish(State s) {
++        Snapshot next = new Snapshot(s);
++        synchronized (AccountRoute.class) {
++            for (Map.Entry<String,String> e : view.boundIds.entrySet()) {
++                if (!e.getValue().equals(next.boundIds.get(e.getKey())))
++                    AccountRoute.invalidatePool(view.owners.get(e.getKey()), e.getKey());
++            }
++            state = s;
++            view = next;
++        }
++        if (markers().getBoolean("updates", false) != s.scheduled) {
++            markers().edit().putBoolean("updates", s.scheduled).apply();
++        }
++        if (alarm != null) alarm.cancel(false);
++        alarm = null;
++        if (s.scheduled && !s.url.isEmpty()) {
++            long delay = Math.min(PERIOD, Math.max(0, s.updated + PERIOD - System.currentTimeMillis()));
++            alarm = worker.schedule(AirportRoutes::tick, delay, TimeUnit.MILLISECONDS);
++        }
++    }
++
++    static void resumeUpdates() {
++        if (markers().getBoolean("updates", false) && updatesStarted.compareAndSet(false, true)) {
++            worker.execute(() -> {
++                try { load(); }
++                catch (IOException | RuntimeException failure) { updatesStarted.set(false); report("storage"); }
++            });
++        }
++    }
++
++    private static void tick() {
++        long observed = imports.get();
++        Runnable retryLater = () -> {
++            if (!scheduled()) return;
++            if (observed != imports.get() && alarm != null && !alarm.isDone()) return;
++            alarm = worker.schedule(AirportRoutes::tick, PERIOD, TimeUnit.MILLISECONDS);
++            report("update");
++        };
++        try {
++            network.execute(AirportEngine.timed(() -> {
++                try { if (observed == imports.get() && scheduled()) fetch(copy().url, observed); }
++                catch (IOException | RuntimeException failed) { worker.execute(retryLater); }
++            }));
++        } catch (RejectedExecutionException full) { retryLater.run(); }
++    }
++
++    private static boolean scheduled() { return view.scheduled; }
++
++    private static void schedule(boolean enabled) throws IOException {
++        State s = load();
++        if (s.url.isEmpty()) throw new IOException();
++        imports.incrementAndGet();
++        boolean prior = s.scheduled;
++        s.scheduled = enabled;
++        try { save(s); }
++        catch (IOException | RuntimeException failure) { s.scheduled = prior; throw failure; }
++    }
++
++    private static void refresh() throws IOException {
++        long token = imports.incrementAndGet();
++        fetch(copy().url, token);
++    }
++
++    private static void fetch(String url, long token) throws IOException {
++        if (url.isEmpty() || token != imports.get()) throw new Obsolete();
++        AirportSubscription.Result result = AirportSubscription.fetch(url);
++        try { replace(decode(result.body), url, result.userInfo == null ? "" : result.userInfo, token); }
++        finally { Arrays.fill(result.body, (byte) 0); }
++    }
++
++    // 不可信提供方可能忽略中断。至多保留一个在途读取，超时后丢弃迟到结果并释放界面引用。
++    private static void readFile(Uri uri, long timeout, Consumer<String> consumer) {
++        AtomicReference<Consumer<String>> sink = new AtomicReference<>(consumer);
++        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
++        FutureTask<String> task = new FutureTask<String>(() -> fileContents(uri)) {
++            @Override protected void done() {
++                Consumer<String> callback = sink.getAndSet(null);
++                if (callback == null) return;
++                String value = null;
++                try {
++                    if (System.nanoTime() < deadline) value = get();
++                } catch (ExecutionException | CancellationException failed) {
++                    value = null;
++                } catch (InterruptedException cancelled) {
++                    Thread.currentThread().interrupt();
++                }
++                callback.accept(value);
++            }
++        };
++        watchdog.schedule(() -> task.cancel(true), timeout, TimeUnit.MILLISECONDS);
++        try { documents.execute(task); }
++        catch (RejectedExecutionException busy) { task.cancel(false); }
++    }
++
++    private static String fileContents(Uri uri) throws IOException {
++        if (uri == null || !"content".equals(uri.getScheme())) throw new IOException();
++        try (InputStream input = context().getContentResolver().openInputStream(uri)) {
++            if (input == null) throw new IOException();
++            ByteArrayOutputStream out = new ByteArrayOutputStream();
++            byte[] bytes = new byte[8192];
++            for (int n; (n = input.read(bytes)) != -1;) {
++                if (n == 0 || n > AirportPool.MAX_BYTES - out.size()) throw new IOException();
++                out.write(bytes, 0, n);
++            }
++            return decode(out.toByteArray());
++        }
++    }
++
++    private static void replace(String source, String url, String usage) throws IOException {
++        replace(source, url, usage, imports.incrementAndGet());
++    }
++
++    private static void replace(String source, String url, String usage, long token) throws IOException {
++        State s = new State();
++        s.source = source;
++        s.url = url;
++        s.usage = usage;
++        s.pool = AirportPool.parse(source, url);
++        if (s.nodes().isEmpty() || s.pool.rejected.containsKey("limit")) throw new Rejected(s.pool.summary);
++        disk(() -> {
++            if (token != imports.get()) throw new Obsolete();
++            commitImport(s);
++            return null;
++        });
++        retest();
++    }
++
++    private static void commitImport(State s) throws IOException {
++        State old = load();
++        s.scheduled = old.scheduled && s.url.equals(old.url) && !s.url.isEmpty();
++        s.updated = System.currentTimeMillis();
++        // 先为整份订阅和等待返场的绑定保留精确 ID，再处理地址变化，不能逐账号抢同一候选。
++        Set<String> bound = new HashSet<>();
++        for (Binding binding : old.bindings.values()) bound.add(binding.id);
++        Map<String,Node> mapping = AirportPool.remapAll(old.nodes(), s.nodes(), bound);
++        Set<String> changed = new HashSet<>();
++        for (Map.Entry<String,Binding> e : old.bindings.entrySet()) {
++            Binding b = e.getValue();
++            Node mapped = mapping.get(b.id);
++            if (mapped != null && !mapped.matchesBinding(b.region)) mapped = null;
++            if (mapped == null || !mapped.id.equals(b.id)) changed.add(e.getKey());
++            s.bindings.put(e.getKey(), mapped == null ? b : b.with(mapped));
++        }
++        save(s);
++        for (String k : changed) {
++            Binding b = s.bindings.get(k);
++            close(k);
++            if (started.contains(k) && k.equals(AccountRoute.choice(b.slot))) {
++                AccountRoute.apply(b.slot);
++                if (!matches(s, b)) report("missing");
++            }
++        }
++    }
++
++    private static boolean matches(State s, Binding b) {
++        Node n = s.node(b.id);
++        return n != null && n.matchesBinding(b.region);
++    }
++
++    private static void retest() throws IOException {
++        State s = copy();
++        scan(s, null, true);
++        for (Map.Entry<String, Binding> e : s.bindings.entrySet()) {
++            Binding b = e.getValue();
++            if (!e.getKey().equals(AccountRoute.choice(b.slot)) || !started.contains(e.getKey())) continue;
++            if (matches(s, b) && (lookup(e.getKey()) == null || s.ms.getOrDefault(b.id, 0L) < 0)) {
++                String key = e.getKey();
++                Session prior = live.get(key);
++                try { applySelection(s, b, key, prior); }
++                catch (Obsolete stale) { continue; }
++                catch (IOException | RuntimeException failure) { fail(s, b, key, prior); }
++            }
++        }
++    }
++
++    private static final class Rejected extends IOException {
++        final Summary summary;
++        Rejected(Summary summary) { this.summary = summary; }
++    }
++
++    private static void recordProbe(State s, String id, int latency) {
++        s.ms.put(id, (long) latency);
++        s.checked.put(id, System.nanoTime());
++    }
++
++    private static void mergeProbe(State snapshot, String id, long startedAt) throws IOException {
++        State now = current(snapshot);
++        if (now.checked.getOrDefault(id, Long.MIN_VALUE) > startedAt) throw new Obsolete();
++        int latency = snapshot.ms.get(id).intValue();
++        recordProbe(now, id, latency);
++        // 失效确认后立即撤销该节点的通话授权，不能等同区候选全部测完。
++        for (Session session : live.values()) {
++            if (!id.equals(session.nodeId)) continue;
++            if (latency < 0) session.version = generations.incrementAndGet();
++            session.probeFailed = latency < 0;
++        }
++    }
++
++    // 先测已有绑定。总预算覆盖整轮，不给每个节点单独叠加超时。
++    private static void scan(State s, Binding target, boolean force) throws IOException {
++        Set<String> first = new HashSet<>();
++        for (Map.Entry<String, Binding> e : s.bindings.entrySet()) {
++            if (started.contains(e.getKey())) first.add(e.getValue().id);
++        }
++        List<Node> candidates = new ArrayList<>();
++        long now = System.nanoTime();
++        for (Node node : s.nodes()) {
++            if (target != null) {
++                if (!target.id.isEmpty()) {
++                    if (target.id.equals(node.id) || !target.region.equals(node.region)) continue;
++                } else if (target.mode == Mode.NODE && !target.request.equals(node.id)
++                        || target.mode == Mode.REGION && !target.request.equals(node.region)) continue;
++            }
++            Long time = s.checked.get(node.id);
++            if (!force && time != null && now - time < TimeUnit.SECONDS.toNanos(30)) continue;
++            candidates.add(node);
++            s.ms.remove(node.id);
++            s.checked.remove(node.id);
++        }
++        candidates.sort(Comparator.comparing(n -> !first.contains(n.id)));
++        CompletionService<Integer> completed = new ExecutorCompletionService<>(checks);
++        Map<Future<Integer>,Node> pending = new HashMap<>();
++        Iterator<Node> next = candidates.iterator();
++        long deadline = AirportEngine.deadline(now + TimeUnit.SECONDS.toNanos(8));
++        try {
++            while (System.nanoTime() < deadline && (next.hasNext() || !pending.isEmpty())) {
++                while (pending.size() < 3 && next.hasNext()) {
++                    Node n = next.next();
++                    pending.put(completed.submit(() -> AirportEngine.probe(context(), n)), n);
++                }
++                Future<Integer> result = completed.poll(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
++                if (result == null) break;
++                Node n = pending.remove(result);
++                int latency;
++                try { latency = result.get(); }
++                catch (ExecutionException failed) { latency = -1; }
++                recordProbe(s, n.id, latency);
++                disk(() -> { mergeProbe(s, n.id, now); return null; });
++            }
++        } catch (RejectedExecutionException full) {
++            throw new IOException();
++        } catch (InterruptedException cancelled) {
++            Thread.currentThread().interrupt();
++            throw new IOException();
++        } finally {
++            for (Future<Integer> job : pending.keySet()) job.cancel(true);
++        }
++        disk(() -> { view = new Snapshot(current(s)); return null; });
++    }
++
++    private static String nodeId(int index) { return view.rows.get(index).id; }
++
++    private static Selection choose(State s, Binding b) {
++        return choose(s, b, false);
++    }
++
++    private static Selection choose(State s, Binding b, boolean excludeCurrent) {
++        Set<String> occupied = new HashSet<>();
++        for (Map.Entry<String,Binding> e : s.bindings.entrySet()) {
++            Binding other = e.getValue();
++            if (other.slot != b.slot && (!b.id.isEmpty() || live.containsKey(e.getKey())
++                    || e.getKey().equals(AccountRoute.choice(other.slot)))) {
++                occupied.add(other.id);
++            }
++        }
++        List<Node> candidates = s.nodes();
++        if (!b.id.isEmpty() && !occupied.isEmpty()) {
++            // 既有绑定可以保留用户主动共用的出口，失效后不能自动改占别人的出口。
++            candidates = new ArrayList<>(candidates);
++            candidates.removeIf(node -> !node.id.equals(b.id) && occupied.contains(node.id));
++        }
++        Map<String,Long> latency = s.ms;
++        if (excludeCurrent) {
++            latency = new HashMap<>(latency);
++            latency.put(b.id, -1L);
++        }
++        return AirportPool.select(candidates, latency, occupied, b.mode, b.request, b.id, b.region);
++    }
++
++    private static String prepare(int slot, String mode, String request) throws IOException {
++        State s = copy();
++        if (s.nodes().isEmpty()) throw new IOException();
++        Binding b = new Binding(slot, Mode.valueOf(mode), request, "", "");
++        scan(s, b, false);
++        Selection selected = choose(s, b);
++        if (selected.node == null) throw new IOException();
++        String key = PREFIX + UUID.randomUUID();
++        install(s, key, b, selected.node, null);
++        return key;
++    }
++
++    private static boolean unchanged(Binding b, String key, Session prior) {
++        return !SharedConfig.mg_useTor && key.equals(AccountRoute.choice(b.slot))
++                && started.contains(key) && live.get(key) == prior;
++    }
++
++    private static void install(State snapshot, String key, Binding source, Node n, Session observed) throws IOException {
++        install(snapshot, key, source, n, observed, false);
++    }
++
++    private static void install(State snapshot, String key, Binding source, Node n, Session observed,
++                                boolean excludeCurrent) throws IOException {
++        AirportEngine.Lease lease = AirportEngine.open(context(), n);
++        try {
++            disk(() -> {
++                State now = current(snapshot);
++                if (!source.id.isEmpty() && (now.bindings.get(key) != source || !unchanged(source, key, observed)))
++                    throw new Obsolete();
++                if (!n.id.equals(source.id)) {
++                    Selection actual = choose(now, source, excludeCurrent);
++                    if (actual.node == null || !actual.node.id.equals(n.id)) throw new Obsolete();
++                }
++                attach(now, key, source.with(n), n, lease);
++                return null;
++            });
++        } catch (IOException | RuntimeException failed) {
++            lease.close();
++            throw failed;
++        }
++    }
++
++    private static void attach(State s, String key, Binding b, Node n, AirportEngine.Lease lease) throws IOException {
++        Binding previous = s.bindings.put(key, b);
++        try {
++            if (!lease.isAlive() || !"127.0.0.1".equals(lease.host) || lease.port <= 1 || lease.port > 65535
++                    || lease.user.isEmpty() || lease.password.isEmpty()) throw new IOException();
++            save(s);
++        } catch (IOException | RuntimeException e) {
++            if (previous == null) s.bindings.remove(key);
++            else s.bindings.put(key, previous);
++            throw e;
++        }
++        Session session = new Session(lease, n.id);
++        Session prior;
++        synchronized (AccountRoute.class) {
++            AccountRoute.invalidatePool(b.slot, key);
++            if (previous != null && (!key.equals(AccountRoute.choice(b.slot)) || SharedConfig.mg_useTor
++                    || !started.contains(key))) throw new Obsolete();
++            prior = live.put(key, session);
++        }
++        if (prior != null) prior.lease.close();
++        lease.onExit(() -> {
++            synchronized (AccountRoute.class) {
++                if (live.get(key) != session) return;
++                AccountRoute.invalidatePool(b.slot, key);
++                live.remove(key, session);
++                if (!key.equals(AccountRoute.choice(b.slot))) return;
++                AccountRoute.apply(b.slot);
++                retry(b.slot, key);
++            }
++        });
++    }
++
++    static ProxySettings lookup(String key) {
++        Session session = live.get(key);
++        if (session == null || session.connectionFailed || !session.nodeId.equals(view.boundIds.get(key)) || !session.lease.isAlive()) return null;
++        AirportEngine.Lease lease = session.lease;
++        return ProxySettings.builder().setType(ProxySettings.Type.SOCKS5).setAddress(lease.host)
++                .setPort(lease.port).setUser(lease.user).setPassword(lease.password).build();
++    }
++
++    private static Session detach(String key) {
++        synchronized (AccountRoute.class) {
++            Integer owner = view.owners.get(key);
++            if (owner != null && live.containsKey(key)) AccountRoute.invalidatePool(owner, key);
++            return live.remove(key);
++        }
++    }
++
++    private static void close(String key) {
++        Session session = detach(key);
++        if (session != null) session.lease.close();
++    }
++
++    // 登录记录尚未确认清除时仅停用本槽入口，密封绑定继续保留。
++    static void suspend(int slot, String key) {
++        if (!isPool(key) || !owns(slot, key)) return;
++        started.remove(key);
++        Session session = detach(key);
++        if (session != null) session.lease.close();
++    }
++
++    public static void release(int slot, String key) {
++        if (!isPool(key) || view.owners.containsKey(key) && !owns(slot, key)) return;
++        boolean known = owns(slot, key);
++        if (known) started.remove(key);
++        Session detached = known ? detach(key) : null;
++        if (detached != null) detached.lease.close();
++        worker.execute(() -> {
++            try {
++                State s = load();
++                if (!owns(slot, key)) return;
++                started.remove(key);
++                close(key);
++                Binding old = s.bindings.remove(key);
++                if (old != null) {
++                    try { save(s); }
++                    catch (IOException | RuntimeException failure) { s.bindings.put(key, old); throw failure; }
++                }
++            } catch (IOException | RuntimeException error) { report("storage"); }
++        });
++    }
++
++    // Tor 恢复只在存储队列核实归属，不启动入口，也不发探测请求。
++    static void loadOwner(int slot, String key) {
++        String attempt = "owner/" + slot + "/" + key;
++        if (view.owners.containsKey(key) || !restoring.add(attempt)) return;
++        worker.execute(() -> {
++            try {
++                load();
++                synchronized (AccountRoute.class) {
++                    if (!owns(slot, key) || !key.equals(AccountRoute.choice(slot))) return;
++                    if (UserConfig.getInstance(slot).isClientActivated()) AccountRoute.apply(slot);
++                    else AccountRoute.airportReady(slot, key);
++                }
++            } catch (IOException | RuntimeException unavailable) { report("storage"); }
++            finally { restoring.remove(attempt); }
++        });
++    }
++
++    static void start(int slot, String key) {
++        if (!owns(slot, key)) {
++            if (!view.owners.containsKey(key)) retry(slot, key);
++            return;
++        }
++        if (started.add(key) && lookup(key) == null) retry(slot, key);
++    }
++
++    static void retry(int slot, String key) {
++        if (isPool(key)) {
++            Session active = live.get(key);
++            if (active != null && active.verifying) return;
++        }
++        String attempt = slot + "/" + key;
++        if (!isPool(key) || view.owners.containsKey(key) && !owns(slot, key) || !restoring.add(attempt)) return;
++        Session prior = live.get(key);
++        try {
++            recovery.execute(AirportEngine.timed(() -> {
++                try { if (prior == live.get(key)) reconnect(slot, key); }
++                catch (Obsolete stale) { /* 新线路拥有恢复权。 */ }
++                catch (IOException | RuntimeException failure) { report("wait"); }
++                finally { restoring.remove(attempt); }
++            }));
++        } catch (RejectedExecutionException busy) {
++            restoring.remove(attempt);
++            report("wait");
++        }
++    }
++
++    private static void reconnect(int slot, String key) throws IOException {
++        if (!key.equals(AccountRoute.choice(slot)) || SharedConfig.mg_useTor) return;
++        State s = copy();
++        Binding b = s.bindings.get(key);
++        if (b == null || b.slot != slot) { report("missing"); return; }
++        Session prior = live.get(key);
++        synchronized (AccountRoute.class) {
++            if (!key.equals(AccountRoute.choice(slot)) || SharedConfig.mg_useTor) return;
++            started.add(key);
++        }
++        if (!matches(s, b)) {
++            fail(s, b, key, prior);
++            report("missing");
++            return;
++        }
++        // 临时握手成功也不能证明该账号的正式连接可用。先重建原入口。
++        try {
++            install(s, key, b, s.node(b.id), prior);
++        } catch (Obsolete stale) { throw stale; }
++        catch (IOException | RuntimeException failed) {
++            alternate(s, b, key, prior);
++            return;
++        }
++        resumeAndVerify(slot, key, false);
++    }
++
++    private static void resumeAndVerify(int slot, String key, boolean fallback) {
++        synchronized (AccountRoute.class) {
++            Session current = live.get(key);
++            if (current == null || SharedConfig.mg_useTor || !key.equals(AccountRoute.choice(slot))) return;
++            current.verifying = true;
++            AccountRoute.apply(slot);
++            AccountRoute.airportReady(slot, key);
++            AndroidUtilities.runOnUIThread(() -> {
++                if (current != live.get(key) || SharedConfig.mg_useTor || !key.equals(AccountRoute.choice(slot))) return;
++                int status = ConnectionsManager.getInstance(slot).getConnectionState();
++                try {
++                    recovery.execute(AirportEngine.timed(() -> {
++                        try { checkConnection(slot, key, current, fallback, status); }
++                        catch (Obsolete stale) { /* 账号线路已变化。 */ }
++                        catch (IOException | RuntimeException failed) { report("wait"); }
++                        finally { current.verifying = false; }
++                    }));
++                } catch (RejectedExecutionException busy) {
++                    current.verifying = false;
++                    report("wait");
++                }
++            }, 8000);
++        }
++    }
++
++    private static void checkConnection(int slot, String key, Session expected, boolean fallback, int status)
++            throws IOException {
++        if (expected == null || expected != live.get(key) || !key.equals(AccountRoute.choice(slot))
++                || SharedConfig.mg_useTor || !owns(slot, key) || AccountRoute.poolHeld(slot)) return;
++        if (status == ConnectionsManager.ConnectionStateConnected || status == ConnectionsManager.ConnectionStateUpdating
++                || status == ConnectionsManager.ConnectionStateWaitingForNetwork) return;
++        State s = copy();
++        Binding b = s.bindings.get(key);
++        if (b == null || b.slot != slot || !unchanged(b, key, expected)) return;
++        if (fallback) {
++            fail(s, b, key, expected);
++            report("connection");
++        } else alternate(s, b, key, expected);
++    }
++
++    private static void alternate(State s, Binding b, String key, Session prior) throws IOException {
++        try {
++            // 本账号的正式连接失败只影响其租约，不能写成共享节点的测速失败。
++            disk(() -> {
++                synchronized (AccountRoute.class) {
++                    if (!unchanged(b, key, prior) || current(s).bindings.get(key) != b) throw new Obsolete();
++                    if (prior != null) {
++                        prior.connectionFailed = true;
++                        AccountRoute.invalidatePool(b.slot, key);
++                    }
++                }
++                return null;
++            });
++            if (!b.region.isEmpty()) scan(s, b, true);
++            Selection selected = choose(s, b, true);
++            if (selected.node == null || b.id.equals(selected.node.id) || !b.region.equals(selected.node.region))
++                throw new IOException();
++            install(s, key, b, selected.node, prior, true);
++            resumeAndVerify(b.slot, key, true);
++            report("switched");
++        } catch (Obsolete stale) { throw stale; }
++        catch (IOException | RuntimeException failed) {
++            fail(s, b, key, prior);
++            report("connection");
++        }
++    }
++
++    private static void fail(State s, Binding b, String key, Session prior) throws IOException {
++        disk(() -> {
++            synchronized (AccountRoute.class) {
++                if (current(s).bindings.get(key) != b || !unchanged(b, key, prior)) throw new Obsolete();
++                close(key);
++                AccountRoute.apply(b.slot);
++                report("wait");
++            }
++            return null;
++        });
++    }
++
++    private static void applySelection(State s, Binding b, String key, Session prior) throws IOException {
++        int slot = b.slot;
++        Selection selected = choose(s, b);
++        if (!unchanged(b, key, prior)) return;
++        if (selected.node == null) {
++            fail(s, b, key, prior);
++            return;
++        }
++        if (lookup(key) == null || !selected.node.id.equals(b.id)) {
++            install(s, key, b, selected.node, prior);
++        }
++        synchronized (AccountRoute.class) {
++            if (!key.equals(AccountRoute.choice(slot)) || SharedConfig.mg_useTor) return;
++            AccountRoute.apply(slot);
++            AccountRoute.airportReady(slot, key);
++            if (selected.changed) report("switched");
++        }
++    }
++
++    private static void report(String code) {
++        AndroidUtilities.runOnUIThread(() -> AirportPoolActivity.notice(code));
++    }
++
++    private static SharedPreferences markers() { return context().getSharedPreferences("illgram-airport-updates", 0); }
++
++    public interface Result { void done(String code, String key, Summary rejected); }
++    public static void run(String op, int slot, String value, Uri uri, Result callback) {
++        boolean update = "file".equals(op) || "url".equals(op) || "text".equals(op) || "refresh".equals(op);
++        dispatch(op, slot, value, uri, callback, update ? imports.incrementAndGet() : 0);
++    }
++
++    private static void dispatch(String op, int slot, String value, Uri uri, Result callback, long token) {
++        if ("file".equals(op)) {
++            readFile(uri, 10000L, content -> {
++                if (content == null) AndroidUtilities.runOnUIThread(() -> callback.done("update", null, null));
++                else dispatch("text", slot, content, null, callback, token);
++            });
++            return;
++        }
++        Runnable task = () -> {
++            String key = null;
++            String code = "ok";
++            Summary reasons = null;
++            try {
++                if (AirportEngine.deadline(Long.MAX_VALUE) <= System.nanoTime()) throw new Obsolete();
++                switch (op) {
++                    case "load": load(); break;
++                    case "text": replace(value, "", "", token); break;
++                    case "url": fetch(value, token); break;
++                    case "refresh": fetch(copy().url, token); break;
++                    case "scan": retest(); break;
++                    case "schedule": schedule("on".equals(value)); break;
++                    case "AUTO": case "NODE": case "REGION": key = prepare(slot, op, value); break;
++                    default: throw new IOException();
++                }
++            } catch (Rejected rejected) {
++                code = "rejected";
++                reasons = rejected.summary;
++            } catch (IOException | RuntimeException failed) {
++                code = op.equals("load") || op.equals("schedule") ? "storage"
++                        : op.equals("AUTO") || op.equals("NODE") || op.equals("REGION") ? "wait" : "update";
++            }
++            final String status = code, selected = key;
++            final Summary summary = reasons;
++            AndroidUtilities.runOnUIThread(() -> callback.done(status, selected, summary));
++        };
++        try {
++            if ("load".equals(op) || "schedule".equals(op)) worker.execute(task);
++            else network.execute(AirportEngine.timed(task));
++        } catch (RejectedExecutionException busy) {
++            AndroidUtilities.runOnUIThread(() -> callback.done("wait", null, null));
++        }
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/tgnet/AirportSubscription.java b/TMessagesProj/src/main/java/org/telegram/tgnet/AirportSubscription.java
+new file mode 100644
+index 0000000..139371d
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/tgnet/AirportSubscription.java
+@@ -0,0 +1,168 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++package org.telegram.tgnet;
++
++import java.io.*;
++import java.net.*;
++import java.nio.charset.StandardCharsets;
++import java.util.Locale;
++import javax.net.ssl.HttpsURLConnection;
++import javax.net.ssl.SSLParameters;
++import javax.net.ssl.SSLSocket;
++import javax.net.ssl.SSLSocketFactory;
++
++/** 严格的单次 HTTPS GET。固定已检查的地址，不使用全局代理、Cookie 或重定向。 */
++public final class AirportSubscription {
++    private static final int MAX = 2 * 1024 * 1024;
++    private static final int TIMEOUT = 7000;
++    private static final int FETCH_MS = 12000;
++    private AirportSubscription() {}
++
++    public static final class Result {
++        public final byte[] body;
++        public final String userInfo;
++        private Result(byte[] data, String info) { body = data; userInfo = info; }
++    }
++
++    private static IOException error() { return new IOException("POOL_DOWNLOAD"); }
++
++    static boolean allowed(InetAddress ip) {
++        if (ip.isAnyLocalAddress() || ip.isLoopbackAddress() || ip.isLinkLocalAddress() ||
++                ip.isSiteLocalAddress() || ip.isMulticastAddress()) return false;
++        byte[] a = ip.getAddress();
++        int first = a[0] & 255, second = a[1] & 255;
++        if (a.length == 16) {
++            // 排除非全球单播、过渡隧道及文档网段。
++            return (first & 224) == 32 && !(first == 32 && (second == 2 ||
++                    (second == 1 && ((a[2] & 255) == 0 || (a[2] == 13 && a[3] == (byte) 184)))));
++        }
++        return first != 0 && first < 224 && !(first == 100 && second >= 64 && second <= 127) &&
++                !(first == 198 && (second == 18 || second == 19)) && !(first == 192 && second == 0);
++    }
++
++    static SSLSocket tls(Socket socket, String host, int port) throws IOException {
++        try {
++            SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
++            SSLSocket secure = (SSLSocket) factory.createSocket(socket, host, port, true);
++            secure.setSoTimeout(TIMEOUT);
++            SSLParameters parameters = secure.getSSLParameters();
++            parameters.setEndpointIdentificationAlgorithm("HTTPS");
++            secure.setSSLParameters(parameters);
++            secure.startHandshake();
++            if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(host, secure.getSession())) {
++                secure.close();
++                throw error();
++            }
++            return secure;
++        } catch (Exception ignored) { throw error(); }
++    }
++
++    static byte[] request(URI uri) {
++        String path = uri.getRawPath().isEmpty() ? "/" : uri.getRawPath();
++        if (uri.getRawQuery() != null) path += "?" + uri.getRawQuery();
++        return ("GET " + path + " HTTP/1.1\r\nHost: " + uri.getRawAuthority() +
++                "\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII);
++    }
++
++    public static Result fetch(String source) throws IOException {
++        try { return AirportEngine.bounded(FETCH_MS, budget -> download(source, budget)); }
++        catch (IOException failed) { throw error(); }
++    }
++
++    private static Result download(String source, AirportEngine.Budget budget) throws IOException {
++        try {
++            if (source.length() > 8192 || !source.matches("[!-~]+")) throw error();
++            URI uri = new URI(source);
++            String host = uri.getHost();
++            if (!"https".equalsIgnoreCase(uri.getScheme()) || host == null || host.contains("%") ||
++                    uri.getRawUserInfo() != null || uri.getRawFragment() != null) throw error();
++            int port = uri.getPort() == -1 ? 443 : uri.getPort();
++            if (port < 1 || port > 65535) throw error();
++            InetAddress[] resolved = InetAddress.getAllByName(host);
++            budget.check();
++            for (InetAddress ip : resolved) if (!allowed(ip)) throw error();
++            try (Socket socket = budget.keep(new Socket(Proxy.NO_PROXY))) {
++                socket.connect(new InetSocketAddress(resolved[0], port), TIMEOUT);
++                try (SSLSocket secure = tls(socket, host, port)) {
++                    secure.getOutputStream().write(request(uri));
++                    secure.getOutputStream().flush();
++                    return parse(new BufferedInputStream(secure.getInputStream()));
++                }
++            }
++        } catch (Exception ignored) { throw error(); }
++    }
++
++    private static final class Reader {
++        final InputStream input;
++        final long deadline = System.nanoTime() + 20000000000L;
++        int remaining = 32768;
++        Reader(InputStream input) { this.input = input; }
++
++        String line() throws IOException {
++            StringBuilder line = new StringBuilder();
++            while (--remaining > 0 && line.length() <= 8192 && deadline - System.nanoTime() > 0) {
++                int c = input.read();
++                if (c == '\r' && input.read() == '\n') return line.toString();
++                if (c != '\t' && (c < 32 || c > 126)) throw error();
++                line.append((char)c);
++            }
++            throw error();
++        }
++
++        void copy(ByteArrayOutputStream out, int count) throws IOException {
++            if (count > MAX - out.size()) throw error();
++            byte[] buffer = new byte[8192];
++            while (count != 0) {
++                if (deadline - System.nanoTime() <= 0) throw error();
++                int n = input.read(buffer, 0, count < 0 ? buffer.length : Math.min(count, buffer.length));
++                if (n == -1 && count < 0) return;
++                if (n <= 0 || n > MAX - out.size()) throw error();
++                out.write(buffer, 0, n);
++                if (count > 0) count -= n;
++            }
++        }
++    }
++
++    static Result parse(InputStream input) throws IOException {
++        Reader reader = new Reader(input);
++        if (!reader.line().matches("HTTP/1\\.[01] 200( .*)?")) throw error();
++        String info = "";
++        boolean chunked = false;
++        int length = -1;
++        for (String line; !(line = reader.line()).isEmpty(); ) {
++            int colon = line.indexOf(':');
++            if (colon < 1 || !line.substring(0, colon).matches("[A-Za-z0-9_-]+")) throw error();
++            String value = line.substring(colon + 1).trim();
++            switch (line.substring(0, colon).toLowerCase(Locale.ROOT)) {
++                case "content-length":
++                    if (length >= 0 || !value.matches("[0-9]{1,8}")) throw error();
++                    length = Integer.parseInt(value);
++                    break;
++                case "transfer-encoding":
++                    if (chunked || !"chunked".equalsIgnoreCase(value)) throw error();
++                    chunked = true;
++                    break;
++                case "content-encoding":
++                    if (!"identity".equalsIgnoreCase(value)) throw error();
++                    break;
++                case "subscription-userinfo":
++                    if (!info.isEmpty() || value.length() > 1024) throw error();
++                    info = value;
++                    break;
++            }
++        }
++        ByteArrayOutputStream data = new ByteArrayOutputStream();
++        if (chunked) {
++            if (length >= 0) throw error();
++            while (true) {
++                String hex = reader.line();
++                if (!hex.matches("[0-9A-Fa-f]{1,7}")) throw error();
++                int bytes = Integer.parseInt(hex, 16);
++                reader.copy(data, bytes);
++                if (!reader.line().isEmpty()) throw error();
++                if (bytes == 0) break;
++            }
++        } else reader.copy(data, length);
++        if (data.size() == 0) throw error();
++        return new Result(data.toByteArray(), info);
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/tgnet/AirportVault.java b/TMessagesProj/src/main/java/org/telegram/tgnet/AirportVault.java
+new file mode 100644
+index 0000000..68a0ff1
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/tgnet/AirportVault.java
+@@ -0,0 +1,121 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++package org.telegram.tgnet;
++
++import android.content.Context;
++import android.security.keystore.KeyGenParameterSpec;
++import android.security.keystore.KeyProperties;
++import android.util.AtomicFile;
++
++import java.io.ByteArrayOutputStream;
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.FileOutputStream;
++import java.io.IOException;
++import java.security.KeyStore;
++import java.util.Arrays;
++import javax.crypto.Cipher;
++import javax.crypto.KeyGenerator;
++import javax.crypto.SecretKey;
++import javax.crypto.spec.GCMParameterSpec;
++
++/** 仅存一份已认证的密文。密钥丢失或密文损坏不能当作初次使用。 */
++public final class AirportVault {
++    private static final String ALIAS = "illgram.airport.pool.v1";
++    private static final String MODE = "AES/GCM/NoPadding";
++    private static final byte[] HEADER = {'I','L','P',1};
++    private static final int MAX = 4 * 1024 * 1024;
++    private static final int IV = 12, TAG = 16, OVERHEAD = HEADER.length + IV + TAG;
++    private AirportVault() {}
++
++    private static IOException unavailable() { return new IOException("POOL_STORAGE"); }
++
++    private static SecretKey key(boolean create) throws Exception {
++        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
++        store.load(null);
++        if (store.containsAlias(ALIAS)) return (SecretKey) store.getKey(ALIAS, null);
++        if (!create) throw unavailable();
++        KeyGenerator gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
++        gen.init(new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
++                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
++                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
++                .setKeySize(256).setRandomizedEncryptionRequired(true).build());
++        return gen.generateKey();
++    }
++
++    static byte[] seal(SecretKey key, byte[] data) throws IOException {
++        try {
++            if (data.length == 0 || data.length > MAX) throw unavailable();
++            Cipher c = Cipher.getInstance(MODE);
++            c.init(Cipher.ENCRYPT_MODE, key);
++            c.updateAAD(HEADER);
++            byte[] nonce = c.getIV();
++            if (nonce.length != IV) throw unavailable();
++            byte[] blob = Arrays.copyOf(HEADER, OVERHEAD + data.length);
++            System.arraycopy(nonce, 0, blob, HEADER.length, IV);
++            if (c.doFinal(data, 0, data.length, blob, HEADER.length + IV) != data.length + TAG) throw unavailable();
++            return blob;
++        } catch (Exception ignored) { throw unavailable(); }
++    }
++
++    static byte[] unseal(SecretKey key, byte[] blob) throws IOException {
++        try {
++            if (blob.length <= OVERHEAD || blob.length > MAX + OVERHEAD ||
++                    !Arrays.equals(HEADER, Arrays.copyOf(blob, HEADER.length))) throw unavailable();
++            Cipher c = Cipher.getInstance(MODE);
++            c.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(TAG * 8, blob, HEADER.length, IV));
++            c.updateAAD(HEADER);
++            return c.doFinal(blob, HEADER.length + IV, blob.length - HEADER.length - IV);
++        } catch (Exception ignored) { throw unavailable(); }
++    }
++
++    private static AtomicFile file(Context context) throws IOException {
++        File dir = context.getNoBackupFilesDir();
++        if (dir == null || !dir.isDirectory()) throw unavailable();
++        return new AtomicFile(new File(dir, "airport.pool"));
++    }
++
++    private static boolean exists(AtomicFile file) {
++        File base = file.getBaseFile();
++        return base.exists() || new File(base.getPath() + ".bak").exists();
++    }
++
++    private static byte[] load(AtomicFile file) throws IOException {
++        try (FileInputStream in = file.openRead()) {
++            ByteArrayOutputStream data = new ByteArrayOutputStream();
++            byte[] buffer = new byte[8192];
++            for (int n; (n = in.read(buffer)) != -1; ) {
++                if (n > MAX + OVERHEAD - data.size()) throw unavailable();
++                data.write(buffer, 0, n);
++            }
++            return data.toByteArray();
++        }
++    }
++
++    public static synchronized byte[] read(Context context) throws IOException {
++        try {
++            AtomicFile file = file(context);
++            if (!exists(file)) return new byte[0];
++            return unseal(key(false), load(file));
++        } catch (Exception ignored) { throw unavailable(); }
++    }
++
++    public static synchronized void write(Context context, byte[] data) throws IOException {
++        try {
++            AtomicFile file = file(context);
++            boolean have = exists(file);
++            SecretKey key = key(!have);
++            if (have) Arrays.fill(unseal(key, load(file)), (byte) 0);
++            byte[] sealed = seal(key, data);
++            FileOutputStream out = file.startWrite();
++            try {
++                out.write(sealed);
++                out.getFD().sync();
++                file.finishWrite(out);
++            } catch (Exception error) {
++                file.failWrite(out);
++                throw unavailable();
++            }
++            if (!Arrays.equals(sealed, load(file))) throw unavailable();
++        } catch (Exception ignored) { throw unavailable(); }
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java b/TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java
+index 4873726..99fb794 100644
+--- a/TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java
++++ b/TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java
+@@ -478,7 +478,20 @@ public class ConnectionsManager extends BaseController {
+                     downloadSize = ((TLRPC.TL_upload_getCdnFile) object).limit;
+                 }
+             }
+-            native_sendRequest(currentAccount, buffer.address, flags, datacenterId, connectionType, immediate, requestToken, downloadSize);
++            // 序列化期间也可能切换代理池。最终入队与本槽的阻断设置严格排序。
++            synchronized (AccountRoute.dispatchLock(currentAccount)) {
++                if (!AccountRoute.poolHeld(currentAccount)) {
++                    native_sendRequest(currentAccount, buffer.address, flags, datacenterId, connectionType, immediate, requestToken, downloadSize);
++                    return;
++                }
++            }
++            requestCallbacks.remove(requestToken);
++            buffer.reuse();
++            TLRPC.TL_error unavailable = new TLRPC.TL_error();
++            unavailable.code = -1000;
++            unavailable.text = "LOGIN_ENVIRONMENT_UNAVAILABLE";
++            if (onComplete != null) onComplete.run(null, unavailable);
++            else if (onCompleteTimestamp != null) onCompleteTimestamp.run(null, unavailable, 0);
+         } catch (Exception e) {
+             FileLog.e(e);
+         }
+@@ -934,7 +947,13 @@ public class ConnectionsManager extends BaseController {
+         AndroidUtilities.runOnUIThread(() -> {
+             getInstance(currentAccount).connectionState = state;
+             if (state == ConnectionStateConnectingToProxy && !SharedConfig.mg_useTor && AccountRoute.pinned(currentAccount)) {
++                final String observed = AccountRoute.choice(currentAccount);
++                final long version = AccountRoute.routeVersion(currentAccount);
+                 AndroidUtilities.runOnUIThread(() -> {
++                    if (AirportRoutes.isPool(observed) && observed.equals(AccountRoute.choice(currentAccount))
++                            && version != 0 && AccountRoute.routeVersion(currentAccount) == version
++                            && getInstance(currentAccount).getConnectionState() == ConnectionStateConnectingToProxy
++                            && !SharedConfig.mg_useTor) AirportRoutes.retry(currentAccount, observed);
+                     if ((currentAccount == UserConfig.selectedAccount || UserConfig.getInstance(currentAccount).hasLoginScreen())
+                             && !SharedConfig.mg_useTor && AccountRoute.pinned(currentAccount)
+                             && getInstance(currentAccount).getConnectionState() == ConnectionStateConnectingToProxy)
+@@ -1140,13 +1159,13 @@ public class ConnectionsManager extends BaseController {
+             if (!UserConfig.isAccountSlotInUse(a)) continue;
+             synchronized (AccountRoute.class) {
+                 if (AccountRoute.applyOverride(a)) continue;
+-                if (webUnavailable && AccountRoute.waitForWeb(a)) continue;
++                if (webUnavailable) { if (!AccountRoute.waitForWeb(a)) AccountRoute.block(a); continue; }
+                 if (enabled && settings != null && settings.isValid()) {
+-                    native_setProxySettings(a, address, port, username, password, secret);
++                    AccountRoute.applyTransport(a, settings, address, port, username, password, secret);
+                 } else if (enabled) {
+-                    native_setProxySettings(a, "127.0.0.1", 1, "", "", "");
++                    AccountRoute.block(a);
+                 } else {
+-                    native_setProxySettings(a, "", 1080, "", "", "");
++                    AccountRoute.applyTransport(a, null, "", 1080, "", "", "");
+                 }
+             }
+             if (Instance.get(a) == null || !AccountRoute.canAutoStart(a)) continue;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/AccountProxyActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/AccountProxyActivity.java
+index 646eaea..5210b51 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/AccountProxyActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/AccountProxyActivity.java
+@@ -8,6 +8,7 @@ import org.telegram.messenger.ApplicationLoader;
+ import org.telegram.messenger.SharedConfig;
+ import org.telegram.messenger.UserConfig;
+ import org.telegram.tgnet.AccountRoute;
++import org.telegram.tgnet.AirportRoutes;
+ import org.telegram.tgnet.DevicePrivacy;
+ import org.fluxgram.core.LoginPolicy;
+ import org.telegram.ui.ActionBar.BaseFragment;
+@@ -28,6 +29,51 @@ public final class AccountProxyActivity extends UniversalFragment {
+     private boolean opening;
+     private LoginPolicy.Environment environment = LoginPolicy.start();
+     private String pinnedKey;
++    private String draftPool;
++    private static final int POOL = -27040;
++
++    private void discardDraft() {
++        if (draftPool != null && !draftPool.equals(AccountRoute.choice(slot))) AirportRoutes.release(slot, draftPool);
++        draftPool = null;
++    }
++
++    @Override
++    public void onFragmentDestroy() {
++        discardDraft();
++        super.onFragmentDestroy();
++    }
++
++    private static String poolLabel(String key) {
++        AirportRoutes.Snapshot pool = AirportRoutes.snapshot();
++        if (pool.missing(key)) return text("原节点无法匹配，等待恢复或重新选择",
++                "Node not found. Wait for it to return or choose another");
++        String name = pool.label(key);
++        return name != null && AccountRoute.lookup(key) != null ? name
++                : text("节点未就绪，等待或重新选择", "Waiting for a node. Retry or choose another");
++    }
++
++    private void poolChosen(String key) {
++        org.telegram.messenger.voip.VoIPService call = org.telegram.messenger.voip.VoIPService.getSharedInstance();
++        if (call != null && call.getAccount() == slot) {
++            AirportRoutes.release(slot, key);
++            AirportPoolActivity.notice("ongoing");
++            return;
++        }
++        if (isFinished || opening || !AirportRoutes.isPool(key) || AccountRoute.lookup(key) == null) {
++            AirportRoutes.release(slot, key);
++            AirportPoolActivity.notice("wait");
++            return;
++        }
++        discardDraft();
++        if (adding) {
++            draftPool = pinnedKey = key;
++            environment = LoginPolicy.environment(true, LoginPolicy.Choice.PINNED, environment.random);
++        } else if (!AccountRoute.selectChecked(slot, key, !UserConfig.getInstance(slot).isClientActivated())) {
++            AirportRoutes.release(slot, key);
++            AirportPoolActivity.notice("storage");
++        }
++        if (listView != null) listView.adapter.update(false);
++    }
+ 
+     private String chosen() {
+         if (environment.choice == LoginPolicy.Choice.PINNED) return pinnedKey;
+@@ -94,6 +140,7 @@ public final class AccountProxyActivity extends UniversalFragment {
+         String key = AccountRoute.choice(slot);
+         if (AccountRoute.FOLLOW.equals(key)) return follow();
+         if (AccountRoute.DIRECT.equals(key)) return direct();
++        if (AirportRoutes.isPool(key)) return poolLabel(key);
+         ProxySettings p = AccountRoute.lookup(key);
+         return p == null ? text("代理缺失，等待选择", "Proxy missing. Choose another") : address(p);
+     }
+@@ -143,7 +190,7 @@ public final class AccountProxyActivity extends UniversalFragment {
+                 case TOR: route = text("当前所有账号使用 Tor", "All accounts use Tor"); break;
+                 case GLOBAL: route = text("本次登录跟随全局代理", "Login uses the global proxy"); break;
+                 case DIRECT: route = text("本次登录将直连", "Login connects directly"); break;
+-                case PINNED: route = address(proxy); break;
++                case PINNED: route = AirportRoutes.isPool(key) ? poolLabel(key) : address(proxy); break;
+                 default: route = text("代理不可用，等待恢复或重新选择", "Proxy unavailable. Wait or choose another");
+             }
+             items.add(UItem.asShadow(route));
+@@ -164,6 +211,15 @@ public final class AccountProxyActivity extends UniversalFragment {
+             items.add(UItem.asShadow(text("Tor 已接管全部账号，关闭后使用下方选择",
+                     "Tor controls all accounts. Your choice applies after Tor is turned off")));
+         }
++        if (AccountRoute.poolHeld(slot)) {
++            items.add(UItem.asShadow(text("线路未保存，连接已暂停。请检查节点或存储并重新选择。", "Route not saved. Connection paused. Check the node or storage and choose again.")));
++        }
++        items.add(UItem.asButton(POOL, AirportPoolActivity.title(), AirportRoutes.isPool(key) ? poolLabel(key)
++                : text("登录自动选节点", "Auto-select on login")));
++        if (AirportRoutes.isPool(key)) {
++            items.add(UItem.asShadow(text("代理池不支持 UDP。通话会绕过节点，只有确认后才会继续。需要直连的网页文件下载已阻止。域名解析（DNS）、网页、外部下载、网络探测与系统推送仍可能直连。",
++                    "The pool does not support UDP. Calls bypass the node and require your confirmation. Direct HTTP file downloads are blocked. DNS, websites, external downloads, network checks and system push may still connect directly.")));
++        }
+         items.add(UItem.asRadio(FOLLOW, follow()).setChecked(AccountRoute.FOLLOW.equals(key)));
+         items.add(UItem.asRadio(DIRECT, direct()).setChecked(AccountRoute.DIRECT.equals(key)));
+         items.add(UItem.asHeader(text("代理池", "Proxy pool")));
+@@ -186,7 +242,7 @@ public final class AccountProxyActivity extends UniversalFragment {
+         items.add(UItem.asButton(ADD, text("添加代理", "Add proxy")).accent());
+         items.add(UItem.asShadow(text("指定代理只用于本账号的 Telegram 连接，失败时等待，不自动直连。Tor 开启时接管所有账号。",
+                 "A fixed proxy routes this account’s Telegram connections. Failures wait without direct fallback. Tor overrides all accounts.")));
+-        items.add(UItem.asShadow(text("一对一通话仅支持 SOCKS5，其他类型可能直连。指定代理后，图片和文件的 HTTP 下载仅支持免认证 SOCKS5，其他类型会阻止这些下载。群通话、网页、外部下载、域名解析、网络探测与系统推送可能直连。",
++        if (!AirportRoutes.isPool(key)) items.add(UItem.asShadow(text("一对一通话仅支持 SOCKS5，其他类型可能直连。指定代理后，图片和文件的 HTTP 下载仅支持免认证 SOCKS5，其他类型会阻止这些下载。群通话、网页、外部下载、域名解析、网络探测与系统推送可能直连。",
+                 "Private calls may connect directly unless using SOCKS5. HTTP image and file downloads require unauthenticated SOCKS5 and are blocked with other fixed proxies. Group calls, websites, external downloads, DNS, network checks and system push may connect directly.")));
+     }
+ 
+@@ -196,6 +252,7 @@ public final class AccountProxyActivity extends UniversalFragment {
+         if (adding && item.id == ENVIRONMENT) {
+             environment = LoginPolicy.environment(!environment.enabled, environment.choice, environment.random);
+             if (!environment.enabled) pinnedKey = null;
++            if (!environment.enabled) discardDraft();
+             if (listView != null) listView.adapter.update(false);
+             return;
+         }
+@@ -228,6 +285,10 @@ public final class AccountProxyActivity extends UniversalFragment {
+             if (listView != null) listView.adapter.update(false);
+             return;
+         }
++        if (item.id == POOL) {
++            if (!presentFragment(new AirportPoolActivity(slot, this::poolChosen))) AirportPoolActivity.notice("wait");
++            return;
++        }
+         if (item.id == ADD) {
+             presentFragment(new ProxySettingsActivity().addToPoolOnly());
+             return;
+@@ -244,6 +305,7 @@ public final class AccountProxyActivity extends UniversalFragment {
+             }
+         } else return;
+         if (adding) {
++            discardDraft();
+             environment = LoginPolicy.environment(true, AccountRoute.mode(key), environment.random);
+             pinnedKey = environment.choice == LoginPolicy.Choice.PINNED ? key : null;
+             if (listView != null) listView.adapter.update(false);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/AirportPoolActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/AirportPoolActivity.java
+new file mode 100644
+index 0000000..d241596
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/AirportPoolActivity.java
+@@ -0,0 +1,306 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++package org.telegram.ui;
++
++import android.app.Activity;
++import android.app.AlertDialog;
++import android.content.Intent;
++import android.net.Uri;
++import android.os.Build;
++import android.text.InputFilter;
++import android.text.InputType;
++import android.text.method.PasswordTransformationMethod;
++import android.view.View;
++import android.view.WindowManager;
++import android.view.inputmethod.EditorInfo;
++import android.widget.EditText;
++import android.widget.Toast;
++import java.text.DateFormat;
++import java.util.*;
++import java.util.function.Consumer;
++import org.fluxgram.core.AirportPool;
++import org.telegram.messenger.ApplicationLoader;
++import org.telegram.tgnet.AirportRoutes;
++import org.telegram.tgnet.AirportRoutes.Row;
++import org.telegram.tgnet.AirportRoutes.Snapshot;
++import org.telegram.ui.Components.UItem;
++import org.telegram.ui.Components.UniversalAdapter;
++import org.telegram.ui.Components.UniversalFragment;
++
++/** 只展示经过共享规则清洗的名称、地区、协议及延迟。 */
++public final class AirportPoolActivity extends UniversalFragment {
++    private static final int LINK = -1, TEXT = -2, FILE = -3, UPDATE = -4, PERIODIC = -5,
++            AUTO = -6, NODE = -7, REGION = -8, SCAN = -9, HELP = -10, PICK = 27041;
++    private final int slot;
++    private final Consumer<String> selected;
++    private int mode = NODE;
++    private boolean busy, picking;
++    private AlertDialog input;
++    private String status;
++    private boolean help;
++    private AirportPool.Summary lastRejected;
++
++    AirportPoolActivity(int slot, Consumer<String> selected) {
++        this.slot = slot;
++        this.selected = selected;
++    }
++
++    private static String text(String zh, String en) { return IllgramFilters.chinese() ? zh : en; }
++    static String title() { return text("机场一键变代理池", "Import a subscription as a proxy pool"); }
++    @Override protected CharSequence getTitle() { return title(); }
++
++    public static void notice(String code) {
++        Toast.makeText(ApplicationLoader.applicationContext, message(code), Toast.LENGTH_LONG).show();
++    }
++
++    private static String message(String code) {
++        switch (code) {
++            case "storage": return text("无法读取或保存代理池，请解锁设备并检查存储", "Unlock your device and check storage to access the pool");
++            case "missing": return text("原节点无法匹配，请重新选择。连接已暂停", "Node not found. Connection paused until you choose again");
++            case "switched": return text("原节点失效，已换到同地区可用节点", "Switched to an available node in the same region");
++            case "connection": return text("账号连接未恢复，同地区没有可用入口，请重试或重新选择。不会自动直连",
++                    "Account still offline. No working route in this region. Retry or choose another. No direct fallback.");
++            case "wait": return text("节点未就绪或无法保存，请重试。不会自动直连", "Node unavailable or settings could not be saved. Retry. No direct fallback");
++            case "ongoing": return text("请先结束本账号的通话，再使用代理池", "End this account’s call before using the pool");
++            case "update": return text("导入或更新失败，请检查 HTTPS 链接或文件。已保留原节点", "Check the HTTPS link or file. Existing nodes were kept");
++            default: return text("已完成", "Done");
++        }
++    }
++
++    private static String rejected(Map<String,Integer> reasons) {
++        StringBuilder result = new StringBuilder();
++        for (Map.Entry<String,Integer> entry : reasons.entrySet()) {
++            String reason;
++            switch (entry.getKey()) {
++                case "unsupported": continue;
++                case "options": reason = text("参数不支持或不安全", "Unsupported or unsafe options"); break;
++                case "limit": reason = text("超过 2 MiB 或 1000 个节点", "Over 2 MiB or 1,000 nodes"); break;
++                default: reason = text("格式错误或缺少参数", "Invalid or incomplete");
++            }
++            if (result.length() > 0) result.append(" · ");
++            result.append(reason).append(" × ").append(entry.getValue());
++        }
++        return result.toString();
++    }
++
++    private static void summary(ArrayList<UItem> items, AirportPool.Summary summary, Snapshot current) {
++        if (summary == null) return;
++        items.add(UItem.asShadow(text("可导入 ", "Importable ") + summary.imported
++                + text(" · 不支持 ", " · Unsupported ") + summary.unsupported
++                + text(" · 重复 ", " · Duplicates ") + summary.duplicates));
++        if (current != null) {
++            int reachable = 0, untested = 0;
++            for (Row row : current.rows) {
++                if (row.latency >= 0) reachable++;
++                else if (row.latency == -2) untested++;
++            }
++            items.add(UItem.asShadow(text("实测可用 ", "Reachable ") + reachable
++                    + text(" · 未测 ", " · Untested ") + untested
++                    + text(" · 不可用 ", " · Unavailable ") + (current.rows.size() - reachable - untested)));
++        }
++        for (Map.Entry<String,Integer> entry : summary.unsupportedTypes.entrySet()) {
++            String type = "Other".equals(entry.getKey()) ? text("其他协议", "Other protocols") : entry.getKey();
++            items.add(UItem.asShadow(text("不支持 ", "Unsupported ") + type + " × " + entry.getValue()));
++        }
++        String reasons = rejected(summary.rejected);
++        if (!reasons.isEmpty()) items.add(UItem.asShadow(reasons));
++        if (!summary.pendingEntries.isEmpty()) {
++            StringBuilder positions = new StringBuilder();
++            for (int index : summary.pendingEntries) positions.append(" #").append(index);
++            items.add(UItem.asShadow(text("待确认 ", "Needs review ") + summary.pendingEntries.size() + positions
++                    + text("。已跳过测速，请核对这些条目，改名后重新导入。", ". Not tested. Check these entries, rename and import again.")));
++        }
++        for (Map.Entry<String,String> notice : summary.notices.entrySet()) {
++            String value = notice.getValue();
++            String label;
++            switch (notice.getKey()) {
++                case "traffic":
++                    if (current != null && current.remaining >= 0) continue;
++                    label = text("剩余流量", "Remaining data"); break;
++                case "expiry":
++                    if (current != null && current.expires > 0 && current.expires <= Long.MAX_VALUE / 1000) continue;
++                    label = text("到期时间", "Expiry"); break;
++                case "reset":
++                    label = text("流量重置", "Data reset");
++                    if (!value.isEmpty()) value += text(" 天后", " days");
++                    break;
++                case "website":
++                    items.add(UItem.asShadow(text("订阅包含官网信息，已隐藏地址", "Website information found. Address withheld")));
++                    continue;
++                default: continue;
++            }
++            items.add(UItem.asShadow(text("订阅说明 · ", "Subscription note · ") + label
++                    + (value.isEmpty() ? text("（详情已隐藏）", " (details withheld)") : " " + value)));
++        }
++    }
++
++    @Override protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
++        Snapshot s = AirportRoutes.snapshot();
++        items.add(UItem.asButton(HELP, text("三步使用说明", "How to use in 3 steps"), help ? text("收起", "Hide") : text("查看", "Show")));
++        if (help) {
++            items.add(UItem.asShadow(text("1. 打开「机场一键变代理池」。", "1. Open “Import a subscription as a proxy pool”.")));
++            items.add(UItem.asShadow(text("2. 粘贴机场给你的订阅链接，或选文件。导入后先看有多少个节点可选。",
++                    "2. Paste your subscription link or choose a file. Check how many nodes were imported.")));
++            items.add(UItem.asShadow(text("3. 点「登录自动选节点」，选好后返回，按提示继续登录或保存。",
++                    "3. Tap “Auto-select on login”, go back and follow the prompts to sign in or save.")));
++            items.add(UItem.asShadow(text("如果显示等待，请点「重测 Telegram 延迟」或换一个节点。",
++                    "If it says waiting, tap “Retest Telegram latency” or choose another node.")));
++        }
++        items.add(UItem.asButton(LINK, text("粘贴订阅链接", "Paste subscription link")));
++        items.add(UItem.asButton(TEXT, text("粘贴节点或配置", "Paste nodes or configuration")));
++        items.add(UItem.asButton(FILE, text("从文件导入", "Import from file")));
++        items.add(UItem.asShadow(text("支持 HTTPS 订阅、Clash YAML、Base64 和分享链接。导入会替换当前池，无法匹配的账号将等待。只粘贴你信任的来源。",
++                "HTTPS subscriptions, Clash YAML, Base64 and share links. Import replaces the pool. Unmatched accounts will wait. Only use trusted sources.")));
++        if (busy || status != null) items.add(UItem.asShadow(busy ? text("处理中，请稍候", "Working…") : status));
++        if (lastRejected != null) {
++            summary(items, lastRejected, null);
++            if (s.summary != null) items.add(UItem.asShadow(text("当前仍使用原代理池", "Previous pool still in use")));
++        }
++        summary(items, s.summary, s);
++        items.add(UItem.asButton(UPDATE, text("立即更新订阅", "Update subscription now")).setEnabled(s.remote));
++        items.add(UItem.asCheck(PERIODIC, text("每 12 小时自动更新", "Update every 12 hours")).setChecked(s.scheduled).setEnabled(s.remote));
++        items.add(UItem.asShadow(text("仅有订阅链接时可更新。应用运行时定时更新，重开后补做过期更新。", "Requires a subscription link. Updates while the app runs and catches up after reopening.")));
++        if (s.remaining >= 0) items.add(UItem.asShadow(text("剩余流量 ", "Remaining data ") + android.text.format.Formatter.formatFileSize(ApplicationLoader.applicationContext, s.remaining)));
++        if (s.expires > 0 && s.expires <= Long.MAX_VALUE / 1000) {
++            items.add(UItem.asShadow(text("到期时间 ", "Expires ") + DateFormat.getDateTimeInstance().format(new Date(s.expires * 1000))));
++        }
++        items.add(UItem.asButton(SCAN, text("重测 Telegram 延迟", "Retest Telegram latency")).setEnabled(!s.rows.isEmpty()));
++        items.add(UItem.asButton(AUTO, text("登录自动选节点", "Auto-select on login")).accent().setEnabled(!s.rows.isEmpty()));
++        items.add(UItem.asRadio(NODE, text("指定节点", "Choose a node")).setChecked(mode == NODE));
++        items.add(UItem.asRadio(REGION, text("指定地区自动选", "Auto-select by region")).setChecked(mode == REGION));
++        items.add(UItem.asShadow(text("只在 Telegram 可用节点中选择。优先空闲、低延迟，固定后仅在失效时切换同地区。没有可用节点就等待。代理池不支持 UDP。通话会绕过节点，默认取消。只有点「继续」才会发起。",
++                "Uses reachable nodes, preferring unused ones with low latency. Failover stays in the same region or waits. The pool does not support UDP. Calls bypass the node. Cancel is the default. Only Continue starts the call.")));
++        Set<String> regions = new TreeSet<>();
++        for (Row row : s.rows) if (!row.region.isEmpty()) regions.add(row.region);
++        int id = 1;
++        if (mode == REGION) {
++            if (regions.isEmpty()) items.add(UItem.asShadow(text("没有识别出地区，请指定节点", "No recognized region. Choose a node")));
++            for (String region : regions) {
++                UItem item = UItem.asButton(id++, region);
++                item.object = region;
++                items.add(item);
++            }
++        } else {
++            for (Row row : s.rows) {
++                String latency = row.latency == -2 ? text("未测", "Untested") : row.latency < 0 ? text("不可用", "Unavailable") : row.latency + " ms";
++                UItem item = UItem.asButton(id++, row.name, (row.region.isEmpty() ? "—" : row.region) + " · " + row.type + " · " + latency);
++                item.object = row;
++                items.add(item);
++            }
++        }
++    }
++
++    private void refreshRows() { if (listView != null) listView.adapter.update(false); }
++
++    private void execute(String op, String value, Uri uri) {
++        if (busy || isFinished) return;
++        busy = true;
++        refreshRows();
++        AirportRoutes.run(op, slot, value, uri, (code, key, errors) -> {
++            busy = false;
++            if (isFinished) { AirportRoutes.release(slot, key); return; }
++            if (key != null) {
++                selected.accept(key);
++                finishFragment();
++                return;
++            }
++            if (!"load".equals(op) || !"ok".equals(code)) {
++                lastRejected = errors;
++                status = "rejected".equals(code) ? text("本次未导入，原池不变", "Nothing imported. Pool unchanged") : message(code);
++            }
++            refreshRows();
++        });
++    }
++
++    private static String networkNotice() {
++        return text("订阅由本机网络直接获取，即使已开启 Tor 或代理池。订阅服务方可能看到你的公网 IP。",
++                "Subscriptions use the device network directly, even with Tor or the proxy pool enabled. The provider may see your public IP.");
++    }
++
++    private static AlertDialog confirmUpdate(Activity activity, boolean periodic, Runnable accept) {
++        return new AlertDialog.Builder(activity)
++                .setTitle(periodic ? text("开启每 12 小时更新？", "Update every 12 hours?") : text("立即更新？", "Update now?"))
++                .setMessage(networkNotice())
++                .setNegativeButton(text("取消", "Cancel"), null)
++                .setPositiveButton(text("继续", "Continue"), (dialog, which) -> accept.run()).create();
++    }
++
++    private static AlertDialog prompt(Activity activity, boolean url, Consumer<String> accept) {
++        EditText input = new EditText(activity);
++        input.setId(android.R.id.input);
++        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
++                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | (url ? 0 : InputType.TYPE_TEXT_FLAG_MULTI_LINE));
++        input.setSingleLine(url);
++        input.setMaxLines(url ? 1 : 5);
++        input.setTransformationMethod(PasswordTransformationMethod.getInstance());
++        input.setSaveEnabled(false);
++        input.setSaveFromParentEnabled(false);
++        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(AirportPool.MAX_BYTES + 1)});
++        if (Build.VERSION.SDK_INT >= 26) {
++            input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
++            input.setImeOptions(input.getImeOptions() | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
++        }
++        if (Build.VERSION.SDK_INT >= 29) input.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
++        AlertDialog dialog = new AlertDialog.Builder(activity)
++                .setTitle(url ? text("粘贴 HTTPS 订阅链接", "Paste HTTPS subscription link") : text("粘贴节点或配置", "Paste nodes or configuration"))
++                .setMessage(url ? networkNotice() : null)
++                .setView(input)
++                .setNegativeButton(text("取消", "Cancel"), (d, which) -> input.getText().clear())
++                .setPositiveButton(text("导入", "Import"), (d, which) -> {
++                    String value = input.getText().toString();
++                    input.getText().clear();
++                    accept.accept(url ? value.trim() : value);
++                }).create();
++        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
++        return dialog;
++    }
++
++    @Override protected void onClick(UItem item, View v, int position, float x, float y) {
++        if (picking || input != null || isFinished) return;
++        if (item.id == HELP) { help = !help; refreshRows(); return; }
++        if (busy) return;
++        switch (item.id) {
++            case LINK: case TEXT:
++                if (getParentActivity() == null) return;
++                input = prompt(getParentActivity(), item.id == LINK, val -> execute(item.id == LINK ? "url" : "text", val, null));
++                if (showDialog(input, dismissed -> {
++                    EditText edit = ((AlertDialog) dismissed).findViewById(android.R.id.input);
++                    if (edit != null) edit.getText().clear();
++                    input = null;
++                }) == null) { input = null; notice("update"); }
++                return;
++            case FILE:
++                picking = true;
++                try {
++                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
++                    intent.putExtra(Intent.EXTRA_LOCAL_ONLY, true);
++                    startActivityForResult(intent, PICK);
++                } catch (RuntimeException missing) { picking = false; notice("update"); }
++                return;
++            case UPDATE: case PERIODIC:
++                boolean periodic = item.id == PERIODIC;
++                if (periodic && AirportRoutes.snapshot().scheduled) { execute("schedule", "off", null); return; }
++                Activity activity = getParentActivity();
++                if (activity != null) showDialog(confirmUpdate(activity, periodic,
++                        () -> execute(periodic ? "schedule" : "refresh", "on", null)));
++                return;
++            case SCAN: execute("scan", "", null); return;
++            case NODE: case REGION: mode = item.id; refreshRows(); return;
++            case AUTO: execute("AUTO", "", null); return;
++            default:
++                if (item.object instanceof Row) execute("NODE", ((Row) item.object).id, null);
++                else if (item.object instanceof String) execute("REGION", (String) item.object, null);
++        }
++    }
++
++    @Override public void onActivityResultFragment(int code, int result, Intent data) {
++        if (code != PICK) { super.onActivityResultFragment(code, result, data); return; }
++        if (!picking) return;
++        picking = false;
++        if (result == Activity.RESULT_OK && data != null) execute("file", "", data.getData());
++    }
++    @Override public void onResume() {
++        super.onResume();
++        if (!busy && !picking) execute("load", "", null);
++    }
++    @Override protected boolean onLongClick(UItem item, View view, int position, float x, float y) { return false; }
++}

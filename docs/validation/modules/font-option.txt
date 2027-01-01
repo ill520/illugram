@@ -1,0 +1,5 @@
+PASS sdk-common 32.5.2 filter + AAPT2, synthetic before ['gram.ttf', 'num.otf', 'rextrabold.ttf', 'rmedium.ttf']
+PASS sdk-common 32.5.2 filter + AAPT2, synthetic after ['gram.ttf', 'rmedium.ttf']
+PASS two-file patch on de8f1c5249ce884b834ccd611c411c0e8afc3dbf and reversal in private copy
+PATCH SHA-256 6aa575c0eb1477aa00f4abb49479ab6c8dbddce93b9129f02170a8cc22d2105b
+No host build. No real fonts copied. Final APK layout and rendering remain untested.

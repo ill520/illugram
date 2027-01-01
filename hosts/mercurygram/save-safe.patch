@@ -1,0 +1,1688 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java b/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
+@@ -99,4 +99,5 @@ import org.telegram.utils.recorder.audio.AudioRecordingSession;
+ import org.telegram.utils.settings.SharedSettings;
+ import org.telegram.ui.ActionBar.AlertDialog;
++import org.telegram.ui.IllgramSaveResult;
+ import org.telegram.ui.ActionBar.BaseFragment;
+ import org.telegram.ui.ActionBar.Theme;
+@@ -140,4 +141,5 @@ import java.util.TimerTask;
+ import java.util.concurrent.ConcurrentHashMap;
+ import java.util.concurrent.CountDownLatch;
++import java.util.concurrent.atomic.AtomicBoolean;
+
+ public class MediaController implements AudioManager.OnAudioFocusChangeListener, NotificationCenter.NotificationCenterDelegate, SensorEventListener {
+@@ -6185,458 +6187,247 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
+     }
+
+-    private static class MediaLoader implements NotificationCenter.NotificationCenterDelegate {
++    public static final class GalleryItem {
++        final File file;
++        final File liveVideo;
++        final boolean video;
+
+-        private AccountInstance currentAccount;
+-        private AlertDialog progressDialog;
+-        private ArrayList<MessageObject> messageObjects;
+-        private HashMap<String, MessageObject> loadingMessageObjects = new HashMap<>();
+-        private float finishedProgress;
+-        private boolean cancelled;
++        public GalleryItem(File file, File liveVideo, boolean video) {
++            this.file = file;
++            this.liveVideo = liveVideo;
++            this.video = video;
++        }
++    }
++
++    private static class MediaLoader implements NotificationCenter.NotificationCenterDelegate {
++        private final AccountInstance currentAccount;
++        private final AlertDialog progressDialog;
++        private final ArrayList<MessageObject> messages;
++        private final TLRPC.Document[] qualities;
++        private final String downloadFolder;
++        private final ArrayList<GalleryItem> gallery;
++        private final int total;
++        private final Utilities.Callback<IllgramSaveResult> onFinish;
++        private final AtomicBoolean cancelled = new AtomicBoolean();
+         private boolean finished;
+-        private int copiedFiles;
+-        private CountDownLatch waitingForFile;
+-        private MessagesStorage.IntCallback onFinishRunnable;
+-        private boolean isMusic;
+-        private File downloadedFile;
+-
+-        public MediaLoader(Context context, AccountInstance accountInstance, ArrayList<MessageObject> messages, MessagesStorage.IntCallback onFinish) {
+-            currentAccount = accountInstance;
+-            messageObjects = messages;
+-            onFinishRunnable = onFinish;
+-            isMusic = messages.get(0).isMusic();
+-            currentAccount.getNotificationCenter().addObserver(this, NotificationCenter.fileLoaded);
+-            currentAccount.getNotificationCenter().addObserver(this, NotificationCenter.fileLoadProgressChanged);
+-            currentAccount.getNotificationCenter().addObserver(this, NotificationCenter.fileLoadFailed);
+-            final Theme.ResourcesProvider resourcesProvider = PhotoViewer.getInstance().isVisible() ? new DarkThemeResourceProvider() : null;
+-            progressDialog = new AlertDialog(context, AlertDialog.ALERT_TYPE_LOADING, resourcesProvider);
++        private volatile int index;
++        private volatile Load pending;
++
++        // 每次只等当前组件的文件，实况照片的下载结果不能流入下一项。
++        private static final class Load {
++            final String name;
++            final CountDownLatch ready = new CountDownLatch(1);
++            File file;
++            boolean failed;
++
++            Load(String name) {
++                this.name = name;
++            }
++        }
++
++        MediaLoader(Context context, AccountInstance account, ArrayList<MessageObject> messages,
++                    ArrayList<GalleryItem> gallery, Utilities.Callback<IllgramSaveResult> onFinish) {
++            currentAccount = account;
++            this.messages = messages;
++            this.gallery = gallery;
++            total = gallery == null ? messages.size() : gallery.size();
++            // 批次开始时固定普通下载的月份。首件即使是音乐，也不能决定后续文件的目录。
++            downloadFolder = gallery == null ? illgramMonthFolder(2, System.currentTimeMillis(), illgramDownloadZone(2)) : "Telegram";
++            qualities = new TLRPC.Document[total];
++            // 另选画质只影响这一次保存，后台工作不得复用下一次点击的选择。
++            if (messages != null) {
++                for (int i = 0; i < total; i++) {
++                    MessageObject message = messages.get(i);
++                    if (message != null) {
++                        qualities[i] = message.qualityToSave;
++                        message.qualityToSave = null;
++                    }
++                }
++            }
++            this.onFinish = onFinish;
++            Theme.ResourcesProvider provider = PhotoViewer.getInstance().isVisible() ? new DarkThemeResourceProvider() : null;
++            progressDialog = new AlertDialog(context, AlertDialog.ALERT_TYPE_LOADING, provider);
+             progressDialog.setMessage(LocaleController.getString(R.string.Loading));
+             progressDialog.setCancelable(true);
+             progressDialog.setCancelDialog(true);
+             progressDialog.setOnCancelListener(d -> {
+-                cancelled = true;
++                cancelled.set(true);
++                Load load = pending;
++                if (load != null) load.ready.countDown();
+             });
+         }
+
+-        public void start() {
+-            final int saveType = isMusic ? 3 : 2;
+-            final java.util.TimeZone downloadZone = illgramDownloadZone(saveType);
+-            final long startedAtMillis = System.currentTimeMillis();
++        void start() {
++            if (currentAccount != null) {
++                NotificationCenter center = currentAccount.getNotificationCenter();
++                center.addObserver(this, NotificationCenter.fileLoaded);
++                center.addObserver(this, NotificationCenter.fileLoadProgressChanged);
++                center.addObserver(this, NotificationCenter.fileLoadFailed);
++            }
+             AndroidUtilities.runOnUIThread(() -> {
+-                if (!finished) {
+-                    progressDialog.show();
+-                }
++                if (!finished && !cancelled.get()) showSaveProgress(progressDialog);
+             }, 250);
+-
+             new Thread(() -> {
++                IllgramSaveResult result = new IllgramSaveResult(total);
+                 try {
+-                    if (Build.VERSION.SDK_INT >= 29) {
+-                        final String monthFolder = downloadZone == null ? null
+-                                : illgramMonthFolder(saveType, startedAtMillis, downloadZone);
+-                        for (int b = 0, N = messageObjects.size(); b < N; b++) {
+-                            MessageObject message = messageObjects.get(b);
+-                            if (processLivePhotoMessage(message)) {
+-                                continue;
+-                            }
+-                            String path = message.messageOwner.attachPath;
+-                            TLRPC.Document document = message.getDocument();
+-                            if (message.qualityToSave != null) {
+-                                document = message.qualityToSave;
+-                                path = null;
+-                            }
+-                            String name = FileLoader.getDocumentFileName(document);
+-                            if (path != null && path.length() > 0) {
+-                                File temp = new File(path);
+-                                if (!temp.exists()) {
+-                                    path = null;
+-                                }
+-                            }
+-                            if (TextUtils.isEmpty(path)) {
+-                                final FileLoader fileLoader = FileLoader.getInstance(currentAccount.getCurrentAccount());
+-                                final TLRPC.MessageMedia media = MessageObject.getMedia(message);
+-                                File file = null;
+-                                if (message.qualityToSave != null) {
+-                                    file = fileLoader.getPathToAttach(message.qualityToSave, null, false, true);
+-                                } else {
+-                                    file = fileLoader.getPathToMessage(message.messageOwner, true);
+-                                    if (media instanceof TLRPC.TL_messageMediaDocument) {
+-                                        final TLRPC.TL_messageMediaDocument mediaDocument = (TLRPC.TL_messageMediaDocument) media;
+-                                        if (!mediaDocument.alt_documents.isEmpty()) {
+-                                            file = fileLoader.getPathToAttach(mediaDocument.alt_documents.get(0), null, false, true);
+-                                        }
+-                                    }
+-                                }
+-                                path = file.toString();
+-                            }
+-                            File sourceFile = new File(path);
+-                            if (!sourceFile.exists()) {
+-                                waitingForFile = new CountDownLatch(1);
+-                                addMessageToLoad(message);
+-                                waitingForFile.await();
+-                            }
+-                            if (cancelled) {
+-                                break;
+-                            }
+-                            File justDownloadedFile = downloadedFile;
+-                            downloadedFile = null;
+-                            if (justDownloadedFile != null && justDownloadedFile.exists()) {
+-                                sourceFile = justDownloadedFile;
+-                            } else if (!sourceFile.exists()) {
+-                                sourceFile = FileLoader.getInstance(currentAccount.getCurrentAccount()).getPathToMessage(message.messageOwner, true);
+-                                FileLog.d("saving file: correcting path from " + path + " to " + (sourceFile == null ? null : sourceFile.getAbsolutePath()));
+-                            }
+-                            if (sourceFile != null && sourceFile.exists()) {
+-                                String folder = monthFolder == null ? null
+-                                        : illgramBatchFolder(monthFolder, message.isMusic(), message.qualityToSave != null);
+-                                if (folder == null || "Telegram".equals(folder)) {
+-                                    saveFileInternal(saveType, sourceFile, name);
+-                                } else if (saveFileInternal(saveType, sourceFile, name, folder) == null) {
+-                                    continue;
+-                                }
+-                                copiedFiles++;
+-                            }
+-                        }
+-                    } else {
+-                        File dir;
+-                        if (isMusic) {
+-                            dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC);
+-                        } else {
+-                            dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+-                        }
+-                        dir.mkdir();
+-                        for (int b = 0, N = messageObjects.size(); b < N; b++) {
+-                            MessageObject message = messageObjects.get(b);
+-                            if (processLivePhotoMessage(message)) {
+-                                continue;
+-                            }
+-                            TLRPC.Document document = message.getDocument();
+-                            if (message.qualityToSave != null) {
+-                                document = message.qualityToSave;
+-                            }
+-                            String name = FileLoader.getDocumentFileName(document);
+-                            File destFile = new File(dir, name);
+-                            if (destFile.exists()) {
+-                                int idx = name.lastIndexOf('.');
+-                                for (int a = 0; a < 10; a++) {
+-                                    String newName;
+-                                    if (idx != -1) {
+-                                        newName = name.substring(0, idx) + "(" + (a + 1) + ")" + name.substring(idx);
+-                                    } else {
+-                                        newName = name + "(" + (a + 1) + ")";
+-                                    }
+-                                    destFile = new File(dir, newName);
+-                                    if (!destFile.exists()) {
+-                                        break;
+-                                    }
+-                                }
+-                            }
+-                            if (!destFile.exists()) {
+-                                destFile.createNewFile();
+-                            }
+-                            String path = message.messageOwner.attachPath;
+-                            if (message.qualityToSave != null) {
+-                                path = null;
+-                            }
+-                            if (path != null && path.length() > 0) {
+-                                File temp = new File(path);
+-                                if (!temp.exists()) {
+-                                    path = null;
+-                                }
+-                            }
+-                            File sourceFile;
+-                            if (message.qualityToSave != null) {
+-                                sourceFile = FileLoader.getInstance(currentAccount.getCurrentAccount()).getPathToAttach(message.qualityToSave, null, false, true);
++                    for (index = 0; index < total && !cancelled.get(); index++) {
++                        int type = gallery == null ? 2 : 0;
++                        try {
++                            Uri saved;
++                            if (gallery != null) {
++                                GalleryItem item = gallery.get(index);
++                                type = item.video && item.liveVideo == null ? 1 : 0;
++                                saved = saveToStorage(type, item.file, item.liveVideo, null, null, "Telegram", cancelled);
+                             } else {
+-                                if (path == null || path.length() == 0) {
+-                                    path = FileLoader.getInstance(currentAccount.getCurrentAccount()).getPathToMessage(message.messageOwner).toString();
+-                                }
+-                                sourceFile = new File(path);
+-                            }
+-                            if (!sourceFile.exists()) {
+-                                waitingForFile = new CountDownLatch(1);
+-                                addMessageToLoad(message);
+-                                waitingForFile.await();
+-                            }
+-                            if (sourceFile.exists()) {
+-                                copyFile(sourceFile, destFile, message.getMimeType());
+-                                copiedFiles++;
++                                MessageObject message = messages.get(index);
++                                type = !message.isLivePhoto() && message.isMusic() ? 3 : 2;
++                                saved = message.isLivePhoto() ? saveLivePhoto(message) : saveDocument(message, type);
+                             }
++                            if (saved != null) result.saved(type);
++                            else if (!cancelled.get()) result.failed(type);
++                        } catch (Exception failure) {
++                            if (!cancelled.get()) result.failed(type);
+                         }
++                        int progress = (index + 1) * 100 / total;
++                        AndroidUtilities.runOnUIThread(() -> {
++                            if (!finished && !cancelled.get()) progressDialog.setProgress(progress);
++                        });
+                     }
+-                    checkIfFinished();
+-                } catch (Exception e) {
+-                    FileLog.e(e);
++                } finally {
++                    AndroidUtilities.runOnUIThread(() -> finish(result));
+                 }
+-
+             }).start();
+         }
+
+-        private void checkIfFinished() {
+-            if (!loadingMessageObjects.isEmpty()) {
+-                return;
+-            }
+-            AndroidUtilities.runOnUIThread(() -> {
+-                try {
+-                    if (progressDialog.isShowing()) {
+-                        progressDialog.dismiss();
+-                    } else {
+-                        finished = true;
+-                    }
+-                    if (onFinishRunnable != null) {
+-                        AndroidUtilities.runOnUIThread(() -> onFinishRunnable.run(copiedFiles));
+-                    }
+-                } catch (Exception e) {
+-                    FileLog.e(e);
+-                }
+-                currentAccount.getNotificationCenter().removeObserver(this, NotificationCenter.fileLoaded);
+-                currentAccount.getNotificationCenter().removeObserver(this, NotificationCenter.fileLoadProgressChanged);
+-                currentAccount.getNotificationCenter().removeObserver(this, NotificationCenter.fileLoadFailed);
+-            });
+-        }
+-
+-        private boolean processLivePhotoMessage(MessageObject messageObject) throws Exception {
+-            if (!messageObject.isLivePhoto()) {
+-                return false;
+-            }
+-            final TLRPC.MessageMedia media = MessageObject.getMedia(messageObject.messageOwner);
+-            if (media == null || media.photo == null || media.document == null) {
+-                return false;
+-            }
+-            final TLRPC.PhotoSize photoSize = FileLoader.getClosestPhotoSizeWithSize(media.photo.sizes, AndroidUtilities.getPhotoSize(true), false, null, true);
+-            if (photoSize == null) {
+-                return false;
+-            }
+-            final FileLoader fileLoader = FileLoader.getInstance(currentAccount.getCurrentAccount());
+-            File photoFile = fileLoader.getPathToAttach(photoSize, null, false, true);
+-            File videoFile = fileLoader.getPathToAttach(media.document, null, false, true);
+-
+-            final boolean needPhoto = photoFile == null || !photoFile.exists();
+-            final boolean needVideo = videoFile == null || !videoFile.exists();
+-            final int needCount = (needPhoto ? 1 : 0) + (needVideo ? 1 : 0);
+-            if (needCount > 0) {
+-                waitingForFile = new CountDownLatch(needCount);
+-                final TLRPC.Photo finalPhoto = media.photo;
+-                final TLRPC.Document finalDoc = media.document;
+-                AndroidUtilities.runOnUIThread(() -> {
+-                    if (needPhoto) {
+-                        String fileName = FileLoader.getAttachFileName(photoSize);
+-                        loadingMessageObjects.put(fileName, messageObject);
+-                        currentAccount.getFileLoader().loadFile(ImageLocation.getForPhoto(photoSize, finalPhoto), messageObject, "jpg", FileLoader.PRIORITY_HIGH, 0);
+-                    }
+-                    if (needVideo) {
+-                        String fileName = FileLoader.getAttachFileName(finalDoc);
+-                        loadingMessageObjects.put(fileName, messageObject);
+-                        currentAccount.getFileLoader().loadFile(finalDoc, messageObject, FileLoader.PRIORITY_HIGH, 0);
+-                    }
+-                });
+-                waitingForFile.await();
+-            }
+-            if (cancelled) {
+-                return true;
+-            }
+-            if (photoFile == null || !photoFile.exists()) {
+-                photoFile = fileLoader.getPathToAttach(photoSize, null, true, true);
+-            }
+-            if (videoFile == null || !videoFile.exists()) {
+-                videoFile = fileLoader.getPathToAttach(media.document, null, true, true);
+-            }
+-            if (photoFile == null || !photoFile.exists() || videoFile == null || !videoFile.exists()) {
+-                return true;
++        private void finish(IllgramSaveResult result) {
++            finished = true;
++            if (currentAccount != null) {
++                NotificationCenter center = currentAccount.getNotificationCenter();
++                center.removeObserver(this, NotificationCenter.fileLoaded);
++                center.removeObserver(this, NotificationCenter.fileLoadProgressChanged);
++                center.removeObserver(this, NotificationCenter.fileLoadFailed);
+             }
+-
+-            String coverExt = FileLoader.getFileExtension(photoFile);
+-            if (TextUtils.isEmpty(coverExt)) {
+-                coverExt = "jpg";
+-            }
+-            String coverMime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(coverExt.toLowerCase());
+-            if (TextUtils.isEmpty(coverMime)) {
+-                coverMime = "image/jpeg";
+-            }
+-            final String filename = AndroidUtilities.generateFileName(0, coverExt);
+-            final String outputMime = coverMime;
+-            if (Build.VERSION.SDK_INT >= 29) {
+-                final ContentValues cv = new ContentValues();
+-                final Uri uriToInsert = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+-                final File dirDest = new File(Environment.DIRECTORY_DOWNLOADS, "Telegram");
+-                cv.put(MediaStore.MediaColumns.RELATIVE_PATH, dirDest + File.separator);
+-                cv.put(MediaStore.Downloads.DISPLAY_NAME, filename);
+-                cv.put(MediaStore.MediaColumns.MIME_TYPE, outputMime);
+-                final Uri dst = ApplicationLoader.applicationContext.getContentResolver().insert(uriToInsert, cv);
+-                if (dst != null) {
+-                    boolean ok = false;
+-                    try (OutputStream os = ApplicationLoader.applicationContext.getContentResolver().openOutputStream(dst)) {
+-                        if (os != null) {
+-                            writeMotionPhoto(photoFile, videoFile, os, null);
+-                            ok = !cancelled;
+-                        }
+-                    }
+-                    if (ok) {
+-                        copiedFiles++;
+-                    } else {
+-                        try {
+-                            ApplicationLoader.applicationContext.getContentResolver().delete(dst, null, null);
+-                        } catch (Exception ignored) {}
+-                    }
+-                }
+-            } else {
+-                final File destDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Telegram");
+-                destDir.mkdirs();
+-                File destFile = new File(destDir, filename);
+-                if (!destFile.exists()) {
+-                    destFile.createNewFile();
+-                }
+-                try (FileOutputStream fos = new FileOutputStream(destFile)) {
+-                    writeMotionPhoto(photoFile, videoFile, fos, null);
+-                }
+-                if (cancelled) {
+-                    destFile.delete();
+-                } else {
+-                    DownloadManager downloadManager = (DownloadManager) ApplicationLoader.applicationContext.getSystemService(Context.DOWNLOAD_SERVICE);
+-                    downloadManager.addCompletedDownload(destFile.getName(), destFile.getName(), false, outputMime, destFile.getAbsolutePath(), destFile.length(), true);
+-                    copiedFiles++;
+-                }
++            try {
++                if (progressDialog.isShowing()) progressDialog.dismiss();
++            } catch (Exception e) {
++                FileLog.e(e);
+             }
+-            finishedProgress += 100.0f / messageObjects.size();
+-            final int progress = (int) finishedProgress;
+-            AndroidUtilities.runOnUIThread(() -> {
+-                try {
+-                    progressDialog.setProgress(progress);
+-                } catch (Exception e) {
+-                    FileLog.e(e);
+-                }
+-            });
+-            return true;
+-        }
+-
+-        private void addMessageToLoad(MessageObject messageObject) {
+-            AndroidUtilities.runOnUIThread(() -> {
+-                TLRPC.Document document = messageObject.getDocument();
+-                if (messageObject.qualityToSave != null) {
+-                    document = messageObject.qualityToSave;
+-                }
+-                if (document == null) {
+-                    return;
+-                }
+-                String fileName = FileLoader.getAttachFileName(document);
+-                loadingMessageObjects.put(fileName, messageObject);
+-                currentAccount.getFileLoader().loadFile(document, messageObject, FileLoader.PRIORITY_HIGH, messageObject.shouldEncryptPhotoOrVideo() ? 2 : 0);
+-            });
++            if (onFinish != null) onFinish.run(result);
+         }
+
+-        private boolean copyFile(File sourceFile, File destFile, String mime) {
+-            if (AndroidUtilities.isInternalUri(Uri.fromFile(sourceFile))) {
+-                return false;
+-            }
+-            try (FileInputStream inputStream = new FileInputStream(sourceFile); FileChannel source = inputStream.getChannel(); FileChannel destination = new FileOutputStream(destFile).getChannel()) {
+-                long size = source.size();
+-                try {
+-                    @SuppressLint("DiscouragedPrivateApi") Method getInt = FileDescriptor.class.getDeclaredMethod("getInt$");
+-                    int fdint = (Integer) getInt.invoke(inputStream.getFD());
+-                    if (AndroidUtilities.isInternalUri(fdint)) {
+-                        if (progressDialog != null) {
+-                            AndroidUtilities.runOnUIThread(() -> {
+-                                try {
+-                                    progressDialog.dismiss();
+-                                } catch (Exception e) {
+-                                    FileLog.e(e);
+-                                }
+-                            });
+-                        }
+-                        return false;
++        private Uri saveDocument(MessageObject message, int type) throws Exception {
++            TLRPC.Document quality = qualities[index];
++            TLRPC.Document document = quality != null ? quality : message.getDocument();
++            if (document == null) return null;
++            String path = message.messageOwner.attachPath;
++            File source = quality == null && !TextUtils.isEmpty(path) ? new File(path) : null;
++            if (source == null || !source.isFile()) {
++                FileLoader loader = currentAccount.getFileLoader();
++                if (quality != null) {
++                    source = loader.getPathToAttach(quality, null, false, true);
++                } else {
++                    source = loader.getPathToMessage(message.messageOwner, true);
++                    TLRPC.MessageMedia media = MessageObject.getMedia(message);
++                    if (media instanceof TLRPC.TL_messageMediaDocument && !media.alt_documents.isEmpty()) {
++                        source = loader.getPathToAttach(media.alt_documents.get(0), null, false, true);
+                     }
+-                } catch (Throwable e) {
+-                    FileLog.e(e);
+                 }
+-                long lastProgress = 0;
+-                for (long a = 0; a < size; a += 4096) {
+-                    if (cancelled) {
+-                        break;
+-                    }
+-                    destination.transferFrom(source, a, Math.min(4096, size - a));
+-                    if (a + 4096 >= size || lastProgress <= SystemClock.elapsedRealtime() - 500) {
+-                        lastProgress = SystemClock.elapsedRealtime();
+-                        final int progress = (int) (finishedProgress + 100.0f / messageObjects.size() * a / size);
+-                        AndroidUtilities.runOnUIThread(() -> {
+-                            try {
+-                                progressDialog.setProgress(progress);
+-                            } catch (Exception e) {
+-                                FileLog.e(e);
+-                            }
+-                        });
++            }
++            if (source == null || !source.isFile()) {
++                FileLoader loader = currentAccount.getFileLoader();
++                File loaded = download(FileLoader.getAttachFileName(document), () ->
++                    loader.loadFile(document, message, FileLoader.PRIORITY_HIGH, message.shouldEncryptPhotoOrVideo() ? 2 : 0));
++                if (loaded != null && loaded.isFile()) source = loaded;
++                else source = quality != null ? loader.getPathToAttach(quality, null, true, true)
++                        : loader.getPathToMessage(message.messageOwner, true);
++            }
++            String folder = Build.VERSION.SDK_INT >= 29
++                    ? illgramBatchFolder(downloadFolder, type == 3, quality != null) : "";
++            return saveToStorage(type, source, null, FileLoader.getDocumentFileName(document),
++                    document.mime_type, folder, cancelled);
++        }
++
++        private Uri saveLivePhoto(MessageObject message) throws Exception {
++            TLRPC.MessageMedia media = MessageObject.getMedia(message.messageOwner);
++            if (media == null || media.photo == null || media.document == null) return null;
++            TLRPC.PhotoSize size = FileLoader.getClosestPhotoSizeWithSize(media.photo.sizes, AndroidUtilities.getPhotoSize(true), false, null, true);
++            if (size == null) return null;
++            FileLoader loader = currentAccount.getFileLoader();
++            File cover = loader.getPathToAttach(size, null, false, true);
++            if (cover == null || !cover.isFile()) {
++                ImageLocation location = ImageLocation.getForPhoto(size, media.photo);
++                if (location == null) return null;
++                cover = download(FileLoader.getAttachFileName(size), () ->
++                    loader.loadFile(location, message, "jpg", FileLoader.PRIORITY_HIGH, 0));
++                if (cover == null || !cover.isFile()) cover = loader.getPathToAttach(size, null, true, true);
++            }
++            File video = loader.getPathToAttach(media.document, null, false, true);
++            if (video == null || !video.isFile()) {
++                video = download(FileLoader.getAttachFileName(media.document), () ->
++                    loader.loadFile(media.document, message, FileLoader.PRIORITY_HIGH, 0));
++                if (video == null || !video.isFile()) video = loader.getPathToAttach(media.document, null, true, true);
++            }
++            if (video == null || !video.isFile()) return null;
++            return saveToStorage(2, cover, video, null, "image/jpeg", "Telegram", cancelled);
++        }
++
++        private File download(String name, Runnable start) throws Exception {
++            // FileLoader 对这两种占位文件名直接返回，不会发出完成或失败通知。
++            if (TextUtils.isEmpty(name) || name.startsWith("0_0")
++                    || name.contains(String.valueOf(Integer.MIN_VALUE)) || cancelled.get()) throw new IOException();
++            Load load = new Load(name);
++            pending = load;
++            try {
++                AndroidUtilities.runOnUIThread(() -> {
++                    if (cancelled.get() || pending != load) {
++                        load.ready.countDown();
++                        return;
+                     }
+-                }
+-                if (!cancelled) {
+-                    if (isMusic) {
+-                        AndroidUtilities.addMediaToGallery(destFile);
+-                    } else {
+-                        DownloadManager downloadManager = (DownloadManager) ApplicationLoader.applicationContext.getSystemService(Context.DOWNLOAD_SERVICE);
+-                        String mimeType = mime;
+-                        if (TextUtils.isEmpty(mimeType)) {
+-                            MimeTypeMap myMime = MimeTypeMap.getSingleton();
+-                            String name = destFile.getName();
+-                            int idx = name.lastIndexOf('.');
+-                            if (idx != -1) {
+-                                String ext = name.substring(idx + 1);
+-                                mimeType = myMime.getMimeTypeFromExtension(ext.toLowerCase());
+-                                if (TextUtils.isEmpty(mimeType)) {
+-                                    mimeType = "text/plain";
+-                                }
+-                            } else {
+-                                mimeType = "text/plain";
+-                            }
+-                        }
+-                        downloadManager.addCompletedDownload(destFile.getName(), destFile.getName(), false, mimeType, destFile.getAbsolutePath(), destFile.length(), true);
++                    try {
++                        start.run();
++                    } catch (Exception e) {
++                        load.failed = true;
++                        load.ready.countDown();
+                     }
+-                    finishedProgress += 100.0f / messageObjects.size();
+-                    final int progress = (int) (finishedProgress);
+-                    AndroidUtilities.runOnUIThread(() -> {
+-                        try {
+-                            progressDialog.setProgress(progress);
+-                        } catch (Exception e) {
+-                            FileLog.e(e);
+-                        }
+-                    });
+-                    return true;
+-                }
+-            } catch (Exception e) {
+-                FileLog.e(e);
++                });
++                load.ready.await();
++                if (cancelled.get() || load.failed) throw new IOException();
++                return load.file;
++            } finally {
++                pending = null;
+             }
+-            destFile.delete();
+-            return false;
+         }
+
+         @Override
+         public void didReceivedNotification(int id, int account, Object... args) {
+-            if (id == NotificationCenter.fileLoaded || id == NotificationCenter.fileLoadFailed) {
+-                String fileName = (String) args[0];
+-                if (loadingMessageObjects.remove(fileName) != null) {
+-                    if (id == NotificationCenter.fileLoaded && args.length > 1 && args[1] instanceof File) {
+-                        downloadedFile = (File) args[1];
+-                    }
+-                    waitingForFile.countDown();
+-                }
+-            } else if (id == NotificationCenter.fileLoadProgressChanged) {
+-                String fileName = (String) args[0];
+-                if (loadingMessageObjects.containsKey(fileName)) {
+-                    Long loadedSize = (Long) args[1];
+-                    Long totalSize = (Long) args[2];
+-                    float loadProgress = loadedSize / (float) totalSize;
+-                    final int progress = (int) (finishedProgress + loadProgress / messageObjects.size() * 100);
+-                    AndroidUtilities.runOnUIThread(() -> {
+-                        try {
+-                            progressDialog.setProgress(progress);
+-                        } catch (Exception e) {
+-                            FileLog.e(e);
+-                        }
+-                    });
++            Load load = pending;
++            if (load == null || load.ready.getCount() == 0 || !load.name.equals(args[0])) return;
++            if (id == NotificationCenter.fileLoadProgressChanged) {
++                long size = (Long) args[2];
++                if (size > 0) {
++                    float fraction = Math.min(1f, (Long) args[1] / (float) size);
++                    progressDialog.setProgress((int) ((index + fraction) * 100 / total));
+                 }
++            } else if (id == NotificationCenter.fileLoaded || id == NotificationCenter.fileLoadFailed) {
++                load.failed = id == NotificationCenter.fileLoadFailed;
++                if (!load.failed && args.length > 1 && args[1] instanceof File) load.file = (File) args[1];
++                load.ready.countDown();
+             }
+         }
+     }
+
+-    public static void saveFilesFromMessages(Context context, AccountInstance accountInstance, ArrayList<MessageObject> messageObjects, final MessagesStorage.IntCallback onSaved) {
+-        if (messageObjects == null || messageObjects.isEmpty()) {
+-            return;
+-        }
+-        new MediaLoader(context, accountInstance, messageObjects, onSaved).start();
++    public static void saveFilesFromMessages(Context context, AccountInstance account, ArrayList<MessageObject> messages, MessagesStorage.IntCallback onSaved) {
++        saveFilesWithResult(context, account, messages, result -> {
++            if (onSaved != null) onSaved.run(result.count());
++        });
++    }
++
++    public static void saveFilesWithResult(Context context, AccountInstance account, ArrayList<MessageObject> messages, Utilities.Callback<IllgramSaveResult> callback) {
++        if (context == null || account == null || messages == null || messages.isEmpty()) return;
++        new MediaLoader(context, account, new ArrayList<>(messages), null, callback).start();
++    }
++
++    public static void saveGallery(Context context, ArrayList<GalleryItem> items, Utilities.Callback<IllgramSaveResult> callback) {
++        if (context == null || items == null || items.isEmpty()) return;
++        new MediaLoader(context, null, null, new ArrayList<>(items), callback).start();
+     }
+
+@@ -6650,281 +6441,149 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
+
+     public static void saveFile(String fullPath, Context context, final int type, final String name, final String mime, final Utilities.Callback<Uri> onSaved, boolean showProgress) {
+-        if (fullPath == null || context == null) {
++        saveOne(fullPath, null, context, type, name, mime, onSaved, showProgress && type != 0);
++    }
++
++    public static void saveFile(String fullPath, String liveVideoPath, Context context, final Utilities.Callback<Uri> onSaved) {
++        if (TextUtils.isEmpty(liveVideoPath)) {
++            IllgramSaveResult.showFailure();
+             return;
+         }
++        saveOne(fullPath, new File(liveVideoPath), context, 0, null, null, onSaved, true);
++    }
+
+-        File file = null;
+-        if (!TextUtils.isEmpty(fullPath)) {
+-            file = new File(fullPath);
+-            if (!file.exists() || AndroidUtilities.isInternalUri(Uri.fromFile(file))) {
+-                file = null;
+-            }
++    private static void showSaveProgress(AlertDialog dialog) {
++        try {
++            dialog.show();
++        } catch (android.view.WindowManager.BadTokenException e) {
++            // 启动保存的页面已关闭，保留后台任务。
++            FileLog.e("Save window is no longer attached");
+         }
++    }
+
+-        if (file == null) {
+-            return;
++    private static void saveOne(String path, File liveVideo, Context context, int type, String name, String mime,
++                                Utilities.Callback<Uri> onSaved, boolean showProgress) {
++        if (context == null) return;
++        String folder = illgramMonthFolder(type, System.currentTimeMillis(), illgramDownloadZone(type));
++        AtomicBoolean cancelled = new AtomicBoolean();
++        AtomicBoolean finished = new AtomicBoolean();
++        AlertDialog dialog = showProgress ? new AlertDialog(context, AlertDialog.ALERT_TYPE_LOADING) : null;
++        if (dialog != null) {
++            dialog.setMessage(LocaleController.getString(R.string.Loading));
++            dialog.setCanceledOnTouchOutside(false);
++            dialog.setCancelable(true);
++            dialog.setOnCancelListener(d -> cancelled.set(true));
++            AndroidUtilities.runOnUIThread(() -> {
++                if (!finished.get()) showSaveProgress(dialog);
++            }, 250);
+         }
+-
+-        final File sourceFile = file;
+-        final boolean[] cancelled = new boolean[]{false};
+-        if (sourceFile.exists()) {
+-
+-            AlertDialog progressDialog = null;
+-            final boolean[] finished = new boolean[1];
+-            if (context != null && type != 0) {
+-                try {
+-                    final AlertDialog dialog = new AlertDialog(context, AlertDialog.ALERT_TYPE_LOADING);
+-                    dialog.setMessage(LocaleController.getString(R.string.Loading));
+-                    dialog.setCanceledOnTouchOutside(false);
+-                    dialog.setCancelable(true);
+-                    dialog.setOnCancelListener(d -> cancelled[0] = true);
+-                    AndroidUtilities.runOnUIThread(() -> {
+-                        if (!finished[0]) {
+-                            dialog.show();
+-                        }
+-                    }, 250);
+-                    progressDialog = dialog;
+-                } catch (Exception e) {
+-                    FileLog.e(e);
++        new Thread(() -> {
++            Uri saved = null;
++            try {
++                if (!TextUtils.isEmpty(path)) {
++                    saved = saveToStorage(type, new File(path), liveVideo, name, mime, folder, cancelled);
+                 }
++            } catch (Exception failure) {
++                // 下方统一反馈，不把源路径或文件名写入日志。
+             }
+-
+-            final AlertDialog finalProgress = progressDialog;
+-            final java.util.TimeZone downloadZone = illgramDownloadZone(type);
+-            final long startedAtMillis = System.currentTimeMillis();
+-
+-            new Thread(() -> {
++            finished.set(true);
++            Uri result = saved;
++            AndroidUtilities.runOnUIThread(() -> {
+                 try {
+-                    Uri uri;
+-                    boolean result = true;
+-                    if (Build.VERSION.SDK_INT >= 29) {
+-                        uri = downloadZone == null ? saveFileInternal(type, sourceFile, null)
+-                                : saveFileInternal(type, sourceFile, null, illgramMonthFolder(type, startedAtMillis, downloadZone));
+-                        result = uri != null;
+-                    } else {
+-                        File destFile;
+-                        if (type == 0) {
+-                            destFile = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Telegram");
+-                            destFile.mkdirs();
+-                            destFile = new File(destFile, AndroidUtilities.generateFileName(0, FileLoader.getFileExtension(sourceFile)));
+-                        } else if (type == 1) {
+-                            destFile = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "Telegram");
+-                            destFile.mkdirs();
+-                            destFile = new File(destFile, AndroidUtilities.generateFileName(1, FileLoader.getFileExtension(sourceFile)));
+-                        } else {
+-                            File dir;
+-                            if (type == 2) {
+-                                dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+-                            } else {
+-                                dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC);
+-                            }
+-                            dir = new File(dir, "Telegram");
+-                            dir.mkdirs();
+-                            destFile = new File(dir, name);
+-                            if (destFile.exists()) {
+-                                int idx = name.lastIndexOf('.');
+-                                for (int a = 0; a < 10; a++) {
+-                                    String newName;
+-                                    if (idx != -1) {
+-                                        newName = name.substring(0, idx) + "(" + (a + 1) + ")" + name.substring(idx);
+-                                    } else {
+-                                        newName = name + "(" + (a + 1) + ")";
+-                                    }
+-                                    destFile = new File(dir, newName);
+-                                    if (!destFile.exists()) {
+-                                        break;
+-                                    }
+-                                }
+-                            }
+-                        }
+-                        if (!destFile.exists()) {
+-                            destFile.createNewFile();
+-                        }
+-                        long lastProgress = System.currentTimeMillis() - 500;
+-                        try (FileInputStream inputStream = new FileInputStream(sourceFile); FileChannel source = inputStream.getChannel(); FileChannel destination = new FileOutputStream(destFile).getChannel()) {
+-                            long size = source.size();
+-                            try {
+-                                @SuppressLint("DiscouragedPrivateApi") Method getInt = FileDescriptor.class.getDeclaredMethod("getInt$");
+-                                int fdint = (Integer) getInt.invoke(inputStream.getFD());
+-                                if (AndroidUtilities.isInternalUri(fdint)) {
+-                                    if (finalProgress != null) {
+-                                        AndroidUtilities.runOnUIThread(() -> {
+-                                            try {
+-                                                finalProgress.dismiss();
+-                                            } catch (Exception e) {
+-                                                FileLog.e(e);
+-                                            }
+-                                        });
+-                                    }
+-                                    return;
+-                                }
+-                            } catch (Throwable e) {
+-                                FileLog.e(e);
+-                            }
+-                            for (long a = 0; a < size; a += 4096) {
+-                                if (cancelled[0]) {
+-                                    break;
+-                                }
+-                                destination.transferFrom(source, a, Math.min(4096, size - a));
+-                                if (finalProgress != null) {
+-                                    if (lastProgress <= System.currentTimeMillis() - 500) {
+-                                        lastProgress = System.currentTimeMillis();
+-                                        final int progress = (int) ((float) a / (float) size * 100);
+-                                        AndroidUtilities.runOnUIThread(() -> {
+-                                            try {
+-                                                finalProgress.setProgress(progress);
+-                                            } catch (Exception e) {
+-                                                FileLog.e(e);
+-                                            }
+-                                        });
+-                                    }
+-                                }
+-                            }
+-                        } catch (Exception e) {
+-                            FileLog.e(e);
+-                            result = false;
+-                        }
+-                        if (cancelled[0]) {
+-                            destFile.delete();
+-                            result = false;
+-                        }
+-                        if (result) {
+-                            if (type == 2) {
+-                                DownloadManager downloadManager = (DownloadManager) ApplicationLoader.applicationContext.getSystemService(Context.DOWNLOAD_SERVICE);
+-                                downloadManager.addCompletedDownload(destFile.getName(), destFile.getName(), false, mime, destFile.getAbsolutePath(), destFile.length(), true);
+-                            } else {
+-                                AndroidUtilities.addMediaToGallery(destFile.getAbsoluteFile());
+-                            }
+-                        }
+-                        uri = Uri.fromFile(destFile);
+-                    }
+-                    if (result && onSaved != null) {
+-                        AndroidUtilities.runOnUIThread(() -> onSaved.run(uri));
+-                    }
+-                } catch (Exception e) {
+-                    FileLog.e(e);
++                    if (dialog != null && dialog.isShowing()) dialog.dismiss();
++                } catch (IllegalArgumentException e) {
++                    FileLog.e("Save window was already detached");
+                 }
+-                if (finalProgress != null) {
+-                    AndroidUtilities.runOnUIThread(() -> {
+-                        try {
+-                            if (finalProgress.isShowing()) {
+-                                finalProgress.dismiss();
+-                            } else {
+-                                finished[0] = true;
+-                            }
+-                        } catch (Exception e) {
+-                            FileLog.e(e);
+-                        }
+-                    });
++                if (result != null) {
++                    if (onSaved != null) onSaved.run(result);
++                } else if (!cancelled.get()) {
++                    IllgramSaveResult.showFailure();
+                 }
+-            }).start();
+-        }
++            });
++        }).start();
+     }
+
+-    public static void saveFile(String fullPath, String liveVideoPath, Context context, final Utilities.Callback<Uri> onSaved) {
+-        if (TextUtils.isEmpty(fullPath) || TextUtils.isEmpty(liveVideoPath) || context == null) {
+-            return;
++    private static Uri saveToStorage(int type, File file, File liveVideo, String name, String mime, String folder, AtomicBoolean cancelled) throws Exception {
++        if (cancelled.get() || file == null || !file.isFile() || AndroidUtilities.isInternalUri(Uri.fromFile(file))) return null;
++        if (liveVideo != null && (!liveVideo.isFile() || AndroidUtilities.isInternalUri(Uri.fromFile(liveVideo)))) return null;
++        String extension = liveVideo == null ? FileLoader.getFileExtension(file) : "jpg";
++        if (liveVideo != null) mime = "image/jpeg";
++        if (TextUtils.isEmpty(mime) && extension != null) {
++            mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension.toLowerCase(Locale.ROOT));
+         }
+-        final File photoFile = new File(fullPath);
+-        final File videoFile = new File(liveVideoPath);
+-        if (!photoFile.exists() || !videoFile.exists()) {
+-            saveFile(fullPath, context, 0, null, null, onSaved);
+-            return;
++        if ((type == 0 || type == 1) && mime != null && Build.VERSION.SDK_INT >= 29) {
++            if (mime.startsWith("image/")) type = 0;
++            else if (mime.startsWith("video/")) type = 1;
+         }
+-        if (AndroidUtilities.isInternalUri(Uri.fromFile(photoFile)) || AndroidUtilities.isInternalUri(Uri.fromFile(videoFile))) {
+-            return;
++        if (type < 2 || liveVideo != null) {
++            name = AndroidUtilities.generateFileName(type == 1 ? 1 : 0, extension);
++        } else if (TextUtils.isEmpty(name)) {
++            name = file.getName();
+         }
++        SaveTarget.Writer writer = out -> {
++            if (liveVideo != null) {
++                writeMotionPhoto(file, liveVideo, out, cancelled);
++            } else {
++                copyForSave(file, out, cancelled);
++            }
++        };
++        String directory = type == 0 ? Environment.DIRECTORY_PICTURES : type == 1 ? Environment.DIRECTORY_MOVIES
++                : type == 2 ? Environment.DIRECTORY_DOWNLOADS : Environment.DIRECTORY_MUSIC;
++        if (Build.VERSION.SDK_INT >= 29) {
++            String volume = MediaStore.VOLUME_EXTERNAL_PRIMARY;
++            Uri collection = type == 0 ? MediaStore.Images.Media.getContentUri(volume)
++                    : type == 1 ? MediaStore.Video.Media.getContentUri(volume)
++                    : type == 2 ? MediaStore.Downloads.getContentUri(volume) : MediaStore.Audio.Media.getContentUri(volume);
++            ContentValues values = new ContentValues();
++            values.put(MediaStore.MediaColumns.RELATIVE_PATH, new File(directory, folder) + File.separator);
++            values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
++            values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
++            return SaveTarget.insert(ApplicationLoader.applicationContext.getContentResolver(), collection, values, writer, cancelled::get);
++        }
++        File parent = Environment.getExternalStoragePublicDirectory(directory);
++        if (!folder.isEmpty()) parent = new File(parent, folder);
++        File target = SaveTarget.legacy(parent, name, writer, cancelled::get);
++        if (target == null) return null;
++        // 此时文件已关闭并归用户所有。媒体索引失败也不能再删除它。
++        try {
++            if (type == 2) {
++                DownloadManager manager = (DownloadManager) ApplicationLoader.applicationContext.getSystemService(Context.DOWNLOAD_SERVICE);
++                manager.addCompletedDownload(target.getName(), target.getName(), false,
++                        TextUtils.isEmpty(mime) ? "application/octet-stream" : mime, target.getAbsolutePath(), target.length(), true);
++            } else {
++                AndroidUtilities.addMediaToGallery(target);
++            }
++        } catch (RuntimeException e) {
++            FileLog.e("Saved file could not be indexed");
++        }
++        return Uri.fromFile(target);
++    }
+
+-        final boolean[] cancelled = new boolean[]{false};
+-        AlertDialog progressDialog = null;
+-        final boolean[] finished = new boolean[1];
++    // 始终检查实际读取的同一个描述符，包含实况照片的两个组件。
++    private static FileInputStream openForSave(File source) throws IOException {
++        android.os.ParcelFileDescriptor fd = android.os.ParcelFileDescriptor.open(source, android.os.ParcelFileDescriptor.MODE_READ_ONLY);
+         try {
+-            final AlertDialog dialog = new AlertDialog(context, AlertDialog.ALERT_TYPE_LOADING);
+-            dialog.setMessage(LocaleController.getString(R.string.Loading));
+-            dialog.setCanceledOnTouchOutside(false);
+-            dialog.setCancelable(true);
+-            dialog.setOnCancelListener(d -> cancelled[0] = true);
+-            AndroidUtilities.runOnUIThread(() -> {
+-                if (!finished[0]) {
+-                    dialog.show();
+-                }
+-            }, 250);
+-            progressDialog = dialog;
+-        } catch (Exception e) {
+-            FileLog.e(e);
++            if (AndroidUtilities.isInternalUri(fd.getFd())) throw new IOException();
++            return new android.os.ParcelFileDescriptor.AutoCloseInputStream(fd);
++        } catch (IOException | RuntimeException e) {
++            fd.close();
++            throw e;
+         }
+-        final AlertDialog finalProgress = progressDialog;
++    }
+
+-        new Thread(() -> {
+-            Uri savedUri = null;
+-            boolean ok = false;
+-            try {
+-                if (Build.VERSION.SDK_INT >= 29) {
+-                    final String filename = AndroidUtilities.generateFileName(0, "jpg");
+-                    final ContentValues cv = new ContentValues();
+-                    final Uri uriToInsert = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+-                    final File dirDest = new File(Environment.DIRECTORY_PICTURES, "Telegram");
+-                    cv.put(MediaStore.MediaColumns.RELATIVE_PATH, dirDest + File.separator);
+-                    cv.put(MediaStore.Images.Media.DISPLAY_NAME, filename);
+-                    cv.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+-                    cv.put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg");
+-                    final Uri dst = ApplicationLoader.applicationContext.getContentResolver().insert(uriToInsert, cv);
+-                    if (dst != null) {
+-                        try (OutputStream os = ApplicationLoader.applicationContext.getContentResolver().openOutputStream(dst)) {
+-                            if (os != null) {
+-                                writeMotionPhoto(photoFile, videoFile, os, cancelled);
+-                                ok = !cancelled[0];
+-                            }
+-                        }
+-                        if (ok) {
+-                            savedUri = dst;
+-                        } else {
+-                            try {
+-                                ApplicationLoader.applicationContext.getContentResolver().delete(dst, null, null);
+-                            } catch (Exception ignored) {}
+-                        }
+-                    }
+-                } else {
+-                    final File destDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Telegram");
+-                    destDir.mkdirs();
+-                    File destFile = new File(destDir, AndroidUtilities.generateFileName(0, "jpg"));
+-                    if (!destFile.exists()) {
+-                        destFile.createNewFile();
+-                    }
+-                    try (FileOutputStream fos = new FileOutputStream(destFile)) {
+-                        writeMotionPhoto(photoFile, videoFile, fos, cancelled);
+-                    }
+-                    if (cancelled[0]) {
+-                        destFile.delete();
+-                    } else {
+-                        AndroidUtilities.addMediaToGallery(destFile.getAbsoluteFile());
+-                        savedUri = Uri.fromFile(destFile);
+-                        ok = true;
+-                    }
+-                }
+-            } catch (Exception e) {
+-                FileLog.e(e);
+-            }
+-            if (ok && onSaved != null) {
+-                final Uri finalUri = savedUri;
+-                AndroidUtilities.runOnUIThread(() -> onSaved.run(finalUri));
++    private static void copyForSave(File source, OutputStream out, AtomicBoolean cancelled) throws IOException {
++        try (FileInputStream in = openForSave(source)) {
++            long expected = in.getChannel().size();
++            long written = 0;
++            byte[] buffer = new byte[64 * 1024];
++            for (int n; (n = in.read(buffer)) != -1;) {
++                if (cancelled.get()) return;
++                out.write(buffer, 0, n);
++                written += n;
+             }
+-            if (finalProgress != null) {
+-                AndroidUtilities.runOnUIThread(() -> {
+-                    try {
+-                        if (finalProgress.isShowing()) {
+-                            finalProgress.dismiss();
+-                        } else {
+-                            finished[0] = true;
+-                        }
+-                    } catch (Exception e) {
+-                        FileLog.e(e);
+-                    }
+-                });
+-            }
+-        }).start();
++            if (written != expected) throw new IOException("Incomplete file");
++        }
+     }
+
+-    private static void writeMotionPhoto(File photoFile, File videoFile, OutputStream out, boolean[] cancelled) throws IOException {
++    private static void writeMotionPhoto(File photoFile, File videoFile, OutputStream out, AtomicBoolean cancelled) throws IOException {
+         final long videoLength = videoFile.length();
+         final String xmp = buildMotionPhotoXmp(videoLength);
+@@ -6936,9 +6595,11 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
+         }
+
+-        try (FileInputStream pis = new FileInputStream(photoFile)) {
++        final long coverLength = photoFile.length();
++        if (videoLength <= 0 || coverLength <= 2) throw new IOException("Incomplete motion photo");
++        try (FileInputStream pis = openForSave(photoFile)) {
+             final int b0 = pis.read();
+             final int b1 = pis.read();
+             if (b0 != 0xFF || b1 != 0xD8) {
+-                throw new IOException("Not a JPEG: " + photoFile);
++                throw new IOException("Invalid JPEG");
+             }
+             out.write(0xFF);
+@@ -6951,17 +6612,23 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
+             out.write(xmpBytes);
+             final byte[] buf = new byte[64 * 1024];
++            long copied = 2;
+             int n;
+             while ((n = pis.read(buf)) > 0) {
+-                if (cancelled != null && cancelled[0]) return;
++                if (cancelled.get()) return;
+                 out.write(buf, 0, n);
++                copied += n;
+             }
++            if (copied != coverLength) throw new IOException("Incomplete motion photo");
+         }
+-        try (FileInputStream vis = new FileInputStream(videoFile)) {
++        try (FileInputStream vis = openForSave(videoFile)) {
+             final byte[] buf = new byte[64 * 1024];
++            long copied = 0;
+             int n;
+             while ((n = vis.read(buf)) > 0) {
+-                if (cancelled != null && cancelled[0]) return;
++                if (cancelled.get()) return;
+                 out.write(buf, 0, n);
++                copied += n;
+             }
++            if (copied != videoLength) throw new IOException("Incomplete motion photo");
+         }
+     }
+@@ -7008,77 +6675,4 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
+     }
+
+-    private static Uri saveFileInternal(int type, File sourceFile, String filename) {
+-        return saveFileInternal(type, sourceFile, filename, "Telegram");
+-    }
+-
+-    private static Uri saveFileInternal(int type, File sourceFile, String filename, String downloadFolder) {
+-        try {
+-            int selectedType = type;
+-            ContentValues contentValues = new ContentValues();
+-            String extension = FileLoader.getFileExtension(sourceFile);
+-            String mimeType = null;
+-            if (extension != null) {
+-                mimeType = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
+-            }
+-            Uri uriToInsert = null;
+-            if ((type == 0 || type == 1) && mimeType != null) {
+-                if (mimeType.startsWith("image")) {
+-                    selectedType = 0;
+-                }
+-                if (mimeType.startsWith("video")) {
+-                    selectedType = 1;
+-                }
+-            }
+-            if (selectedType == 0) {
+-                if (filename == null) {
+-                    filename = AndroidUtilities.generateFileName(0, extension);
+-                }
+-                uriToInsert = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+-                File dirDest = new File(Environment.DIRECTORY_PICTURES, "Telegram");
+-                contentValues.put(MediaStore.MediaColumns.RELATIVE_PATH, dirDest + File.separator);
+-                contentValues.put(MediaStore.Images.Media.DISPLAY_NAME, filename);
+-                contentValues.put(MediaStore.Images.Media.MIME_TYPE, mimeType);
+-            } else if (selectedType == 1) {
+-                if (filename == null) {
+-                    filename = AndroidUtilities.generateFileName(1, extension);
+-                }
+-                File dirDest = new File(Environment.DIRECTORY_MOVIES, "Telegram");
+-                contentValues.put(MediaStore.MediaColumns.RELATIVE_PATH, dirDest + File.separator);
+-                uriToInsert = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+-                contentValues.put(MediaStore.Video.Media.DISPLAY_NAME, filename);
+-            } else if (selectedType == 2) {
+-                if (filename == null) {
+-                    filename = sourceFile.getName();
+-                }
+-                File dirDest = new File(Environment.DIRECTORY_DOWNLOADS, downloadFolder);
+-                contentValues.put(MediaStore.MediaColumns.RELATIVE_PATH, dirDest + File.separator);
+-                uriToInsert = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+-                contentValues.put(MediaStore.Downloads.DISPLAY_NAME, filename);
+-            } else {
+-                if (filename == null) {
+-                    filename = sourceFile.getName();
+-                }
+-                File dirDest = new File(Environment.DIRECTORY_MUSIC, "Telegram");
+-                contentValues.put(MediaStore.MediaColumns.RELATIVE_PATH, dirDest + File.separator);
+-                uriToInsert = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+-                contentValues.put(MediaStore.Audio.Media.DISPLAY_NAME, filename);
+-            }
+-
+-            contentValues.put(MediaStore.MediaColumns.MIME_TYPE, mimeType);
+-
+-            Uri dstUri = ApplicationLoader.applicationContext.getContentResolver().insert(uriToInsert, contentValues);
+-            if (dstUri != null) {
+-                FileInputStream fileInputStream = new FileInputStream(sourceFile);
+-                OutputStream outputStream = ApplicationLoader.applicationContext.getContentResolver().openOutputStream(dstUri);
+-                AndroidUtilities.copyFile(fileInputStream, outputStream);
+-                fileInputStream.close();
+-            }
+-            return dstUri;
+-        } catch (Exception e) {
+-            FileLog.e(e);
+-            return null;
+-        }
+-    }
+-
+     public static String getStickerExt(Uri uri) {
+         InputStream inputStream = null;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+@@ -4160,4 +4160,9 @@ public class ChatActivity extends BaseFragment implements
+                     }
+                 } else if (id == save_to) {
++                    if (getParentActivity() == null) return;
++                    if (Build.VERSION.SDK_INT <= 28 && getParentActivity().checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
++                        getParentActivity().requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, 4);
++                        return;
++                    }
+                     ArrayList<MessageObject> messageObjects = new ArrayList<>();
+                     for (int a = 1; a >= 0; a--) {
+@@ -4169,16 +4174,9 @@ public class ChatActivity extends BaseFragment implements
+                         selectedMessagesCanStarIds[a].clear();
+                     }
+-                    boolean isMusic = canSaveMusicCount > 0;
+                     hideActionMode();
+                     updatePinnedMessageView(true);
+                     updateVisibleRows();
+-                    MediaController.saveFilesFromMessages(getParentActivity(), getAccountInstance(), messageObjects, (count) -> {
+-                        if (count > 0) {
+-                            if (getParentActivity() == null) {
+-                                return;
+-                            }
+-                            BulletinFactory.of(ChatActivity.this).createDownloadBulletin(isMusic ? BulletinFactory.FileType.AUDIOS : BulletinFactory.FileType.UNKNOWNS, count, themeDelegate).show();
+-                        }
+-                    });
++                    MediaController.saveFilesWithResult(getParentActivity(), getAccountInstance(), messageObjects,
++                            result -> showIllgramSaveResult(result.text()));
+                 } else if (id == chat_enc_timer) {
+                     if (getParentActivity() == null) {
+@@ -36183,30 +36181,35 @@ public class ChatActivity extends BaseFragment implements
+     }
+
+-    private void saveMessageToGallery(MessageObject messageObject) {
+-        File mgFile = it.belloworld.mercurygram.MgLocalMedia.cachedFile(messageObject);
+-        String path = mgFile != null ? mgFile.getPath() : null;
+-        if (TextUtils.isEmpty(path)) {
+-            return;
++    private boolean canShowIllgramSaveResult() {
++        Activity owner = getParentActivity();
++        return owner != null && !owner.isFinishing() && !owner.isDestroyed() && !isFinishing() && !isFinished
++                && !isPaused() && fragmentView != null && fragmentView.isAttachedToWindow();
++    }
++
++    private void showIllgramSaveResult(CharSequence text) {
++        if (canShowIllgramSaveResult()) {
++            BulletinFactory.of(this).createSimpleBulletin(R.raw.chats_infotip, text, 5).show();
+         }
+-        if (messageObject.isLivePhoto()) {
+-            final TLRPC.Document videoDoc = MessageObject.getMedia(messageObject.messageOwner) != null
+-                    ? MessageObject.getMedia(messageObject.messageOwner).document
+-                    : null;
+-            String videoPath = null;
+-            if (videoDoc != null) {
+-                File videoFile = FileLoader.getInstance(currentAccount).getPathToAttach(videoDoc, false);
+-                if (videoFile == null || !videoFile.exists()) {
+-                    videoFile = FileLoader.getInstance(currentAccount).getPathToAttach(videoDoc, true);
+-                }
+-                if (videoFile != null && videoFile.exists()) {
+-                    videoPath = videoFile.getPath();
+-                }
+-            }
+-            if (!TextUtils.isEmpty(videoPath)) {
+-                MediaController.saveFile(path, videoPath, getParentActivity(), null);
+-                return;
+-            }
++    }
++
++    private File illgramLiveVideo(MessageObject message) {
++        if (!message.isLivePhoto()) return null;
++        TLRPC.MessageMedia media = MessageObject.getMedia(message.messageOwner);
++        if (media == null || media.document == null) return null;
++        FileLoader loader = FileLoader.getInstance(currentAccount);
++        File video = loader.getPathToAttach(media.document, false);
++        if (video == null || !video.isFile()) video = loader.getPathToAttach(media.document, true);
++        return video != null && video.isFile() ? video : null;
++    }
++
++    private MediaController.GalleryItem illgramGalleryItem(MessageObject message) {
++        if (message == null || message.messageOwner == null) {
++            return new MediaController.GalleryItem(null, null, false);
+         }
+-        MediaController.saveFile(path, getParentActivity(), messageObject.isVideo() ? 1 : 0, null, null);
++        File file = it.belloworld.mercurygram.MgLocalMedia.cachedFile(message);
++        File video = illgramLiveVideo(message);
++        if (message.isLivePhoto() && video == null) file = null;
++        return new MediaController.GalleryItem(file != null && file.isFile() ? file : null,
++                video, !message.isLivePhoto() && message.isVideo());
+     }
+
+@@ -36879,28 +36882,13 @@ public class ChatActivity extends BaseFragment implements
+                     return;
+                 }
++                ArrayList<MediaController.GalleryItem> gallery = new ArrayList<>();
+                 if (selectedObjectGroup != null) {
+-                    int filesAmount = selectedObjectGroup.messages.size();
+-                    boolean allPhotos = true, allVideos = true;
+-                    for (int a = 0; a < filesAmount; a++) {
+-                        MessageObject messageObject = selectedObjectGroup.messages.get(a);
+-                        saveMessageToGallery(messageObject);
+-                        allPhotos &= messageObject.isPhoto();
+-                        allVideos &= messageObject.isVideo();
+-                    }
+-                    final BulletinFactory.FileType fileType;
+-                    if (allPhotos) {
+-                        fileType = BulletinFactory.FileType.PHOTOS;
+-                    } else if (allVideos) {
+-                        fileType = BulletinFactory.FileType.VIDEOS;
+-                    } else {
+-                        fileType = BulletinFactory.FileType.MEDIA;
++                    for (MessageObject message : selectedObjectGroup.messages) {
++                        gallery.add(illgramGalleryItem(message));
+                     }
+-                    BulletinFactory.of(this).createDownloadBulletin(fileType, filesAmount, themeDelegate).show();
+                 } else {
+-                    saveMessageToGallery(selectedObject);
+-                    if (getParentActivity() != null) {
+-                        BulletinFactory.of(this).createDownloadBulletin(selectedObject.isLivePhoto() ? BulletinFactory.FileType.LIVEPHOTO : (selectedObject.isVideo() ? BulletinFactory.FileType.VIDEO : BulletinFactory.FileType.PHOTO), themeDelegate).show();
+-                    }
++                    gallery.add(illgramGalleryItem(selectedObject));
+                 }
++                MediaController.saveGallery(getParentActivity(), gallery, result -> showIllgramSaveResult(result.text()));
+                 break;
+             }
+@@ -36997,29 +36985,20 @@ public class ChatActivity extends BaseFragment implements
+                     return;
+                 }
+-                if (TextUtils.isEmpty(path)) {
++                File liveVideo = illgramLiveVideo(selectedObject);
++                if (TextUtils.isEmpty(path) || selectedObject.isLivePhoto() && liveVideo == null) {
++                    org.telegram.ui.IllgramSaveResult.showFailure();
+                     return;
+                 }
+-                if (selectedObject.isLivePhoto()) {
+-                    final TLRPC.Document videoDoc = MessageObject.getMedia(selectedObject.messageOwner) != null
+-                            ? MessageObject.getMedia(selectedObject.messageOwner).document
+-                            : null;
+-                    String videoPath = null;
+-                    if (videoDoc != null) {
+-                        File videoFile = FileLoader.getInstance(currentAccount).getPathToAttach(videoDoc, false);
+-                        if (videoFile == null || !videoFile.exists()) {
+-                            videoFile = FileLoader.getInstance(currentAccount).getPathToAttach(videoDoc, true);
+-                        }
+-                        if (videoFile != null && videoFile.exists()) {
+-                            videoPath = videoFile.getPath();
+-                        }
+-                    }
+-                    if (!TextUtils.isEmpty(videoPath)) {
+-                        MediaController.saveFile(path, videoPath, getParentActivity(), null);
+-                        BulletinFactory.createSaveToGalleryBulletin(this, false, true, themeDelegate).show();
+-                        break;
++                boolean video = !selectedObject.isLivePhoto() && selectedObject.isVideo();
++                Utilities.Callback<Uri> onSaved = uri -> {
++                    if (canShowIllgramSaveResult()) {
++                        BulletinFactory.createSaveToGalleryBulletin(this, video, liveVideo != null, themeDelegate).show();
+                     }
++                };
++                if (liveVideo != null) {
++                    MediaController.saveFile(path, liveVideo.getPath(), getParentActivity(), onSaved);
++                } else {
++                    MediaController.saveFile(path, getParentActivity(), video ? 1 : 0, null, null, onSaved);
+                 }
+-                MediaController.saveFile(path, getParentActivity(), 0, null, null);
+-                BulletinFactory.createSaveToGalleryBulletin(this, selectedObject.isVideo() && !selectedObject.isLivePhoto(), selectedObject.isLivePhoto(), themeDelegate).show();
+                 break;
+             }
+@@ -37089,5 +37068,4 @@ public class ChatActivity extends BaseFragment implements
+                         msg.attachPath = PollAttachedMediaPack.getAttachPath(omsg, PollAttachedMediaPack.INDEX_DESCRIPTION);
+                         messageObjects.add(new MessageObject(currentAccount, msg, false, true));
+-                        isMusic |= MessageObject.isMusicDocument(mediaPollDescription.document);
+                     }
+                     if (selectedObject.expandedExplanation && mediaPollExplanation != null && mediaPollExplanation.document != null && !MessageObject.isVideoDocument(mediaPollExplanation.document)) {
+@@ -37096,16 +37074,8 @@ public class ChatActivity extends BaseFragment implements
+                         msg.attachPath = PollAttachedMediaPack.getAttachPath(omsg, PollAttachedMediaPack.INDEX_EXPLANATION);
+                         messageObjects.add(new MessageObject(currentAccount, msg, false, true));
+-                        isMusic |= MessageObject.isMusicDocument(mediaPollExplanation.document);
+                     }
+
+-                    final boolean isMusicFinal = isMusic;
+-                    MediaController.saveFilesFromMessages(getParentActivity(), getAccountInstance(), messageObjects, (count) -> {
+-                        if (getParentActivity() == null || fragmentView == null) {
+-                            return;
+-                        }
+-                        if (count > 0) {
+-                            BulletinFactory.of(this).createDownloadBulletin(isMusicFinal ? BulletinFactory.FileType.AUDIOS : BulletinFactory.FileType.UNKNOWNS, count, themeDelegate).show();
+-                        }
+-                    });
++                    MediaController.saveFilesWithResult(getParentActivity(), getAccountInstance(), messageObjects,
++                            result -> showIllgramSaveResult(result.text()));
+                 } else if (isMusic || isDocument) {
+                     ArrayList<MessageObject> messageObjects;
+@@ -37116,24 +37086,11 @@ public class ChatActivity extends BaseFragment implements
+                         messageObjects.add(selectedObject);
+                     }
+-                    final boolean isMusicFinal = isMusic;
+-                    MediaController.saveFilesFromMessages(getParentActivity(), getAccountInstance(), messageObjects, (count) -> {
+-                        if (getParentActivity() == null || fragmentView == null) {
+-                            return;
+-                        }
+-                        if (count > 0) {
+-                            BulletinFactory.of(this).createDownloadBulletin(isMusicFinal ? BulletinFactory.FileType.AUDIOS : BulletinFactory.FileType.UNKNOWNS, count, themeDelegate).show();
+-                        }
+-                    });
++                    MediaController.saveFilesWithResult(getParentActivity(), getAccountInstance(), messageObjects,
++                            result -> showIllgramSaveResult(result.text()));
+                 } else if (selectedObject.isLivePhoto()) {
+                     final ArrayList<MessageObject> messageObjects = new ArrayList<>();
+                     messageObjects.add(selectedObject);
+-                    MediaController.saveFilesFromMessages(getParentActivity(), getAccountInstance(), messageObjects, (count) -> {
+-                        if (getParentActivity() == null || fragmentView == null) {
+-                            return;
+-                        }
+-                        if (count > 0) {
+-                            BulletinFactory.of(this).createDownloadBulletin(BulletinFactory.FileType.LIVEPHOTO, count, themeDelegate).show();
+-                        }
+-                    });
++                    MediaController.saveFilesWithResult(getParentActivity(), getAccountInstance(), messageObjects,
++                            result -> showIllgramSaveResult(result.text()));
+                 } else {
+                     boolean video = selectedObject.isVideo();
+@@ -43134,11 +43091,6 @@ public class ChatActivity extends BaseFragment implements
+             final ArrayList<MessageObject> documents = new ArrayList<>();
+             documents.add(new MessageObject(currentAccount, message, false, true));
+-            MediaController.saveFilesFromMessages(getParentActivity(), getAccountInstance(), documents, count -> {
+-                if (count > 0 && getParentActivity() != null && fragmentView != null) {
+-                    BulletinFactory.of(ChatActivity.this)
+-                        .createDownloadBulletin(MessageObject.isMusicDocument(document) ? BulletinFactory.FileType.AUDIOS : BulletinFactory.FileType.UNKNOWNS, count, themeDelegate)
+-                        .show();
+-                }
+-            });
++            MediaController.saveFilesWithResult(getParentActivity(), getAccountInstance(), documents,
++                    result -> showIllgramSaveResult(result.text()));
+         }
+
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
+@@ -357,4 +357,5 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+     private PhotoViewerProvider placeProvider;
+     private boolean isVisible;
++    private int saveViewGeneration;
+     private boolean isVisibleOrAnimating;
+     private int maxSelectedPhotos = -1;
+@@ -5069,19 +5070,11 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+                         }
+                     } else {
+-                        boolean hasVideo_ = false, hasPhoto_ = false, hasLivePhoto_ = false;
+-                        for (int i = 0; i < msgs.size(); ++i) {
+-                            MessageObject m = msgs.get(i);
+-                            if (m.isLivePhoto()) {
+-                                hasLivePhoto_ = true;
+-                            } else if (m.isVideo()) {
+-                                hasVideo_ = true;
+-                            } else {
+-                                hasPhoto_ = true;
++                        boolean photosOnly = true;
++                        for (MessageObject msg : msgs) {
++                            if (msg == null || msg.messageOwner == null || msg.isLivePhoto() || msg.isVideo()) {
++                                photosOnly = false;
++                                break;
+                             }
+                         }
+-                        final boolean hasVideo = hasVideo_;
+-                        final boolean hasPhoto = hasPhoto_;
+-                        final boolean hasLivePhoto = hasLivePhoto_;
+-                        final boolean isVideo = hasVideo && !hasPhoto && !hasLivePhoto;
+                         AlertDialog dialog = new AlertDialog.Builder(parentActivity, resourcesProvider)
+                                 .setTitle(getString("SaveGroupMedia", R.string.SaveGroupMedia))
+@@ -5133,16 +5126,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+                                     }
+                                 })
+-                                .setPositiveButton((!hasVideo && !hasLivePhoto) ? LocaleController.formatPluralString("AllNPhotos", msgs.size()) : LocaleController.formatPluralString("AllNMedia", msgs.size()), (di, a) -> {
+-                                    final int[] count = new int[1];
+-                                    final int[] done = new int[1];
+-                                    Runnable bulletin = () -> {
+-                                        done[0]++;
+-                                        if (done[0] == count[0]) {
+-                                            BulletinFactory.createSaveMediaToGalleryBulletin(containerView, count[0], hasVideo, hasPhoto, hasLivePhoto, 0xf9222222, 0xffffffff).show();
+-                                        }
+-                                    };
+-                                    for (int i = 0; i < msgs.size(); ++i) {
+-                                        MessageObject msg = msgs.get(i);
+-                                        if (msg == null) {
++                                .setPositiveButton(photosOnly ? LocaleController.formatPluralString("AllNPhotos", msgs.size()) : LocaleController.formatPluralString("AllNMedia", msgs.size()), (di, a) -> {
++                                    ArrayList<MediaController.GalleryItem> gallery = new ArrayList<>(msgs.size());
++                                    for (MessageObject msg : msgs) {
++                                        if (msg == null || msg.messageOwner == null) {
++                                            gallery.add(new MediaController.GalleryItem(null, null, false));
+                                             continue;
+                                         }
+@@ -5150,5 +5136,6 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+                                         File f;
+                                         if (MessageObject.getMedia(msg.messageOwner) instanceof TLRPC.TL_messageMediaWebPage && MessageObject.getMedia(msg.messageOwner).webpage != null && MessageObject.getMedia(msg.messageOwner).webpage.document == null) {
+-                                            f = FileLoader.getInstance(currentAccount).getPathToAttach(getFileLocation(currentIndex, null), true);
++                                            TLRPC.PhotoSize photo = FileLoader.getClosestPhotoSizeWithSize(msg.photoThumbs, AndroidUtilities.getPhotoSize(true), false, null, true);
++                                            f = photo == null ? null : FileLoader.getInstance(currentAccount).getPathToAttach(photo, true);
+                                         } else {
+                                             f = FileLoader.getInstance(currentAccount).getPathToMessage(msg.messageOwner);
+@@ -5175,16 +5162,14 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+                                         }
+
+-                                        if (isThisLivePhoto && f != null && f.exists()) {
+-                                            count[0]++;
+-                                            if (videoFileForLivePhoto != null && videoFileForLivePhoto.exists()) {
+-                                                MediaController.saveFile(f.toString(), videoFileForLivePhoto.toString(), parentActivity, uri -> AndroidUtilities.runOnUIThread(bulletin));
+-                                            } else {
+-                                                MediaController.saveFile(f.toString(), parentActivity, 0, null, null, uri -> AndroidUtilities.runOnUIThread(bulletin));
+-                                            }
+-                                        } else if (!isThisLivePhoto && f != null && f.exists()) {
+-                                            count[0]++;
+-                                            MediaController.saveFile(f.toString(), parentActivity, isThisVideo ? 1 : 0, null, null, uri -> AndroidUtilities.runOnUIThread(bulletin));
+-                                        }
++                                        if (isThisLivePhoto && (videoFileForLivePhoto == null || !videoFileForLivePhoto.isFile())) f = null;
++                                        gallery.add(new MediaController.GalleryItem(f != null && f.isFile() ? f : null,
++                                                videoFileForLivePhoto != null && videoFileForLivePhoto.isFile() ? videoFileForLivePhoto : null,
++                                                isThisVideo && !isThisLivePhoto));
+                                     }
++                                    final int saveAccount = currentAccount;
++                                    final PhotoViewerProvider savePage = placeProvider;
++                                    final int generation = saveViewGeneration;
++                                    MediaController.saveGallery(parentActivity, gallery,
++                                            result -> showIllgramSaveResult(saveAccount, savePage, generation, result.text()));
+                                 })
+                                 .setNeutralButton(getString("Cancel", R.string.Cancel), (di, a) -> {
+@@ -5966,5 +5951,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+
+         chooseDownloadQualityLayout = new ChooseDownloadQualityLayout(activityContext, menuItem.getPopupLayout().getSwipeBack(), (messageObject, quality) -> {
+-            if (quality == null) return;
++            if (quality == null || parentActivity == null) return;
++            if (Build.VERSION.SDK_INT <= 28 && parentActivity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
++                parentActivity.requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, 4);
++                return;
++            }
+             TLRPC.Document document = quality.getDownloadDocument();
+             if (document == null) return;
+@@ -5979,12 +5968,9 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+                 messageObject.qualityToSave = document;
+                 messageObjects.add(messageObject);
+-                MediaController.saveFilesFromMessages(parentActivity, AccountInstance.getInstance(currentAccount), messageObjects, (count) -> {
+-                    if (parentActivity == null || containerView == null) {
+-                        return;
+-                    }
+-                    if (count > 0) {
+-                        BulletinFactory.createSaveToGalleryBulletin(containerView, true, 0xf9222222, 0xffffffff).show();
+-                    }
+-                });
++                final int saveAccount = currentAccount;
++                final PhotoViewerProvider savePage = placeProvider;
++                final int generation = saveViewGeneration;
++                MediaController.saveFilesWithResult(parentActivity, AccountInstance.getInstance(currentAccount), messageObjects,
++                        result -> showIllgramSaveResult(saveAccount, savePage, generation, result.text()));
+             }
+             menuItem.toggleSubMenu();
+@@ -18835,4 +18821,5 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+
+     private void onPhotoClosed(PlaceProviderObject object) {
++        saveViewGeneration++;
+         if (doneButtonPressed) {
+             releasePlayer(true);
+@@ -18994,4 +18981,12 @@ public class PhotoViewer implements NotificationCenter.NotificationCenterDelegat
+     }
+
++    private void showIllgramSaveResult(int account, PhotoViewerProvider page, int generation, CharSequence text) {
++        if (currentAccount == account && placeProvider == page && saveViewGeneration == generation && isVisible() && parentActivity != null
++                && !parentActivity.isFinishing() && !parentActivity.isDestroyed()
++                && containerView != null && containerView.isAttachedToWindow()) {
++            BulletinFactory.of(containerView, resourcesProvider).createSimpleBulletin(R.raw.chats_infotip, text, 5).show();
++        }
++    }
++
+     public boolean isVisible() {
+         return isVisible && placeProvider != null;
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/SaveTarget.java b/TMessagesProj/src/main/java/org/telegram/messenger/SaveTarget.java
+new file mode 100644
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/SaveTarget.java
+@@ -0,0 +1,108 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++package org.telegram.messenger;
++
++import android.content.ContentResolver;
++import android.content.ContentValues;
++import android.net.Uri;
++import android.provider.MediaStore;
++import android.system.ErrnoException;
++import android.system.Os;
++import android.system.OsConstants;
++import android.system.StructStat;
++import java.io.File;
++import java.io.FileDescriptor;
++import java.io.FileOutputStream;
++import java.io.IOException;
++import java.io.OutputStream;
++import java.util.function.BooleanSupplier;
++
++/** 仅接管本次独占创建的文件或新插入的媒体项。写入和关流都成功后才交给调用方。 */
++final class SaveTarget {
++  private SaveTarget() {}
++
++  interface Writer {
++    void write(OutputStream out) throws Exception;
++  }
++
++  static File legacy(File dir, String name, Writer writer, BooleanSupplier cancelled) throws Exception {
++    if (cancelled.getAsBoolean()) return null;
++    if (dir == null || name == null || name.trim().isEmpty() || name.equals(".") || name.equals("..")
++        || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0 || name.indexOf('\0') >= 0) {
++      throw new IOException("Invalid save target");
++    }
++    File parent = dir.getCanonicalFile();
++    if (!parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory()) {
++      throw new IOException("Save directory unavailable");
++    }
++    int dot = name.lastIndexOf('.');
++    String base = dot > 0 ? name.substring(0, dot) : name;
++    String extension = dot > 0 ? name.substring(dot) : "";
++    for (int i = 0; i <= 10; i++) {
++      if (cancelled.getAsBoolean()) return null;
++      File target = new File(parent, i == 0 ? name : base + "(" + i + ")" + extension);
++      FileDescriptor fd;
++      try {
++        fd = Os.open(target.getPath(), OsConstants.O_WRONLY | OsConstants.O_CREAT | OsConstants.O_EXCL
++            | OsConstants.O_CLOEXEC | OsConstants.O_NOFOLLOW, 0666);
++      } catch (ErrnoException failure) {
++        if (failure.errno == OsConstants.EEXIST) continue;
++        throw failure;
++      }
++      StructStat created = null;
++      boolean complete = false;
++      try {
++        try {
++          created = Os.fstat(fd);
++          try (OutputStream out = new FileOutputStream(fd)) {
++            if (cancelled.getAsBoolean()) return null;
++            writer.write(out);
++          }
++        } finally {
++          // Android 的 FileOutputStream(FileDescriptor) 不接管描述符。
++          if (fd.valid()) Os.close(fd);
++        }
++        if (cancelled.getAsBoolean()) return null;
++        if (!sameFile(target, created)) throw new IOException("Save target changed");
++        complete = true;
++        return target;
++      } finally {
++        if (!complete && created != null && sameFile(target, created) && !target.delete()) {
++          throw new IOException("Could not remove unfinished file");
++        }
++      }
++    }
++    throw new IOException("No free filename");
++  }
++
++  private static boolean sameFile(File target, StructStat created) throws ErrnoException {
++    StructStat now = Os.lstat(target.getPath());
++    return now.st_dev == created.st_dev && now.st_ino == created.st_ino;
++  }
++
++  static Uri insert(ContentResolver resolver, Uri collection, ContentValues values,
++                    Writer writer, BooleanSupplier cancelled) throws Exception {
++    if (cancelled.getAsBoolean()) return null;
++    ContentValues pending = new ContentValues(values);
++    pending.put(MediaStore.MediaColumns.IS_PENDING, 1);
++    Uri target = resolver.insert(collection, pending);
++    if (target == null || target.equals(collection)) throw new IOException("Media insert failed");
++    boolean published = false;
++    try {
++      if (cancelled.getAsBoolean()) return null;
++      try (OutputStream out = resolver.openOutputStream(target)) {
++        if (out == null) throw new IOException("Media output unavailable");
++        writer.write(out);
++      }
++      if (cancelled.getAsBoolean()) return null;
++      ContentValues ready = new ContentValues();
++      ready.put(MediaStore.MediaColumns.IS_PENDING, 0);
++      if (resolver.update(target, ready, null, null) != 1) throw new IOException("Media publish failed");
++      published = true;
++      return target;
++    } finally {
++      if (!published && resolver.delete(target, null, null) != 1) {
++        throw new IOException("Could not remove unfinished media");
++      }
++    }
++  }
++}

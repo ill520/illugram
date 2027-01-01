@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+package org.telegram.messenger;
+import java.util.*;
+import java.util.concurrent.*;
+
+class QueueProbe {
+    static final BlockingQueue<Runnable> retries = new LinkedBlockingQueue<>();
+    static final java.util.concurrent.atomic.AtomicBoolean deferredIndexGlobalBusy =
+            new java.util.concurrent.atomic.AtomicBoolean(true);
+    static boolean deferredIndexPrewarming = true;
+    static int scheduled;
+    static void scheduleDeferredIndexBuild(long delay) { assert delay > 0; scheduled++; }
+    static void prewarm() {
+        int currentAccount = 199;
+        Runnable prewarm = () -> {};
+        @PREWARM@
+    }
+    public static void main(String[] args) throws Exception {
+        int instance = 199;
+        DispatchQueue2 queue = @CREATE@;
+        List<Integer> ran = new CopyOnWriteArrayList<>();
+        CountDownLatch done = new CountDownLatch(1);
+        Runnable cancelled = () -> ran.add(0);
+        queue.postRunnable(() -> ran.add(1));
+        queue.postRunnable(cancelled);
+        queue.cancelRunnable(cancelled);
+        queue.postRunnable(() -> {
+            try {
+                assert (boolean) DispatchQueue2.class.getDeclaredMethod("isCurrentThread").invoke(queue);
+                ran.add(2);
+            } catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+            done.countDown();
+        });
+        for (int i=0; i<2; i++) {
+            Runnable backup = Utilities.externalNetworkQueue.jobs.poll(2, TimeUnit.SECONDS);
+            assert backup != null && !queue.isReady() && ran.isEmpty();
+            if (i == 0) {
+                backup.run();
+            } else {
+                Runnable primary = retries.remove();
+                CyclicBarrier barrier = new CyclicBarrier(2);
+                java.lang.Thread race = new java.lang.Thread(() -> {
+                    try { barrier.await(); } catch (Exception e) { throw new AssertionError(e); }
+                    primary.run();
+                });
+                race.start();
+                barrier.await();
+                backup.run();
+                race.join();
+            }
+        }
+        assert done.await(2, TimeUnit.SECONDS) && queue.isReady();
+        assert ran.equals(List.of(1,2)) && retries.isEmpty() && Utilities.externalNetworkQueue.jobs.isEmpty();
+        assert Thread.starts == 3;
+        Thread.starts = 0;
+        prewarm();
+        assert !deferredIndexGlobalBusy.get() && !deferredIndexPrewarming && scheduled == 1;
+        deferredIndexGlobalBusy.set(true);
+        deferredIndexPrewarming = true;
+        Thread.failConstructor = true;
+        prewarm();
+        assert !deferredIndexGlobalBusy.get() && !deferredIndexPrewarming && scheduled == 2;
+        System.out.println("线程和 Looper 失败后双队列竞争仅重试一次，顺序及身份正确，索引预热失败释放占用并重排");
+    }
+}
+class Thread extends java.lang.Thread {
+    static int starts;
+    static boolean failConstructor;
+    Thread() {}
+    Thread(Runnable work, String name) {
+        super(work, name);
+        if (failConstructor) throw new OutOfMemoryError("合成预热线程不足");
+    }
+    public synchronized void start() {
+        if (starts++ == 0) throw new OutOfMemoryError("合成线程不足");
+        super.start();
+    }
+}
+class Utilities {
+    final BlockingQueue<Runnable> jobs;
+    Utilities(BlockingQueue<Runnable> jobs) { this.jobs = jobs; }
+    static final Utilities globalQueue = new Utilities(QueueProbe.retries);
+    static final Utilities externalNetworkQueue = new Utilities(new LinkedBlockingQueue<>());
+    boolean postRunnable(Runnable r, long delay) { assert delay > 0; jobs.add(r); return true; }
+    void cancelRunnable(Runnable r) { jobs.remove(r); }
+}
+class Looper {
+    static int attempts;
+    static final ArrayDeque<Runnable> jobs = new ArrayDeque<>();
+    static void prepare() { if (attempts++ == 0) throw new RuntimeException("合成事件初始化失败"); }
+    static Looper myLooper() { return new Looper(); }
+    static void loop() { while (!jobs.isEmpty()) jobs.remove().run(); }
+    void quit() {}
+}
+class Handler {
+    interface Callback { boolean handle(Message m); }
+    Handler(Looper looper, Callback callback) {}
+    boolean post(Runnable r) { return Looper.jobs.add(r); }
+    boolean postAtTime(Runnable r, long t) { return post(r); }
+    boolean postDelayed(Runnable r, long t) { return post(r); }
+    boolean postAtFrontOfQueue(Runnable r) { Looper.jobs.addFirst(r); return true; }
+    void sendMessageAtTime(Message msg, long t) {}
+    void sendMessageDelayed(Message msg, long t) {}
+    void removeCallbacks(Runnable r) { Looper.jobs.remove(r); }
+    void removeCallbacksAndMessages(Object o) { Looper.jobs.clear(); }
+    Looper getLooper() { return Looper.myLooper(); }
+}
+class Message {}
+class SystemClock { static long elapsedRealtime() { return 0; } static long uptimeMillis() { return 0; } }
+class FileLog { static void e(Throwable e, boolean show) {} static void e(Throwable e) {} }
+class Process { static void setThreadPriority(int p) {} }

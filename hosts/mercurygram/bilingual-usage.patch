@@ -1,0 +1,848 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/SessionsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/SessionsActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/SessionsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/SessionsActivity.java
+@@ -7,6 +7,8 @@
+  */
+
+ package org.telegram.ui;
++
++import org.fluxgram.ui.UiText;
+
+ import static org.telegram.messenger.AndroidUtilities.dp;
+ import static org.telegram.messenger.LocaleController.formatSpannable;
+@@ -699,7 +701,7 @@
+                     }
+                     ttlDays = res.authorization_ttl_days;
+                 } else if (!silent && !isPaused() && !isFinishing() && getParentActivity() != null) {
+-                    BulletinFactory.of(SessionsActivity.this).createSimpleBulletin(R.raw.error, "设备列表加载失败，请检查网络后重新打开此页。").show();
++                    BulletinFactory.of(SessionsActivity.this).createSimpleBulletin(R.raw.error, UiText.pick("设备列表加载失败，请检查网络后重新打开此页。", "Can’t load devices. Check your connection and reopen this page.")).show();
+                 }
+                 updateRows();
+                 if (listAdapter != null) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
+@@ -7,6 +7,8 @@
+  */
+
+ package org.telegram.ui.Cells;
++
++import org.fluxgram.ui.UiText;
+
+ import static org.telegram.messenger.AndroidUtilities.dp;
+ import static org.telegram.messenger.AndroidUtilities.dpf2;
+@@ -15737,7 +15739,7 @@
+         timeString = timeString(currentMessageObject, messageObject, edited, currentMessagesGroup != null ? currentMessagesGroup.getMaxEditDate() : messageObject.messageOwner.edit_date);
+         if (currentMessageObject.mgDeletedGhost && currentMessageObject.illgramRecallTime > 0) {
+             // Modified by illgram on 2026-12-30. Measure the suffix with the native edited-time label.
+-            timeString += " （已撤回 " + android.text.format.DateFormat.format("HH:mm", currentMessageObject.illgramRecallTime) + "）";
++            timeString += UiText.pick(" （已撤回 ", " (deleted ") + android.text.format.DateFormat.format("HH:mm", currentMessageObject.illgramRecallTime) + UiText.pick("）", ")");
+         } else if (currentMessageObject.mgDeletedGhost) {
+             timeString = getString(R.string.MercurygramSavedMessagesDeleted) + " · " + timeString;
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/PrivacySettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/PrivacySettingsActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/PrivacySettingsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/PrivacySettingsActivity.java
+@@ -7,6 +7,8 @@
+  */
+
+ package org.telegram.ui;
++
++import org.fluxgram.ui.UiText;
+
+ import static org.telegram.messenger.AndroidUtilities.dp;
+ import static org.telegram.messenger.LocaleController.formatPluralString;
+@@ -1334,7 +1336,7 @@
+                             devices = getMessagesController().lastKnownSessionsCount;
+                             showLoading = devices == 0;
+                         } else {
+-                            count = "暂时无法获取";
++                            count = UiText.pick("暂时无法获取", "Unavailable");
+                         }
+                         if (devices > 0) {
+                             count = String.format(LocaleController.getInstance().getCurrentLocale(), "%d", devices);
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgQrLogin.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgQrLogin.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgQrLogin.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgQrLogin.java
+@@ -120,7 +120,7 @@
+         dialog = new AlertDialog.Builder(activity)
+                 .setTitle(getString(R.string.MercurygramQrLogin))
+                 .setView(layout)
+-                .setNegativeButton(getString(R.string.Cancel), null)
++                .setNegativeButton(getString(R.string.IllgramUiCancel), null)
+                 .create();
+         dialog.setOnDismissListener(d -> finish());
+         fragment.showDialog(dialog);
+@@ -203,7 +203,7 @@
+             }
+             TL_account.Password password = (TL_account.Password) response;
+             if (!TwoStepVerificationActivity.canHandleCurrentPassword(password, true)) {
+-                AlertsCreator.showUpdateAppAlert(fragment.getParentActivity(), getString(R.string.UpdateAppAlert), true);
++                AlertsCreator.showUpdateAppAlert(fragment.getParentActivity(), getString(R.string.IllgramUiUpdateAppAlert), true);
+                 return;
+             }
+             Bundle bundle = new Bundle();
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgUpdateChecker.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgUpdateChecker.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgUpdateChecker.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/MgUpdateChecker.java
+@@ -1,5 +1,7 @@
+ // Modified by Fluxgram on 2026-12-26.
+ package it.belloworld.mercurygram;
++
++import org.fluxgram.ui.UiText;
+
+ import android.app.Activity;
+ import android.content.Intent;
+@@ -377,7 +379,7 @@
+
+     public static void downloadUpdate(MgUpdateInfo info, ProgressCallback callback) {
+         if (!canSelfInstall()) {
+-            AndroidUtilities.runOnUIThread(() -> callback.onError("已停用应用内更新"));
++            AndroidUtilities.runOnUIThread(() -> callback.onError(UiText.pick("已停用应用内更新", "In-app updates disabled")));
+             return;
+         }
+         if (!isDownloading.compareAndSet(false, true)) {
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/tor/MgTorClient.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/tor/MgTorClient.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/tor/MgTorClient.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/tor/MgTorClient.java
+@@ -779,7 +779,7 @@
+             new AlertDialog.Builder(activity)
+                     .setTitle(LocaleController.getString(R.string.MercurygramTor))
+                     .setMessage(LocaleController.getString(R.string.MercurygramTorPluginOutdated))
+-                    .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
++                    .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
+                     .setPositiveButton(LocaleController.getString(R.string.MercurygramTorInstallPlugin),
+                             (d, w) -> MgUpdateChecker.runPluginInstall(MgTorClient::liveLaunchActivity))
+                     .create().show();
+@@ -798,7 +798,7 @@
+         AlertDialog.Builder b = new AlertDialog.Builder(activity)
+                 .setTitle(LocaleController.getString(R.string.MercurygramTor))
+                 .setMessage(LocaleController.getString(R.string.MercurygramTorPluginOutdated))
+-                .setNegativeButton(LocaleController.getString(R.string.Cancel),
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel),
+                         (d, w) -> SharedConfig.setMgDismissedPluginPromptTag(mainTag))
+                 .setPositiveButton(LocaleController.getString(R.string.MercurygramTorInstallPlugin),
+                         (d, w) -> MgUpdateChecker.runPluginInstall(MgTorClient::liveLaunchActivity));
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/translate/MgTranslateDispatcher.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/translate/MgTranslateDispatcher.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/translate/MgTranslateDispatcher.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/translate/MgTranslateDispatcher.java
+@@ -302,8 +302,8 @@
+     public static CharSequence mapBulletin(@Nullable MgAidlTranslate.Failure failure, boolean rateLimit) {
+         if (failure == null) {
+             return LocaleController.getString(rateLimit
+-                    ? R.string.TranslationFailedAlert1
+-                    : R.string.TranslationFailedAlert2);
++                    ? R.string.IllgramUiTranslationFailedAlert1
++                    : R.string.IllgramUiTranslationFailedAlert2);
+         }
+         switch (failure.reason) {
+             case MODEL_NOT_INSTALLED:
+@@ -316,7 +316,7 @@
+             case UNEXPECTED:
+             default:
+                 if (rateLimit) {
+-                    return LocaleController.getString(R.string.TranslationFailedAlert1);
++                    return LocaleController.getString(R.string.IllgramUiTranslationFailedAlert1);
+                 }
+                 return LocaleController.getString(R.string.MercurygramTranslateOfflineFailed);
+         }
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/HiddenAccountsActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/HiddenAccountsActivity.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/HiddenAccountsActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/HiddenAccountsActivity.java
+@@ -180,7 +180,7 @@
+                 context,
+                 LocaleController.getString(R.string.HiddenAccountsConfirmCurrentUnlockCode),
+                 LocaleController.getString(R.string.HiddenAccountsConfirmCurrentUnlockCodeInfo),
+-                LocaleController.getString(R.string.Continue),
++                LocaleController.getString(R.string.IllgramUiContinue),
+                 new EditTextBoldCursor[] {codeField},
+                 dialog -> {
+                     if (!HiddenAccountHelper.verifyUnlockCode(account, codeField.getText().toString())) {
+@@ -200,7 +200,7 @@
+         AlertDialog alertDialog = new AlertDialog.Builder(context)
+                 .setTitle(LocaleController.getString(R.string.HiddenAccountsRemoveHiddenAccount))
+                 .setMessage(LocaleController.getString(R.string.HiddenAccountsRemoveHiddenAccountConfirm))
+-                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
+                 .setPositiveButton(LocaleController.getString(R.string.HiddenAccountsShowAccount), (dialog, which) -> {
+                     HiddenAccountHelper.removeHiddenAccount(account);
+                     if (UserConfig.selectedAccount == account) {
+@@ -227,7 +227,7 @@
+                 context,
+                 LocaleController.getString(replacing ? R.string.HiddenAccountsChangeUnlockCode : R.string.HiddenAccountsHideAccount),
+                 LocaleController.getString(R.string.HiddenAccountsUnlockCodeInfo),
+-                LocaleController.getString(replacing ? R.string.Save : R.string.HiddenAccountsHideAccountAction),
++                LocaleController.getString(replacing ? R.string.IllgramUiSave : R.string.HiddenAccountsHideAccountAction),
+                 new EditTextBoldCursor[] {firstField, secondField},
+                 dialog -> {
+                     String firstCode = firstField.getText().toString();
+@@ -273,7 +273,7 @@
+                 .setTitle(title)
+                 .setMessage(message)
+                 .setView(layout)
+-                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
+                 .setPositiveButton(positiveLabel, null)
+                 .create();
+         alertDialog.setOnShowListener(dialog -> {
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
+@@ -90,7 +90,7 @@
+                     hiddenCount++;
+                 }
+             }
+-            String value = hiddenCount > 0 ? Integer.toString(hiddenCount) : LocaleController.getString(R.string.PasswordOff);
++            String value = hiddenCount > 0 ? Integer.toString(hiddenCount) : LocaleController.getString(R.string.IllgramUiPasswordOff);
+             items.add(UItem.asButton(ID_HIDDEN_ACCOUNTS, R.drawable.msg2_secret, LocaleController.getString(R.string.HiddenAccounts), value));
+             items.add(UItem.asShadow(null));
+         }
+@@ -181,7 +181,7 @@
+             items.add(UItem.asButton(ID_TOR_SETTINGS,
+                     LocaleController.getString(R.string.MercurygramTor),
+                     LocaleController.getString(SharedConfig.mg_useTor
+-                            ? R.string.NotificationsOn : R.string.NotificationsOff)));
++                            ? R.string.IllgramUiNotificationsOn : R.string.IllgramUiNotificationsOff)));
+             items.add(UItem.asShadow(MgSettingsScope.withAllAccountsNote(
+                     LocaleController.getString(R.string.MercurygramTorAbout))));
+         }
+@@ -286,7 +286,7 @@
+         items.add(UItem.asHeader(LocaleController.getString(R.string.MercurygramSettingsNotifications)));
+         CharSequence pushValue;
+         if (SharedConfig.disableUnifiedPush) {
+-            pushValue = LocaleController.getString(R.string.NotificationsOff);
++            pushValue = LocaleController.getString(R.string.IllgramUiNotificationsOff);
+         } else {
+             String distributor = UnifiedPush.getAckDistributor(ApplicationLoader.applicationContext);
+             if (distributor == null) {
+@@ -562,7 +562,7 @@
+         AlertDialog dialog = new AlertDialog.Builder(context)
+                 .setTitle(LocaleController.getString(R.string.MercurygramAcceptPreReleaseUpdatesWarningTitle))
+                 .setMessage(LocaleController.getString(R.string.MercurygramAcceptPreReleaseUpdatesWarningMessage))
+-                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
+                 .setPositiveButton(LocaleController.getString(R.string.MercurygramAcceptPreReleaseUpdatesEnable),
+                         (d, which) -> {
+                             MgUpdateChecker.setPreReleaseOptIn(true);
+@@ -593,7 +593,7 @@
+                 }
+             }
+         }
+-        return LocaleController.getString(R.string.FilterAllChats);
++        return LocaleController.getString(R.string.IllgramUiFilterAllChats);
+     }
+
+     private void handleDefaultFolderClick() {
+@@ -616,7 +616,7 @@
+             }
+             final int chosenId = filter.id;
+             String label = filter.isDefault()
+-                    ? LocaleController.getString(R.string.FilterAllChats)
++                    ? LocaleController.getString(R.string.IllgramUiFilterAllChats)
+                     : filter.name;
+             RadioColorCell cell = new RadioColorCell(context);
+             cell.setPadding(AndroidUtilities.dp(4), 0, AndroidUtilities.dp(4), 0);
+@@ -636,7 +636,7 @@
+         Dialog dialog = new AlertDialog.Builder(context)
+                 .setTitle(LocaleController.getString(R.string.MercurygramDefaultFolder))
+                 .setView(linearLayout)
+-                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
+                 .create();
+         dialogRef.set(dialog);
+         showDialog(dialog);
+@@ -655,7 +655,7 @@
+         AlertDialog dialog = new AlertDialog.Builder(context)
+                 .setTitle(LocaleController.getString(R.string.MercurygramReduceTrackingFingerprintWarningTitle))
+                 .setMessage(LocaleController.getString(R.string.MercurygramReduceTrackingFingerprintWarningMessage))
+-                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
+                 .setPositiveButton(LocaleController.getString(R.string.MercurygramReduceTrackingFingerprintEnable),
+                         (d, which) -> {
+                             // Fresh enable cycle: clear any stale per-account
+@@ -702,8 +702,8 @@
+         new AlertDialog.Builder(context)
+                 .setTitle(LocaleController.getString(R.string.MercurygramClearSavedHistory))
+                 .setMessage(LocaleController.getString(R.string.MercurygramClearSavedHistoryConfirm))
+-                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+-                .setPositiveButton(LocaleController.getString(R.string.Delete), (dialog, which) -> {
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
++                .setPositiveButton(LocaleController.getString(R.string.IllgramUiDelete), (dialog, which) -> {
+                     MgMessageHistory.getInstance().clearAll();
+                     refreshList();
+                 })
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranscriptionSettingsActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranscriptionSettingsActivity.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranscriptionSettingsActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranscriptionSettingsActivity.java
+@@ -291,7 +291,7 @@
+         Dialog dialog = new AlertDialog.Builder(context)
+                 .setTitle(LocaleController.getString(R.string.MercurygramTranscriptionModelSection))
+                 .setView(linearLayout)
+-                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
+                 .create();
+         dialogRef.set(dialog);
+         showDialog(dialog);
+@@ -337,7 +337,7 @@
+         root.setOrientation(LinearLayout.VERTICAL);
+
+         final EditText search = new EditText(context);
+-        search.setHint(LocaleController.getString(R.string.Search));
++        search.setHint(LocaleController.getString(R.string.IllgramUiSearch));
+         search.setSingleLine(true);
+         search.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+         search.setHintTextColor(Theme.getColor(Theme.key_dialogTextHint));
+@@ -382,7 +382,7 @@
+         Dialog dialog = new AlertDialog.Builder(context)
+                 .setTitle(LocaleController.getString(R.string.MercurygramTranscriptionLanguage))
+                 .setView(root)
+-                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
+                 .create();
+         dialogRef.set(dialog);
+         showDialog(dialog);
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranslationSettingsActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranslationSettingsActivity.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranslationSettingsActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranslationSettingsActivity.java
+@@ -166,7 +166,7 @@
+         Dialog dialog = new AlertDialog.Builder(context)
+                 .setTitle(LocaleController.getString(R.string.MercurygramTranslationMode))
+                 .setView(linearLayout)
+-                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
+                 .create();
+         dialogRef.set(dialog);
+         showDialog(dialog);
+@@ -205,7 +205,7 @@
+         Dialog dialog = new AlertDialog.Builder(context)
+                 .setTitle(LocaleController.getString(R.string.MercurygramTranslationAlternativeEngine))
+                 .setView(linearLayout)
+-                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
+                 .create();
+         dialogRef.set(dialog);
+         showDialog(dialog);
+@@ -267,7 +267,7 @@
+         Dialog dialog = new AlertDialog.Builder(context)
+                 .setTitle(LocaleController.getString(R.string.MercurygramTranslationAlternativeInstance))
+                 .setView(linearLayout)
+-                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
+                 .create();
+         dialogRef.set(dialog);
+         showDialog(dialog);
+@@ -301,8 +301,8 @@
+         new AlertDialog.Builder(context)
+                 .setTitle(LocaleController.getString(R.string.MercurygramTranslationAlternativeInstanceCustom))
+                 .setView(editText)
+-                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+-                .setPositiveButton(LocaleController.getString(R.string.OK), (dialog, which) -> {
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
++                .setPositiveButton(LocaleController.getString(R.string.IllgramUiOK), (dialog, which) -> {
+                     String url = editText.getText().toString().trim();
+                     while (url.endsWith("/")) {
+                         url = url.substring(0, url.length() - 1);
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MessageDetailsActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MessageDetailsActivity.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MessageDetailsActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MessageDetailsActivity.java
+@@ -1,4 +1,6 @@
+ package it.belloworld.mercurygram.ui;
++
++import org.fluxgram.ui.UiText;
+
+ import android.annotation.SuppressLint;
+ import android.content.Context;
+@@ -307,7 +309,7 @@
+                     } else {
+                         intent.putExtra(Intent.EXTRA_STREAM, Uri.fromFile(new File(filePath)));
+                     }
+-                    startActivityForResult(Intent.createChooser(intent, LocaleController.getString(R.string.ShareFile)), 500);
++                    startActivityForResult(Intent.createChooser(intent, LocaleController.getString(R.string.IllgramUiShareFile)), 500);
+                 });
+             } else if (position == channelRow || position == groupRow) {
+                 if (fromChat != null) {
+@@ -330,7 +332,7 @@
+         });
+
+         copyTooltip = new UndoView(context);
+-        copyTooltip.setInfoText(LocaleController.getString(R.string.TextCopied));
++        copyTooltip.setInfoText(LocaleController.getString(R.string.IllgramUiTextCopied));
+         frameLayout.addView(copyTooltip, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM | Gravity.LEFT, 8, 0, 8, 8));
+
+         return fragmentView;
+@@ -448,9 +450,9 @@
+                     if (position == idRow) {
+                         textCell.setTextAndValue("ID", String.valueOf(messageObject.messageOwner.id), divider);
+                     } else if (position == messageRow) {
+-                        textCell.setTextAndValue(LocaleController.getString(R.string.Message), messageObject.messageText, divider);
++                        textCell.setTextAndValue(LocaleController.getString(R.string.IllgramUiMessage), messageObject.messageText, divider);
+                     } else if (position == captionRow) {
+-                        textCell.setTextAndValue(LocaleController.getString(R.string.Caption), messageObject.caption, divider);
++                        textCell.setTextAndValue(LocaleController.getString(R.string.IllgramUiCaption), messageObject.caption, divider);
+                     } else if (position == channelRow || position == groupRow) {
+                         StringBuilder builder = new StringBuilder();
+                         builder.append(fromChat.title);
+@@ -461,7 +463,7 @@
+                             builder.append("\n");
+                         }
+                         builder.append(fromChat.id);
+-                        textCell.setTextAndValue(position == channelRow ? LocaleController.getString(R.string.AccDescrChannel) : LocaleController.getString(R.string.AccDescrGroup), builder.toString(), divider);
++                        textCell.setTextAndValue(position == channelRow ? LocaleController.getString(R.string.IllgramUiAccDescrChannel) : LocaleController.getString(R.string.IllgramUiAccDescrGroup), builder.toString(), divider);
+                     } else if (position == fromRow) {
+                         StringBuilder builder = new StringBuilder();
+                         if (fromUser != null) {
+@@ -476,30 +478,30 @@
+                         } else {
+                             builder.append(messageObject.messageOwner.post_author);
+                         }
+-                        textCell.setTextAndValue(LocaleController.getString(R.string.From), builder.toString(), divider);
++                        textCell.setTextAndValue(LocaleController.getString(R.string.IllgramUiFrom), builder.toString(), divider);
+                     } else if (position == botRow) {
+-                        textCell.setTextAndValue("Bot", LocaleController.getString(R.string.CheckPhoneNumberYes), divider);
++                        textCell.setTextAndValue(UiText.pick("机器人", "Bot"), LocaleController.getString(R.string.IllgramUiCheckPhoneNumberYes), divider);
+                     } else if (position == dateRow) {
+                         long date = (long) messageObject.messageOwner.date * 1000;
+-                        String timeString = LocaleController.formatString(R.string.formatDateAtTime, LocaleController.getInstance().getFormatterYear().format(new Date(date)), LocaleController.getInstance().getFormatterDay().format(new Date(date)));
++                        String timeString = LocaleController.formatString(R.string.IllgramUiformatDateAtTime, LocaleController.getInstance().getFormatterYear().format(new Date(date)), LocaleController.getInstance().getFormatterDay().format(new Date(date)));
+                         if (messageObject.scheduled) {
+                             if (messageObject.messageOwner.date == 0x7ffffffe) {
+-                                textCell.setTextAndValue(LocaleController.getString(R.string.MessageScheduledUntilOnline), LocaleController.getString(R.string.CheckPhoneNumberYes), divider);
++                                textCell.setTextAndValue(LocaleController.getString(R.string.IllgramUiMessageScheduledUntilOnline), LocaleController.getString(R.string.IllgramUiCheckPhoneNumberYes), divider);
+                             } else {
+-                                textCell.setTextAndValue(LocaleController.formatString(R.string.MessageScheduledOn, ""), timeString, divider);
++                                textCell.setTextAndValue(LocaleController.formatString(R.string.IllgramUiMessageScheduledOn, ""), timeString, divider);
+                             }
+                         } else {
+                             textCell.setTextAndValue(LocaleController.getString(R.string.Date), timeString, divider);
+                         }
+                     } else if (position == editedRow) {
+                         long date = (long) messageObject.messageOwner.edit_date * 1000;
+-                        String editedTxt = LocaleController.getString(R.string.EditedMessage);
++                        String editedTxt = LocaleController.getString(R.string.IllgramUiEditedMessage);
+                         editedTxt = editedTxt.substring(0, 1).toUpperCase() + editedTxt.substring(1).toLowerCase();
+-                        textCell.setTextAndValue(editedTxt, LocaleController.formatString(R.string.formatDateAtTime, LocaleController.getInstance().getFormatterYear().format(new Date(date)), LocaleController.getInstance().getFormatterDay().format(new Date(date))), divider);
++                        textCell.setTextAndValue(editedTxt, LocaleController.formatString(R.string.IllgramUiformatDateAtTime, LocaleController.getInstance().getFormatterYear().format(new Date(date)), LocaleController.getInstance().getFormatterDay().format(new Date(date))), divider);
+                     } else if (position == forwardRow) {
+                         long date = (long) messageObject.messageOwner.fwd_from.date * 1000;
+                         StringBuilder builder = new StringBuilder();
+-                        builder.append(LocaleController.getString(R.string.From)).append(" ");
++                        builder.append(LocaleController.getString(R.string.IllgramUiFrom)).append(" ");
+                         if (messageObject.messageOwner.fwd_from.from_id == null) {
+                             builder.append(messageObject.messageOwner.fwd_from.from_name).append('\n');
+                         } else {
+@@ -525,35 +527,35 @@
+                                     }
+                                     builder.append(user.id);
+                                 } else {
+-                                    builder.append("null user");
++                                    builder.append(UiText.pick("未知用户", "Unknown user"));
+                                 }
+                             } else if (!TextUtils.isEmpty(messageObject.messageOwner.fwd_from.from_name)) {
+                                 builder.append(messageObject.messageOwner.fwd_from.from_name);
+                             }
+                         }
+-                        builder.append("\n").append(LocaleController.formatString(R.string.formatDateAtTime, LocaleController.getInstance().getFormatterYear().format(new Date(date)), LocaleController.getInstance().getFormatterDay().format(new Date(date))));
+-                        textCell.setTextAndValue(LocaleController.getString(R.string.Forward), builder.toString(), divider);
++                        builder.append("\n").append(LocaleController.formatString(R.string.IllgramUiformatDateAtTime, LocaleController.getInstance().getFormatterYear().format(new Date(date)), LocaleController.getInstance().getFormatterDay().format(new Date(date))));
++                        textCell.setTextAndValue(LocaleController.getString(R.string.IllgramUiForward), builder.toString(), divider);
+                     } else if (position == fileNameRow) {
+                         textCell.setTextAndValue(LocaleController.getString(R.string.Filename), fileName, divider);
+                     } else if (position == filePathRow) {
+-                        textCell.setTextAndValue(LocaleController.getString(R.string.StoragePath), filePath, divider);
++                        textCell.setTextAndValue(LocaleController.getString(R.string.IllgramUiStoragePath), filePath, divider);
+                     } else if (position == fileSizeRow) {
+                         textCell.setTextAndValue(LocaleController.getString(R.string.Filesize), AndroidUtilities.formatFileSize(messageObject.getSize()), divider);
+                     } else if (position == resolutionRow) {
+                         textCell.setTextAndValue(LocaleController.getString(R.string.MessageDetailsResolution), resolution, divider);
+                     } else if (position == dcRow) {
+                         if (messageObject.messageOwner.media.photo != null && messageObject.messageOwner.media.photo.dc_id > 0) {
+-                            textCell.setTextAndValue("DC", String.valueOf(messageObject.messageOwner.media.photo.dc_id), divider);
++                            textCell.setTextAndValue(UiText.pick("数据中心", "DC"), String.valueOf(messageObject.messageOwner.media.photo.dc_id), divider);
+                         } else if (messageObject.messageOwner.media.document != null && messageObject.messageOwner.media.document.dc_id > 0) {
+-                            textCell.setTextAndValue("DC", String.valueOf(messageObject.messageOwner.media.document.dc_id), divider);
++                            textCell.setTextAndValue(UiText.pick("数据中心", "DC"), String.valueOf(messageObject.messageOwner.media.document.dc_id), divider);
+                         }
+                     } else if (position == scheduledRow) {
+-                        textCell.setTextAndValue(LocaleController.getString(R.string.AutoNightScheduled), LocaleController.getString(R.string.CheckPhoneNumberYes), divider);
++                        textCell.setTextAndValue(LocaleController.getString(R.string.IllgramUiAutoNightScheduled), LocaleController.getString(R.string.IllgramUiCheckPhoneNumberYes), divider);
+                     } else if (position == buttonsRow) {
+                         try {
+-                            textCell.setTextAndValue("Buttons", gson.toJson(messageObject.messageOwner.reply_markup), divider);
++                            textCell.setTextAndValue(UiText.pick("按钮", "Buttons"), gson.toJson(messageObject.messageOwner.reply_markup), divider);
+                         } catch (Exception e) {
+-                            textCell.setTextAndValue("Buttons", "Error serializing buttons", divider);
++                            textCell.setTextAndValue(UiText.pick("按钮", "Buttons"), UiText.pick("无法读取按钮信息", "Can’t read buttons"), divider);
+                         }
+                     }
+                     break;
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgChatGhostController.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgChatGhostController.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgChatGhostController.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgChatGhostController.java
+@@ -1,6 +1,8 @@
+ // Mercurygram inline history UI, modified by illgram on 2026-12-30.
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ package it.belloworld.mercurygram.ui;
++
++import org.fluxgram.ui.UiText;
+
+ import android.util.SparseArray;
+ import java.util.ArrayList;
+@@ -184,10 +186,10 @@
+         long peer = host.getDialogId();
+         int id = item.getId();
+         AlertDialog prompt = new AlertDialog(host.getParentActivity(), AlertDialog.ALERT_TYPE_MESSAGE);
+-        prompt.setTitle("清除这条本机副本？");
+-        prompt.setMessage("只移除这条已撤回的文字。此操作无法恢复。");
+-        prompt.setNegativeButton("取消", null);
+-        prompt.setPositiveButton("清除副本", (d, which) -> {
++        prompt.setTitle(UiText.pick("清除这条本机副本？", "Clear this local copy?"));
++        prompt.setMessage(UiText.pick("只移除这条已撤回的文字。此操作无法恢复。", "Only this deleted text will be removed. This can’t be undone."));
++        prompt.setNegativeButton(UiText.pick("取消", "Cancel"), null);
++        prompt.setPositiveButton(UiText.pick("清除副本", "Clear copies"), (d, which) -> {
+             if (!available() || host.isPaused() || host.getVisibleDialog() != d || !d.isShowing()
+                     || host.getCurrentAccount() != slot || host.getDialogId() != peer
+                     || host.mgMessagesDict0().get(id) != item) return;
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgMessageEditHistoryActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgMessageEditHistoryActivity.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgMessageEditHistoryActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgMessageEditHistoryActivity.java
+@@ -65,7 +65,7 @@
+     @Override
+     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
+         if (!loaded) {
+-            items.add(UItem.asShadow(LocaleController.getString(R.string.Loading)));
++            items.add(UItem.asShadow(LocaleController.getString(R.string.IllgramUiLoading)));
+             return;
+         }
+         for (int i = 0; i < rows.size(); i++) {
+@@ -83,9 +83,9 @@
+         new AlertDialog.Builder(getParentActivity())
+                 .setTitle(r.title)
+                 .setMessage(r.detail)
+-                .setPositiveButton(LocaleController.getString(R.string.Copy), (d, w) ->
++                .setPositiveButton(LocaleController.getString(R.string.IllgramUiCopy), (d, w) ->
+                         AndroidUtilities.addToClipboard(r.detail))
+-                .setNegativeButton(LocaleController.getString(R.string.Close), null)
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiClose), null)
+                 .show();
+     }
+
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgTorSettingsActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgTorSettingsActivity.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgTorSettingsActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgTorSettingsActivity.java
+@@ -1,4 +1,6 @@
+ package it.belloworld.mercurygram.ui;
++
++import org.fluxgram.ui.UiText;
+
+ import android.app.Activity;
+ import android.app.Dialog;
+@@ -83,7 +85,7 @@
+                     || it.belloworld.mercurygram.tor.MgTorClient.isPluginUpdateAvailable();
+             String pluginSubtitle = pluginNeedsUpdate
+                     ? LocaleController.getString(R.string.MercurygramTorPluginOutdated)
+-                    : LocaleController.getString(R.string.YourVersionIsLatest);
++                    : LocaleController.getString(R.string.IllgramUiYourVersionIsLatest);
+             items.add(UItem.asButton(ID_UPDATE_TOR_PLUGIN,
+                     LocaleController.getString(R.string.MercurygramUpdateTorPlugin),
+                     pluginSubtitle));
+@@ -130,7 +132,7 @@
+                     Activity parent = getParentActivity();
+                     if (parent != null) {
+                         Toast.makeText(parent,
+-                                LocaleController.getString(R.string.YourVersionIsLatest),
++                                LocaleController.getString(R.string.IllgramUiYourVersionIsLatest),
+                                 Toast.LENGTH_SHORT).show();
+                     }
+                 }
+@@ -185,7 +187,7 @@
+         AlertDialog dialog = new AlertDialog.Builder(context)
+                 .setTitle(LocaleController.getString(R.string.MercurygramTorEnableTitle))
+                 .setMessage(LocaleController.getString(R.string.MercurygramTorEnableMessage))
+-                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
+                 .setPositiveButton(LocaleController.getString(R.string.MercurygramTorEnable),
+                         (d, which) -> {
+                             // Snapshot the user's pre-existing proxy entry
+@@ -235,7 +237,7 @@
+         AlertDialog dialog = new AlertDialog.Builder(context)
+                 .setTitle(LocaleController.getString(R.string.MercurygramTor))
+                 .setView(body)
+-                .setNegativeButton(LocaleController.getString(R.string.Cancel),
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel),
+                         (d, which) -> userCancelled.set(true))
+                 .create();
+         // Fires for back press AND tap-outside (default cancelable=true) —
+@@ -311,7 +313,7 @@
+                         AndroidUtilities.runOnUIThread(() -> {
+                             it.belloworld.mercurygram.tor.MgTorClient.getInstance().removeProgressListener(selfRef.get());
+                             try { dialog.dismiss(); } catch (Throwable ignored) {}
+-                            Toast.makeText(context, reason != null ? reason : "tor failed", Toast.LENGTH_LONG).show();
++                            Toast.makeText(context, reason != null ? reason : UiText.pick("Tor 连接失败", "Tor connection failed"), Toast.LENGTH_LONG).show();
+                         });
+                     }
+                 };
+@@ -380,7 +382,7 @@
+             // installing again changes nothing. Send the user to the plugin's
+             // app-info screen, where the autostart and battery restrictions
+             // that block the bind live.
+-            b.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
++            b.setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null);
+             b.setPositiveButton(LocaleController.getString(R.string.MercurygramTorPluginOpenAppInfo),
+                     (d, which) -> {
+                         try {
+@@ -389,9 +391,9 @@
+                         } catch (Throwable ignored) {}
+                     });
+         } else if (signatureMismatch || noInstallPath) {
+-            b.setPositiveButton(LocaleController.getString(R.string.OK), null);
++            b.setPositiveButton(LocaleController.getString(R.string.IllgramUiOK), null);
+         } else {
+-            b.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
++            b.setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null);
+             b.setPositiveButton(LocaleController.getString(R.string.MercurygramTorInstallPlugin),
+                     (d, which) -> {
+                         // F-Droid: its plugin APK is signed with a different
+@@ -437,7 +439,7 @@
+         Dialog dialog = new AlertDialog.Builder(context)
+                 .setTitle(LocaleController.getString(R.string.MercurygramTorIdleTimeout))
+                 .setView(linearLayout)
+-                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
+                 .create();
+         dialogRef.set(dialog);
+         showDialog(dialog);
+@@ -483,7 +485,7 @@
+         Dialog dialog = new AlertDialog.Builder(context)
+                 .setTitle(LocaleController.getString(R.string.MercurygramTorTransport))
+                 .setView(linearLayout)
+-                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
+                 .create();
+         dialogRef.set(dialog);
+         showDialog(dialog);
+@@ -520,8 +522,8 @@
+         AlertDialog dialog = new AlertDialog.Builder(context)
+                 .setTitle(LocaleController.getString(R.string.MercurygramTorTransportBridges))
+                 .setView(container)
+-                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+-                .setPositiveButton(LocaleController.getString(R.string.Save), null)
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
++                .setPositiveButton(LocaleController.getString(R.string.IllgramUiSave), null)
+                 .create();
+         dialog.setOnShowListener(d -> {
+             // Override the positive button so an invalid paste keeps the dialog
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgUnifiedPushSettingsActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgUnifiedPushSettingsActivity.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgUnifiedPushSettingsActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgUnifiedPushSettingsActivity.java
+@@ -1,4 +1,6 @@
+ package it.belloworld.mercurygram.ui;
++
++import org.fluxgram.ui.UiText;
+
+ import android.content.Context;
+ import android.content.DialogInterface;
+@@ -118,7 +120,7 @@
+             // Picked, but no endpoint came back yet (or ever): staying silent here hides a
+             // stuck registration behind what looks like a done setting. A known refusal says
+             // more than "waiting": it is the only part of a report that names a cause.
+-            String failure = UnifiedPushReceiver.getLastRegistrationFailure();
++            String failure = UiText.pushEvent(UnifiedPushReceiver.getLastRegistrationFailure());
+             status = failure != null
+                     ? LocaleController.formatString("UnifiedPushDistributorFailed",
+                             R.string.UnifiedPushDistributorFailed, MgEmbeddedFcmDistributor.label(saved), failure)
+@@ -211,8 +213,8 @@
+             showDialog(new AlertDialog.Builder(context)
+                     .setTitle(LocaleController.getString(R.string.MercurygramEmbeddedFcm))
+                     .setMessage(LocaleController.getString(R.string.MercurygramEmbeddedFcmWarning))
+-                    .setPositiveButton(LocaleController.getString(R.string.OK), (d, w) -> select.run())
+-                    .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
++                    .setPositiveButton(LocaleController.getString(R.string.IllgramUiOK), (d, w) -> select.run())
++                    .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
+                     .create());
+         } else {
+             select.run();
+@@ -233,7 +235,7 @@
+             try {
+                 context.startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+             } catch (Exception ignore) {
+-                Toast.makeText(context, LocaleController.getString(R.string.ErrorOccurred), Toast.LENGTH_SHORT).show();
++                Toast.makeText(context, LocaleController.getString(R.string.IllgramUiErrorOccurred), Toast.LENGTH_SHORT).show();
+             }
+         }
+     }
+@@ -245,40 +247,40 @@
+         }
+         String txt;
+         if (UnifiedPushReceiver.getNumOfReceivedNotifications() == 0) {
+-            txt = "No push has ever reached this device since these counters were last reset.";
++            txt = UiText.pick("上次重置后，本机尚未收到推送。", "No push has ever reached this device since these counters were last reset.");
+         } else {
+             long ago = (System.currentTimeMillis() - UnifiedPushReceiver.getLastReceivedNotification()) / 1000;
+             long total = UnifiedPushReceiver.getNumOfReceivedNotifications();
+             long ok = UnifiedPushReceiver.getNumDecryptSuccess();
+             long fail = UnifiedPushReceiver.getNumDecryptFailed();
+             long wake = UnifiedPushReceiver.getNumWakeUps();
+-            txt = String.format("Last push: %ds ago\nReceived since the last reset: %d (decrypted: %d, wake-ups: %d, decrypt failed: %d)",
++            txt = String.format(UiText.pick("上次推送在 %d 秒前\n重置后共收到 %d 条（解密成功 %d 条，唤醒 %d 次，解密失败 %d 条）", "Last push: %ds ago\nReceived since the last reset: %d (decrypted: %d, wake-ups: %d, decrypt failed: %d)"),
+                     ago, total, ok, wake, fail);
+         }
+-        txt += String.format("\n\nWebPush keys: %s", SharedConfig.webPushPublicKey != null ? "present" : "not generated");
+-        txt += String.format("\nCurrent endpoint: %s", SharedConfig.pushString);
+-        String failure = UnifiedPushReceiver.getLastRegistrationFailure();
++        txt += String.format(UiText.pick("\n\nWebPush 密钥：%s", "\n\nWebPush keys: %s"), SharedConfig.webPushPublicKey != null ? UiText.pick("已生成", "present") : UiText.pick("未生成", "not generated"));
++        txt += String.format(UiText.pick("\n当前推送地址：%s", "\nCurrent endpoint: %s"), SharedConfig.pushString);
++        String failure = UiText.pushEvent(UnifiedPushReceiver.getLastRegistrationFailure());
+         if (failure != null) {
+-            txt += String.format("\nLast registration failure: %s", failure);
++            txt += String.format(UiText.pick("\n上次注册失败原因：%s", "\nLast registration failure: %s"), failure);
+         }
+         String saved = UnifiedPush.getSavedDistributor(ApplicationLoader.applicationContext);
+         String acked = UnifiedPush.getAckDistributor(ApplicationLoader.applicationContext);
+-        txt += String.format("\nSaved distributor: %s", saved != null ? MgEmbeddedFcmDistributor.label(saved) : "none");
+-        txt += String.format("\nAcked distributor: %s", acked != null ? MgEmbeddedFcmDistributor.label(acked) : "none");
+-        String events = UnifiedPushReceiver.getEventLog();
++        txt += String.format(UiText.pick("\n已保存的推送服务：%s", "\nSaved distributor: %s"), saved != null ? MgEmbeddedFcmDistributor.label(saved) : UiText.pick("无", "none"));
++        txt += String.format(UiText.pick("\n已确认的推送服务：%s", "\nAcked distributor: %s"), acked != null ? MgEmbeddedFcmDistributor.label(acked) : UiText.pick("无", "none"));
++        String events = UiText.pushEvents(UnifiedPushReceiver.getEventLog());
+         if (!events.isEmpty()) {
+-            txt += "\n\nEvents:\n" + events;
++            txt += UiText.pick("\n\n事件记录：\n", "\n\nEvents:\n") + events;
+         }
+         showDialog(new AlertDialog.Builder(context)
+-                .setTitle("UnifiedPush Notifications")
++                .setTitle(UiText.pick("UnifiedPush 通知", "UnifiedPush Notifications"))
+                 .setMessage(txt)
+                 // The counters survive a restart now, so without this they can never be cleared
+                 // and a fresh measurement ("reset, wait two hours, look again") is impossible.
+-                .setNeutralButton("Reset", (dialog, which) -> {
++                .setNeutralButton(UiText.pick("重置", "Reset"), (dialog, which) -> {
+                     UnifiedPushReceiver.resetStats();
+                     refreshList();
+                 })
+-                .setNegativeButton(LocaleController.getString(R.string.OK), null)
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiOK), null)
+                 .create());
+     }
+
+@@ -293,8 +295,8 @@
+         new AlertDialog.Builder(context)
+                 .setTitle(LocaleController.getString(R.string.UnifiedPushGateway))
+                 .setView(editText)
+-                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+-                .setPositiveButton(LocaleController.getString(R.string.OK), (dialog, which) -> {
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
++                .setPositiveButton(LocaleController.getString(R.string.IllgramUiOK), (dialog, which) -> {
+                     String gateway = editText.getText().toString().trim();
+                     if (gateway.equals(SharedConfig.unifiedPushGateway)) {
+                         return;
+@@ -323,7 +325,7 @@
+         showDialog(new AlertDialog.Builder(context)
+                 .setTitle(LocaleController.getString(R.string.MercurygramEmbeddedFcm))
+                 .setMessage(LocaleController.getString(R.string.MercurygramEmbeddedFcmNeedsGateway))
+-                .setPositiveButton(LocaleController.getString(R.string.OK), null)
++                .setPositiveButton(LocaleController.getString(R.string.IllgramUiOK), null)
+                 .create());
+     }
+
+@@ -350,9 +352,9 @@
+         AlertDialog dialog = new AlertDialog.Builder(context)
+                 .setTitle(LocaleController.getString(R.string.MercurygramEmbeddedFcmVapid))
+                 .setView(container)
+-                .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
+-                .setNeutralButton(LocaleController.getString(R.string.Reset), null)
+-                .setPositiveButton(LocaleController.getString(R.string.OK), null)
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
++                .setNeutralButton(LocaleController.getString(R.string.IllgramUiReset), null)
++                .setPositiveButton(LocaleController.getString(R.string.IllgramUiOK), null)
+                 .create();
+         dialog.setOnShowListener(d -> {
+             View reset = dialog.getButton(DialogInterface.BUTTON_NEUTRAL);
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgUpdateAlertDialog.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgUpdateAlertDialog.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgUpdateAlertDialog.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgUpdateAlertDialog.java
+@@ -1,4 +1,6 @@
+ package it.belloworld.mercurygram.ui;
++
++import org.fluxgram.ui.UiText;
+
+ import android.content.Context;
+ import android.graphics.Canvas;
+@@ -183,7 +185,7 @@
+         titleView.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+         titleView.setSingleLine(true);
+         titleView.setEllipsize(TextUtils.TruncateAt.END);
+-        titleView.setText("Mercurygram Update");
++        titleView.setText(UiText.pick("更新 illgram", "Update illgram"));
+         linearLayout.addView(titleView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL, 23, 24, 23, 0));
+
+         if (info.isPreRelease()) {
+@@ -201,7 +203,7 @@
+         versionView.setTextColor(Theme.getColor(Theme.key_dialogTextGray3));
+         versionView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+         versionView.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.TOP);
+-        versionView.setText(LocaleController.formatString("AppUpdateVersionAndSize", R.string.AppUpdateVersionAndSize, info.versionName, AndroidUtilities.formatFileSize(info.fileSize)));
++        versionView.setText(LocaleController.formatString("IllgramUiAppUpdateVersionAndSize", R.string.IllgramUiAppUpdateVersionAndSize, info.versionName, AndroidUtilities.formatFileSize(info.fileSize)));
+         linearLayout.addView(versionView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL, 23, 0, 23, 5));
+
+         if (!TextUtils.isEmpty(info.changelog)) {
+@@ -214,12 +216,12 @@
+         }
+
+         downloadButton = new BottomSheetCell(context, false);
+-        downloadButton.setText(LocaleController.formatString("AppUpdateDownloadNow", R.string.AppUpdateDownloadNow));
++        downloadButton.setText(LocaleController.formatString("IllgramUiAppUpdateDownloadNow", R.string.IllgramUiAppUpdateDownloadNow));
+         downloadButton.background.setOnClickListener(v -> onDownloadClicked());
+         container.addView(downloadButton, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 50, Gravity.LEFT | Gravity.BOTTOM, 0, 0, 0, 50));
+
+         BottomSheetCell laterButton = new BottomSheetCell(context, true);
+-        laterButton.setText(LocaleController.getString("AppUpdateRemindMeLater", R.string.AppUpdateRemindMeLater));
++        laterButton.setText(LocaleController.getString("IllgramUiAppUpdateRemindMeLater", R.string.IllgramUiAppUpdateRemindMeLater));
+         laterButton.background.setOnClickListener(v -> dismissAndRemember());
+         container.addView(laterButton, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 50, Gravity.LEFT | Gravity.BOTTOM, 0, 0, 0, 0));
+     }
+@@ -247,21 +249,21 @@
+         }
+
+         downloading = true;
+-        downloadButton.setText(LocaleController.formatString("AppUpdateDownloading", R.string.AppUpdateDownloading, 0));
++        downloadButton.setText(LocaleController.formatString("IllgramUiAppUpdateDownloading", R.string.IllgramUiAppUpdateDownloading, 0));
+
+         MgUpdateChecker.downloadUpdate(updateInfo, new MgUpdateChecker.ProgressCallback() {
+             @Override
+             public void onProgress(long downloaded, long total) {
+                 if (total > 0) {
+                     int percent = (int) (downloaded * 100 / total);
+-                    downloadButton.setText(LocaleController.formatString("AppUpdateDownloading", R.string.AppUpdateDownloading, percent));
++                    downloadButton.setText(LocaleController.formatString("IllgramUiAppUpdateDownloading", R.string.IllgramUiAppUpdateDownloading, percent));
+                 }
+             }
+
+             @Override
+             public void onComplete(File apkFile) {
+                 downloading = false;
+-                downloadButton.setText(LocaleController.getString("AppUpdateNow", R.string.AppUpdateNow));
++                downloadButton.setText(LocaleController.getString("IllgramUiAppUpdateNow", R.string.IllgramUiAppUpdateNow));
+                 if (getContext() instanceof android.app.Activity) {
+                     MgUpdateChecker.installUpdate((android.app.Activity) getContext(), apkFile);
+                 }
+@@ -271,7 +273,7 @@
+             @Override
+             public void onError(String error) {
+                 downloading = false;
+-                downloadButton.setText(LocaleController.formatString("AppUpdateDownloadNow", R.string.AppUpdateDownloadNow));
++                downloadButton.setText(LocaleController.formatString("IllgramUiAppUpdateDownloadNow", R.string.IllgramUiAppUpdateDownloadNow));
+             }
+         });
+     }
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/vault/MgVaultDialogs.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/vault/MgVaultDialogs.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/vault/MgVaultDialogs.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/vault/MgVaultDialogs.java
+@@ -158,7 +158,7 @@
+             .setTitle(title)
+             .setMessage(message)
+             .setView(layout)
+-            .setNegativeButton(LocaleController.getString(R.string.Cancel), null)
++            .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
+             .setPositiveButton(positive, null)
+             .create();
+         dialog.setOnShowListener(d -> {

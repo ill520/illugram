@@ -1,0 +1,260 @@
+diff --git a/.gitmodules b/.gitmodules
+index df40eef..97bd746 100644
+--- a/.gitmodules
++++ b/.gitmodules
+@@ -77,17 +77,21 @@
+ [submodule "TMessagesProj/jni/tinylid"]
+ 	path = TMessagesProj/jni/tinylid
+ 	url = https://github.com/dkaraush/tinylid.git
++# Modified by Fluxgram on 2026-12-26. Keep the pinned gitlinks dormant.
+ [submodule "TMessagesProj/jni/twidget/widget-sandbox"]
+ 	path = TMessagesProj/jni/twidget/widget-sandbox
++	update = none
+ 	url = https://github.com/TelegramMessenger/widget-sandbox.git
+ [submodule "TMessagesProj/jni/twidget/twidget"]
+ 	path = TMessagesProj/jni/twidget/twidget
++	update = none
+ 	url = https://github.com/TelegramMessenger/twidget.git
+ [submodule "TMessagesProj/jni/tinyasr"]
+ 	path = TMessagesProj/jni/tinyasr
+ 	url = https://github.com/dkaraush/tinyasr.git
+ [submodule "TMessagesProj/jni/twidget/nova"]
+ 	path = TMessagesProj/jni/twidget/nova-safe
++	update = none
+ 	url = https://github.com/TelegramMessenger/nova-safe.git
+ 	branch = tdesktop-perf
+ [submodule "TMessagesProj/jni/voip/webrtc"]
+diff --git a/TMessagesProj/build.gradle b/TMessagesProj/build.gradle
+index afd574e..e221777 100644
+--- a/TMessagesProj/build.gradle
++++ b/TMessagesProj/build.gradle
+@@ -8,9 +8,6 @@ apply plugin: 'idea'
+ idea {
+     module {
+         excludeDirs += [
+-            file('jni/twidget/twidget'),
+-            file('jni/twidget/widget-sandbox'),
+-            file('jni/twidget/nova-safe'),
+             file('jni/td'),
+             file('jni/third_party/absl'),
+             file('jni/third_party/boringssl'),
+@@ -161,7 +158,12 @@ android {
+         }
+     }
+ 
+-    // IWidgetEngine: the widget engine's isolated process (WidgetEngineService).
++    // Drop the entire renderer asset tree from library variants, too.
++    androidResources {
++        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~:!WidgetSandbox:!WidgetJS:!renderer-bundle.js:!sandbox-bundle.js:!validator-bundle.js'
++    }
++
++    // Retain the Binder contracts used by the disabled client adapters.
+     buildFeatures {
+         aidl true
+         buildConfig true
+@@ -196,7 +198,7 @@ android {
+                     cmakeArgs += '-DQUIET_BUILD=ON'
+                 }
+                 arguments(*cmakeArgs)
+-                targets 'tmessages.49', 'twidget'
++                targets 'tmessages.49'
+             }
+         }
+ 
+@@ -298,9 +300,6 @@ task patchNativeSources {
+                 'TMessagesProj/jni/tlottie',
+                 'TMessagesProj/jni/tinylid',
+                 'TMessagesProj/jni/tinyasr',
+-                'TMessagesProj/jni/twidget/nova-safe',
+-                'TMessagesProj/jni/twidget/twidget',
+-                'TMessagesProj/jni/twidget/widget-sandbox',
+                 'TMessagesProj/jni/td',
+                 'TMessagesProj/jni/whisper'
+         }
+@@ -336,13 +335,12 @@ def prebuildSteps = [
+     ['build_dav1d.sh'    , ['libdav1d.a'], []],
+     ['build_ffmpeg.sh'   , ['libavcodec.a', 'libavformat.a', 'libavutil.a',
+                             'libswresample.a', 'libswscale.a'], ['%ABI%/libavutil/avconfig.h']],
+-    ['build_rust_bundle.sh', ['libtgrust.a'],
++    ['build_rust_bundle.sh', ['libtgrust_core.a'],
+         ['tinyasr/tinyasr.h', 'mtproto_engine/mtproto_engine.h']],
+-    // Only the UniFFI C++ bindings; the engine itself is in libtgrust.a.
++    // Only the UniFFI C++ bindings; the engine itself is in libtgrust_core.a.
+     ['build_wallet_engine.sh', [], ['wallet-engine/wallet_engine.cpp']],
+     ['build_tdlib.sh'    , ['libtde2e.a', 'libtdutils.a'], []],
+     ['build_sqlite.sh'   , ['libsqlite.a'], ['sqlite/sqlite3.h']],
+-    ['build_twidget_rust.sh', ['libtwidget_rust.a'], ['twidget_rust/twidget_rust.h']],
+ ]
+ 
+ // The Rust scripts pick their toolchain with rustup from a rust-toolchain.toml
+@@ -354,7 +352,6 @@ def prebuildSteps = [
+ def rustToolchainFiles = [
+     'build_rust_bundle.sh'  : 'jni/rust-bundle/rust-toolchain.toml',
+     'build_wallet_engine.sh': 'jni/gram-wallet/rust-toolchain.toml',
+-    'build_twidget_rust.sh' : 'jni/twidget/rust/rust-toolchain.toml',
+ ]
+ def rustupHome    = '/var/tmp/mg-rustup'
+ def cargoHome     = '/var/tmp/mg-cargo'
+diff --git a/TMessagesProj/src/main/AndroidManifest.xml b/TMessagesProj/src/main/AndroidManifest.xml
+index fc2388d..4771a3d 100644
+--- a/TMessagesProj/src/main/AndroidManifest.xml
++++ b/TMessagesProj/src/main/AndroidManifest.xml
+@@ -136,7 +136,6 @@
+         android:requestLegacyExternalStorage="true"
+         android:preserveLegacyExternalStorage="true"
+         android:allowAudioPlaybackCapture="true"
+-        android:zygotePreloadName="org.telegram.utils.twidget.WidgetEnginePreload"
+         tools:replace="android:supportsRtl"
+         android:usesCleartextTraffic="true"
+         android:enableOnBackInvokedCallback="true"
+@@ -354,16 +353,6 @@
+             android:allowEmbedded="true"
+             android:documentLaunchMode="always"
+             android:resizeableActivity="true"/>
+-        <!-- Development: widget-sandbox's conformance set on the widget renderer, launched by adb.
+-             Finishes at once outside internal (DEBUG_PRIVATE_VERSION) builds. Its extras switch the engine's
+-             isolation off, so only a caller with DUMP may start it: adb's shell has it, no installed app can. -->
+-        <activity
+-            android:name="org.telegram.ui.WidgetConformanceActivity"
+-            android:exported="true"
+-            android:permission="android.permission.DUMP"
+-            android:launchMode="singleTask"
+-            android:hardwareAccelerated="true"
+-            android:taskAffinity="org.telegram.widget.conformance"/>
+         <activity
+             android:name="org.telegram.ui.ShareActivity"
+             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|uiMode"
+@@ -481,23 +470,6 @@
+             </intent-filter>
+         </receiver>
+ 
+-        <!-- The widget engine (HTML widgets' code): no permissions, files or network; one process for every widget. -->
+-        <service
+-            android:name="org.telegram.utils.twidget.WidgetEngineService"
+-            android:process=":widgets"
+-            android:isolatedProcess="true"
+-            android:exported="false" />
+-
+-        <!-- The same, its processes forked from the app zygote, which has the engine's library and bundles loaded
+-             (WidgetEnginePreload). Android 10+; the client binds the one above where this does not come up. -->
+-        <service
+-            android:name="org.telegram.utils.twidget.WidgetEngineService$Forked"
+-            android:process=":widgets"
+-            android:isolatedProcess="true"
+-            android:useAppZygote="true"
+-            android:exported="false"
+-            tools:targetApi="29" />
+-
+         <service
+             android:name=".AuthenticatorService"
+             android:exported="true"
+diff --git a/TMessagesProj_App/build.gradle b/TMessagesProj_App/build.gradle
+index 37499d1..6f3959d 100644
+--- a/TMessagesProj_App/build.gradle
++++ b/TMessagesProj_App/build.gradle
+@@ -235,7 +235,7 @@ android {
+             cmake {
+                 version '3.22.1'
+                 arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-24' // , '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+-                targets 'tmessages.49', 'twidget'
++                targets 'tmessages.49'
+             }
+         }
+     }
+diff --git a/TMessagesProj_AppHockeyApp/build.gradle b/TMessagesProj_AppHockeyApp/build.gradle
+index 9cab918..7e9a6fc 100644
+--- a/TMessagesProj_AppHockeyApp/build.gradle
++++ b/TMessagesProj_AppHockeyApp/build.gradle
+@@ -1,3 +1,4 @@
++// Modified by Fluxgram on 2026-12-26.
+ plugins {
+     id 'com.android.application'
+     id 'com.google.gms.google-services'
+@@ -154,7 +155,7 @@ android {
+             cmake {
+                 version '3.22.1'
+                 arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-23' // , '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+-                targets 'tmessages.49', 'twidget'
++                targets 'tmessages.49'
+             }
+         }
+     }
+diff --git a/TMessagesProj_AppHuawei/build.gradle b/TMessagesProj_AppHuawei/build.gradle
+index 7ef7dca..f09ce35 100644
+--- a/TMessagesProj_AppHuawei/build.gradle
++++ b/TMessagesProj_AppHuawei/build.gradle
+@@ -1,3 +1,4 @@
++// Modified by Fluxgram on 2026-12-26.
+ apply plugin: 'com.android.application'
+ apply plugin: 'com.huawei.agconnect'
+ apply plugin: 'org.telegram.build-app-plugin'
+@@ -137,7 +138,7 @@ android {
+             cmake {
+                 version '3.22.1'
+                 arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-23' //, '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+-                targets 'tmessages.49', 'twidget'
++                targets 'tmessages.49'
+             }
+         }
+     }
+diff --git a/TMessagesProj_AppStandalone/build.gradle b/TMessagesProj_AppStandalone/build.gradle
+index 1d54701..554d927 100644
+--- a/TMessagesProj_AppStandalone/build.gradle
++++ b/TMessagesProj_AppStandalone/build.gradle
+@@ -1,3 +1,4 @@
++// Modified by Fluxgram on 2026-12-26.
+ apply plugin: 'com.android.application'
+ apply plugin: 'org.telegram.build-app-plugin'
+ 
+@@ -129,7 +130,7 @@ android {
+             cmake {
+                 version '3.22.1'
+                 arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-23' //, '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+-                targets 'tmessages.49', 'twidget'
++                targets 'tmessages.49'
+             }
+         }
+     }
+diff --git a/TMessagesProj_AppTests/build.gradle b/TMessagesProj_AppTests/build.gradle
+index b2937b1..d906590 100644
+--- a/TMessagesProj_AppTests/build.gradle
++++ b/TMessagesProj_AppTests/build.gradle
+@@ -1,3 +1,4 @@
++// Modified by Fluxgram on 2026-12-26.
+ apply plugin: 'com.android.application'
+ apply plugin: 'org.telegram.scheme-tests'
+ apply plugin: 'org.telegram.build-app-plugin'
+@@ -159,7 +160,7 @@ android {
+             cmake {
+                 version '3.22.1'
+                 arguments '-DANDROID_STL=c++_static', '-DANDROID_PLATFORM=android-23' //, '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+-                targets 'tmessages.49', 'twidget'
++                targets 'tmessages.49'
+             }
+         }
+ 
+diff --git a/build.gradle b/build.gradle
+index bfe0ed7..a7e720d 100644
+--- a/build.gradle
++++ b/build.gradle
+@@ -1,3 +1,4 @@
++// Modified by Fluxgram on 2026-12-26.
+ // Top-level build file where you can add configuration options common to all sub-projects/modules.
+ buildscript {
+     repositories {
+@@ -24,8 +25,14 @@ repositories {
+ subprojects {
+     plugins.withId('com.android.application') {
+         android {
++            // Also block a stale native output in every APK variant.
++            packaging {
++                jniLibs {
++                    excludes += ['**/libtwidget.so']
++                }
++            }
+             androidResources {
+-                ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~:!optional:!licences:!*stmary*:!*eufb*'
++                ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~:!optional:!licences:!*stmary*:!*eufb*:!WidgetSandbox:!WidgetJS:!renderer-bundle.js:!sandbox-bundle.js:!validator-bundle.js'
+             }
+         }
+     }

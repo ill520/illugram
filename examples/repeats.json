@@ -1,0 +1,12 @@
+{
+  "id": 207,
+  "name": "设计复盘 · 重复记录示例",
+  "type": "private_group",
+  "messages": [
+    {"id": 21, "date_unixtime": "1775112000", "from_id": "user42", "from": "林晓", "type": "message", "text": "请看一下最新的界面草图。"},
+    {"id": 22, "date_unixtime": "1775112600", "from_id": "user84", "from": "顾沉", "type": "message", "text": "我来补充横屏样式。"},
+    {"id": 22, "date_unixtime": "1775112600", "from_id": "user84", "from": "顾沉", "type": "message", "text": "我来补充横屏样式。"},
+    {"id": 22, "date_unixtime": "1775112600", "from_id": "user84", "from": "顾沉", "type": "message", "text": "我来补充横屏样式和大字版。"},
+    {"id": 23, "date_unixtime": "1775112660", "from_id": "user42", "from": "林晓", "type": "message", "text": "收到，明天一起确认。"}
+  ]
+}

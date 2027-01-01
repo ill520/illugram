@@ -1,0 +1,10 @@
+{
+  "embedded_resources": {
+    "isoparser-default.properties": "b0b05f8807819edb065a449d40d38fd3e41042eb3ea92416daca9cd9014b6b11",
+    "version.txt": "719409c74c7ee50006abd04b2c40f6c9c0038b6552b0bab77fea86e8359bcc38"
+  },
+  "iso_source_sha256": "ea8acc906cc5db7442faee7a2013ade3c928bfd8b4d8bf6b05ec1a9f51152f40",
+  "jar_classes": 431,
+  "jar_sha256": "1a524af6cb0108155c3314d404df679557960144456f8e61c7e9742ce8756b47",
+  "java_sources": 339
+}

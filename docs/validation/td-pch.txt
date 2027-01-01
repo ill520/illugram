@@ -1,0 +1,4 @@
+f7320f1eaa48d83b645762e8ccd75bd39a88461ad6a8c51ba00bd231825acb0a  android-arm64/td/CMakeFiles/tdcore.dir/td/telegram/ActiveStoryState.cpp.o
+f7320f1eaa48d83b645762e8ccd75bd39a88461ad6a8c51ba00bd231825acb0a  android-pch/td/CMakeFiles/tdcore.dir/td/telegram/ActiveStoryState.cpp.o
+69441a7bb9576e6aa9d70d4024bbbde1d849dd9afff8e02db2873d13c47fb03e  android-arm64/td/CMakeFiles/tdcore.dir/td/telegram/AiComposeToneExample.cpp.o
+69441a7bb9576e6aa9d70d4024bbbde1d849dd9afff8e02db2873d13c47fb03e  android-pch/td/CMakeFiles/tdcore.dir/td/telegram/AiComposeToneExample.cpp.o

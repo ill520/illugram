@@ -1,0 +1,528 @@
+{
+  "Telegram": [
+    {
+      "module": "TMessagesProj",
+      "line": 50,
+      "scope": "implementation",
+      "coordinate": "androidx.core:core:1.16.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 53,
+      "scope": "implementation",
+      "coordinate": "androidx.collection:collection:1.4.2"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 54,
+      "scope": "implementation",
+      "coordinate": "androidx.palette:palette:1.0.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 55,
+      "scope": "implementation",
+      "coordinate": "androidx.exifinterface:exifinterface:1.3.6"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 56,
+      "scope": "implementation",
+      "coordinate": "androidx.dynamicanimation:dynamicanimation:1.0.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 57,
+      "scope": "implementation",
+      "coordinate": "androidx.sharetarget:sharetarget:1.2.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 58,
+      "scope": "implementation",
+      "coordinate": "androidx.interpolator:interpolator:1.0.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 59,
+      "scope": "implementation",
+      "coordinate": "androidx.swiperefreshlayout:swiperefreshlayout:1.0.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 60,
+      "scope": "implementation",
+      "coordinate": "androidx.biometric:biometric:1.1.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 61,
+      "scope": "implementation",
+      "coordinate": "androidx.webkit:webkit:1.14.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 63,
+      "scope": "implementation",
+      "coordinate": "com.google.android.gms:play-services-cast-framework:21.4.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 64,
+      "scope": "implementation",
+      "coordinate": "androidx.mediarouter:mediarouter:1.7.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 65,
+      "scope": "implementation",
+      "coordinate": "com.google.zxing:core:3.5.4"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 66,
+      "scope": "implementation",
+      "coordinate": "com.neovisionaries:nv-websocket-client:2.14"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 68,
+      "scope": "implementation",
+      "coordinate": "androidx.car.app:app:1.4.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 69,
+      "scope": "implementation",
+      "coordinate": "androidx.car.app:app-projected:1.4.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 70,
+      "scope": "implementation",
+      "coordinate": "org.nanohttpd:nanohttpd:2.3.1"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 75,
+      "scope": "implementation",
+      "coordinate": "com.google.android.gms:play-services-maps:18.1.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 76,
+      "scope": "implementation",
+      "coordinate": "com.google.android.gms:play-services-auth:20.4.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 77,
+      "scope": "implementation",
+      "coordinate": "com.google.android.gms:play-services-vision:20.1.3"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 78,
+      "scope": "implementation",
+      "coordinate": "com.google.android.gms:play-services-wearable:18.0.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 79,
+      "scope": "implementation",
+      "coordinate": "com.google.android.gms:play-services-location:21.0.1"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 80,
+      "scope": "implementation",
+      "coordinate": "com.google.android.gms:play-services-wallet:19.1.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 81,
+      "scope": "implementation",
+      "coordinate": "com.googlecode.mp4parser:isoparser:1.0.6"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 82,
+      "scope": "implementation",
+      "coordinate": "com.stripe:stripe-android:2.0.2"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 83,
+      "scope": "implementation",
+      "coordinate": "com.google.mlkit:language-id:17.0.6"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 84,
+      "scope": "implementation",
+      "coordinate": "com.android.billingclient:billing:8.0.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 85,
+      "scope": "implementation",
+      "coordinate": "com.google.code.gson:gson:2.11.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 86,
+      "scope": "implementation",
+      "coordinate": "com.google.guava:guava:31.1-android"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 87,
+      "scope": "implementation",
+      "coordinate": "com.google.android.play:integrity:1.3.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 88,
+      "scope": "implementation",
+      "coordinate": "com.google.android.gms:play-services-safetynet:18.0.1"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 90,
+      "scope": "implementation",
+      "coordinate": "com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 91,
+      "scope": "implementation",
+      "coordinate": "com.google.android.gms:play-services-mlkit-image-labeling:16.0.8"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 94,
+      "scope": "implementation",
+      "coordinate": "androidx.credentials:credentials:1.6.0-alpha04"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 95,
+      "scope": "implementation",
+      "coordinate": "androidx.credentials:credentials-play-services-auth:1.6.0-alpha04"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 98,
+      "scope": "api",
+      "coordinate": "com.google.firebase:firebase-bom:34.19.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 99,
+      "scope": "implementation",
+      "coordinate": "com.google.firebase:firebase-messaging"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 100,
+      "scope": "implementation",
+      "coordinate": "com.google.firebase:firebase-pnv"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 101,
+      "scope": "implementation",
+      "coordinate": "com.google.firebase:firebase-appindexing:20.0.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 103,
+      "scope": "implementation",
+      "coordinate": "io.noties.markwon:core:4.6.2"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 104,
+      "scope": "implementation",
+      "coordinate": "io.noties.markwon:ext-strikethrough:4.6.2"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 105,
+      "scope": "implementation",
+      "coordinate": "io.noties.markwon:ext-tables:4.6.2"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 106,
+      "scope": "implementation",
+      "coordinate": "io.noties.markwon:html:4.6.2"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 107,
+      "scope": "implementation",
+      "coordinate": "io.noties.markwon:inline-parser:4.6.2"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 108,
+      "scope": "implementation",
+      "coordinate": "io.noties.markwon:ext-latex:4.6.2"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 114,
+      "scope": "api",
+      "coordinate": "androidx.media3:media3-exoplayer:$media3Version"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 115,
+      "scope": "api",
+      "coordinate": "androidx.media3:media3-exoplayer-dash:$media3Version"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 116,
+      "scope": "api",
+      "coordinate": "androidx.media3:media3-exoplayer-hls:$media3Version"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 117,
+      "scope": "api",
+      "coordinate": "androidx.media3:media3-decoder-ffmpeg:$media3Version"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 118,
+      "scope": "api",
+      "coordinate": "androidx.media3:media3-session:$media3Version"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 124,
+      "scope": "implementation",
+      "coordinate": "com.google.android.recaptcha:recaptcha:18.7.1"
+    }
+  ],
+  "Mercurygram": [
+    {
+      "module": "TMessagesProj",
+      "line": 50,
+      "scope": "implementation",
+      "coordinate": "androidx.appcompat:appcompat:1.8.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 51,
+      "scope": "implementation",
+      "coordinate": "androidx.core:core:1.16.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 52,
+      "scope": "implementation",
+      "coordinate": "androidx.media:media:1.8.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 55,
+      "scope": "implementation",
+      "coordinate": "androidx.collection:collection:1.4.2"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 56,
+      "scope": "implementation",
+      "coordinate": "androidx.palette:palette:1.0.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 57,
+      "scope": "implementation",
+      "coordinate": "androidx.exifinterface:exifinterface:1.3.6"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 58,
+      "scope": "implementation",
+      "coordinate": "androidx.dynamicanimation:dynamicanimation:1.0.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 59,
+      "scope": "implementation",
+      "coordinate": "androidx.sharetarget:sharetarget:1.2.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 60,
+      "scope": "implementation",
+      "coordinate": "androidx.interpolator:interpolator:1.0.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 61,
+      "scope": "implementation",
+      "coordinate": "androidx.swiperefreshlayout:swiperefreshlayout:1.0.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 62,
+      "scope": "implementation",
+      "coordinate": "androidx.biometric:biometric:1.1.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 63,
+      "scope": "implementation",
+      "coordinate": "androidx.webkit:webkit:1.14.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 68,
+      "scope": "implementation",
+      "coordinate": "com.google.zxing:core:3.5.4"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 69,
+      "scope": "implementation",
+      "coordinate": "com.neovisionaries:nv-websocket-client:2.14"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 71,
+      "scope": "implementation",
+      "coordinate": "androidx.car.app:app:1.4.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 72,
+      "scope": "implementation",
+      "coordinate": "androidx.car.app:app-projected:1.4.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 73,
+      "scope": "implementation",
+      "coordinate": "org.nanohttpd:nanohttpd:2.3.1"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 78,
+      "scope": "implementation",
+      "coordinate": "com.googlecode.mp4parser:isoparser:1.0.6"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 79,
+      "scope": "implementation",
+      "coordinate": "com.stripe:stripe-android:2.0.2"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 80,
+      "scope": "implementation",
+      "coordinate": "com.google.code.gson:gson:2.11.0"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 81,
+      "scope": "implementation",
+      "coordinate": "com.google.guava:guava:31.1-android"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 84,
+      "scope": "implementation",
+      "coordinate": "androidx.credentials:credentials:1.6.0-alpha04"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 86,
+      "scope": "implementation",
+      "coordinate": "io.noties.markwon:core:4.6.2"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 87,
+      "scope": "implementation",
+      "coordinate": "io.noties.markwon:ext-strikethrough:4.6.2"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 88,
+      "scope": "implementation",
+      "coordinate": "io.noties.markwon:ext-tables:4.6.2"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 89,
+      "scope": "implementation",
+      "coordinate": "io.noties.markwon:html:4.6.2"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 90,
+      "scope": "implementation",
+      "coordinate": "io.noties.markwon:inline-parser:4.6.2"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 91,
+      "scope": "implementation",
+      "coordinate": "io.noties.markwon:ext-latex:4.6.2"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 97,
+      "scope": "api",
+      "coordinate": "androidx.media3:media3-exoplayer:$media3Version"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 98,
+      "scope": "api",
+      "coordinate": "androidx.media3:media3-exoplayer-dash:$media3Version"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 99,
+      "scope": "api",
+      "coordinate": "androidx.media3:media3-exoplayer-hls:$media3Version"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 100,
+      "scope": "api",
+      "coordinate": "androidx.media3:media3-decoder-ffmpeg:$media3Version"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 101,
+      "scope": "api",
+      "coordinate": "androidx.media3:media3-session:$media3Version"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 111,
+      "scope": "implementation",
+      "coordinate": "org.unifiedpush.android:connector:3.3.6"
+    },
+    {
+      "module": "TMessagesProj",
+      "line": 112,
+      "scope": "implementation",
+      "coordinate": "org.maplibre.gl:android-sdk:13.8.0"
+    },
+    {
+      "module": "TMessagesProj_App",
+      "line": 23,
+      "scope": "implementation",
+      "coordinate": "androidx.multidex:multidex:2.0.1"
+    }
+  ]
+}

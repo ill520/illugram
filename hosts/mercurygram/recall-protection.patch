@@ -1,0 +1,527 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/TranslateController.java b/TMessagesProj/src/main/java/org/telegram/messenger/TranslateController.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/TranslateController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/TranslateController.java
+@@ -136,4 +136,5 @@
+         return (
+             messageObject != null &&
++            !messageObject.mgDeletedGhost &&
+             !UserConfig.getInstance(messageObject.currentAccount).mg.disableAiSummary &&
+             messageObject.messageOwner != null &&
+@@ -161,4 +162,5 @@
+         return (
+             messageObject != null &&
++            !messageObject.mgDeletedGhost &&
+             messageObject.messageOwner != null &&
+             !messageObject.isOutOwner() &&
+@@ -715,5 +717,6 @@
+
+     private void checkTranslation(MessageObject messageObject, boolean onScreen, boolean keepReply) {
+-        if (messageObject == null || messageObject.messageOwner == null) {
++        // illgram 2026-12-30：本机副本不交给翻译、语言检测、摘要及外部服务。
++        if (messageObject == null || messageObject.mgDeletedGhost || messageObject.messageOwner == null) {
+             return;
+         }
+@@ -913,5 +916,5 @@
+
+     public void invalidateTranslation(MessageObject messageObject) {
+-        if (messageObject == null || messageObject.messageOwner == null) {
++        if (messageObject == null || messageObject.mgDeletedGhost || messageObject.messageOwner == null) {
+             return;
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+@@ -21872,6 +21872,30 @@
+     }
+
++    // illgram 2026-12-30：聊天改为受保护或自动删除后，同步撤下本机行并关闭已打开的本机预览。
++    private void checkRecallProtection(TLRPC.ChatFull incoming) {
++        if (!DialogObject.isChatDialog(dialog_id) && !DialogObject.isUserDialog(dialog_id)) return;
++        TLRPC.Dialog dialog = getMessagesController().dialogs_dict.get(dialog_id);
++        boolean blocked = dialog != null && dialog.ttl_period != 0;
++        if (DialogObject.isChatDialog(dialog_id)) {
++            TLRPC.Chat chat = getMessagesController().getChat(-dialog_id);
++            TLRPC.ChatFull info = getMessagesController().getChatFull(-dialog_id);
++            blocked |= chat == null || chat.noforwards || chat.restricted || chat.min
++                    || chat.restriction_reason != null && !chat.restriction_reason.isEmpty()
++                    || ChatObject.isNotInChat(chat) || ChatObject.isKickedFromChat(chat)
++                    || info != null && info.ttl_period != 0
++                    || incoming != null && incoming.id == -dialog_id && incoming.ttl_period != 0;
++        } else {
++            TLRPC.UserFull info = getMessagesController().getUserFull(dialog_id);
++            blocked |= info == null || info.ttl_period != 0 || getMessagesController().isUserNoForwards(info);
++        }
++        if (blocked) PrivateRecalls.invalidate(currentAccount, dialog_id);
++    }
++
+     @Override
+     public void didReceivedNotification(int id, int account, final Object... args) {
++        if (account == currentAccount && (id == NotificationCenter.updateInterfaces
++                || id == NotificationCenter.chatInfoDidLoad)) {
++            checkRecallProtection(id == NotificationCenter.chatInfoDidLoad ? (TLRPC.ChatFull) args[0] : null);
++        }
+         if (id == NotificationCenter.messagesDidLoad) {
+             didReceivedNotification_messagesDidLoad(id, account, args);
+@@ -23707,4 +23731,6 @@
+             ArrayList<Integer> markAsDeletedMessages = (ArrayList<Integer>) args[0];
+             long channelId = (Long) args[1];
++            if (account == currentAccount && channelId == (ChatObject.isChannel(currentChat) ? -dialog_id : 0L))
++                mgGhost.historyDeleted(markAsDeletedMessages);
+             boolean update = args.length > 2 && (boolean) args[2];
+             boolean sent = args.length > 3 && (boolean) args[3];
+@@ -24202,4 +24228,5 @@
+             if (did == dialog_id && channelRemovedFromNews && isNewsChannel()) return;
+             if (dialog_id == did) {
++                if (account == currentAccount) mgGhost.cancelHistory();
+                 setFilterMessages(false);
+                 if (threadMessageId != 0) {
+@@ -24798,4 +24825,5 @@
+             }
+             int loadIndex = did == dialog_id ? 0 : 1;
++            if (account == currentAccount && loadIndex == 0) mgGhost.historyReplaced(messageObjects);
+             doOnIdle(() -> {
+                 replaceMessageObjects(messageObjects, loadIndex, false);
+@@ -25370,5 +25398,5 @@
+                 userInfo = (TLRPC.UserFull) args[1];
+                 if (userInfo == null || userInfo.ttl_period != 0 || getMessagesController().isUserNoForwards(userInfo)) {
+-                    mgGhost.reset(currentAccount, 0, null);
++                    PrivateRecalls.invalidate(currentAccount, dialog_id);
+                 } else {
+                     AndroidUtilities.runOnUIThread(mgGhost::prime);
+@@ -27859,5 +27887,22 @@
+
+     public void mgProcessDeletedMessages(ArrayList<Integer> ids) {
+-        processDeletedMessages(ids, ChatObject.isChannel(currentChat) ? -dialog_id : 0, false);
++        // 只撤销 MgChatGhostController.inject 加入的行。原生删除最后一行时可能请求下一页。
++        HashSet<Integer> removed = new HashSet<>(ids);
++        HashSet<String> emptyDays = new HashSet<>();
++        boolean changed = messages.removeIf(item -> {
++            if (item == null || !item.mgDeletedGhost || !removed.contains(item.getId())) return false;
++            if (messagesDict[0].get(item.getId()) == item) messagesDict[0].remove(item.getId());
++            ArrayList<MessageObject> day = messagesByDays.get(item.dateKey);
++            if (day != null && day.remove(item) && day.isEmpty()) {
++                messagesByDays.remove(item.dateKey);
++                if (messagesByDaysSorted.get(item.dateKeyInt) == day) messagesByDaysSorted.remove(item.dateKeyInt);
++                emptyDays.add(item.dateKey);
++            }
++            return true;
++        });
++        if (!emptyDays.isEmpty()) {
++            messages.removeIf(item -> item != null && item.isDateObject && emptyDays.contains(item.dateKey));
++        }
++        if (changed) mgNotifyAdapter();
+     }
+
+@@ -31526,4 +31571,5 @@
+         AndroidUtilities.runOnUIThread(mgGhost::prime);
+         checkShowBlur(false);
++        checkRecallProtection(null);
+         // Mercurygram: the setting may have changed while this chat sat in the back stack
+         if (currentEncryptedChat != null && chatListView != null) {
+@@ -35175,4 +35221,5 @@
+             return;
+         }
++        if (selectedObject.mgDeletedGhost) return;
+         boolean preserveDim = false;
+         switch (option) {
+@@ -38420,4 +38467,5 @@
+
+     private void didPressMessageUrl(CharacterStyle url, boolean longPress, MessageObject messageObject, ChatMessageCell cell) {
++        if (messageObject != null && messageObject.mgDeletedGhost) return;
+         if (url == null || getParentActivity() == null) {
+             return;
+@@ -41490,4 +41538,5 @@
+         public void didPressSummarize(ChatMessageCell cell, boolean byReply) {
+             final MessageObject msg = cell.getMessageObject();
++            if (msg == null || msg.mgDeletedGhost) return;
+             msg.messageOwner.summarizedOpen = !msg.messageOwner.summarizedOpen;
+             final boolean opened = msg.messageOwner.summarizedOpen;
+@@ -42583,4 +42632,5 @@
+         @Override
+         public void didPressUrl(ChatMessageCell cell, final CharacterStyle url, boolean longPress) {
++            if (cell.getMessageObject() != null && cell.getMessageObject().mgDeletedGhost) return;
+             if (!longPress && messageMetricsView != null) messageMetricsView.feedLink(cell.getMessageObject(), feedUrl(url));
+             didPressMessageUrl(url, longPress, cell.getMessageObject(), cell);
+@@ -46898,5 +46948,5 @@
+             return;
+         }
+-        if (messageObject == null) return;
++        if (messageObject == null || messageObject.mgDeletedGhost) return;
+         if (getUserConfig().getClientUserId() == getDialogId() && messageObject.areTags() && !getUserConfig().isPremium()) {
+             if (longpress) return;
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgChatGhostController.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgChatGhostController.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgChatGhostController.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MgChatGhostController.java
+@@ -30,4 +30,5 @@
+     private AlertDialog historyDialog;
+     private int historyId;
++    private int historyTicket;
+     private int generation;
+
+@@ -45,5 +46,5 @@
+     public void destroy() {
+         destroyed = true;
+-        if (historyDialog != null) historyDialog.dismiss();
++        cancelHistory();
+         generation++;
+         pending.clear();
+@@ -53,5 +54,5 @@
+     @Override public void restrict(int slot, long peer, int id) {
+         if (destroyed || slot != host.getCurrentAccount() || peer != host.getDialogId()) return;
+-        if (historyDialog != null && historyId <= id) historyDialog.dismiss();
++        if (historyId > 0 && historyId <= id) cancelHistory();
+         for (int i = pending.size() - 1; i >= 0; i--)
+             if (pending.keyAt(i) <= id) pending.removeAt(i);
+@@ -64,5 +65,5 @@
+     @Override public void reset(int slot, long peer, Set<Integer> ids) {
+         if (destroyed || slot != host.getCurrentAccount() || peer != 0 && peer != host.getDialogId()) return;
+-        if (historyDialog != null && (ids == null || ids.contains(historyId))) historyDialog.dismiss();
++        if (ids == null || ids.contains(historyId)) cancelHistory();
+         generation++;
+         pending.clear();
+@@ -215,31 +216,80 @@
+     }
+
++    public void cancelHistory() {
++        ++historyTicket;
++        historyId = 0;
++        if (historyDialog != null) historyDialog.dismiss();
++    }
++
++    public void historyDeleted(List<Integer> ids) {
++        if (historyId > 0 && ids.contains(historyId)) cancelHistory();
++    }
++
++    public void historyReplaced(List<MessageObject> items) {
++        if (historyId <= 0) return;
++        for (MessageObject item : items) {
++            if (item != null && !item.scheduled && item.getId() == historyId) {
++                cancelHistory();
++                return;
++            }
++        }
++    }
++
+     public void showHistory(MessageObject item) {
+-        if (!canShowHistory(item)) return;
+         int slot = host.getCurrentAccount();
+         long peer = host.getDialogId();
+-        PrivateRecalls.history(slot, peer, item.getId(), rows -> {
+-            if (!canShowHistory(item) || slot != host.getCurrentAccount() || peer != host.getDialogId()
+-                    || host.getParentActivity() == null || host.getVisibleDialog() != null) return false;
+-            StringBuilder body = new StringBuilder();
+-            java.text.DateFormat time = java.text.DateFormat.getDateTimeInstance(
+-                    java.text.DateFormat.SHORT, java.text.DateFormat.MEDIUM);
+-            for (Row row : rows) {
+-                if (row.date != item.messageOwner.date) continue;
+-                if (body.length() > 0) body.append("\n\n");
+-                body.append(time.format(new java.util.Date(row.received))).append(UiText.pick("  编辑前\n", "  Before edit\n")).append(row.text);
+-            }
+-            AlertDialog dialog = new AlertDialog(host.getParentActivity(), AlertDialog.ALERT_TYPE_MESSAGE);
+-            dialog.setTitle(UiText.pick("本机编辑记录", "Local edit history"));
+-            dialog.setMessage(body.length() == 0 ? UiText.pick("当前设备没有这条消息的旧版本。", "No earlier versions of this message are saved on this device.") : body.toString());
+-            dialog.setNegativeButton(UiText.pick("关闭", "Close"), null);
+-            PrivateRecalls.observe(this);
+-            historyDialog = dialog;
+-            historyId = item.getId();
+-            host.showDialog(dialog, ignored -> {
+-                if (historyDialog == dialog) historyDialog = null;
+-            });
+-            return true;
++        if (!canShowHistory(item) || host.getVisibleDialog() != null) {
++            RecallMedia.openFailed(host, slot, peer, false);
++            return;
++        }
++        // 宿主可能延迟替换屏幕中的旧对象。发起读取时就监听撤回、替换和权限变化。
++        int ticket = ++historyTicket;
++        historyId = item.getId();
++        PrivateRecalls.observe(this);
++        PrivateRecalls.history(slot, peer, item.getId(), new PrivateRecalls.Loaded() {
++            @Override public void unavailable() {
++                AndroidUtilities.runOnUIThread(() -> {
++                    if (ticket != historyTicket) return;
++                    historyId = 0;
++                    RecallMedia.openFailed(host, slot, peer, false);
++                });
++            }
++
++            @Override public boolean show(List<Row> rows) {
++                return showHistoryRows(item, slot, peer, ticket, rows);
++            }
+         });
++    }
++
++    private boolean showHistoryRows(MessageObject item, int slot, long peer, int ticket, List<Row> rows) {
++        if (ticket != historyTicket || !canShowHistory(item)
++                || slot != host.getCurrentAccount() || peer != host.getDialogId()
++                || host.getParentActivity() == null || host.getVisibleDialog() != null) return false;
++        StringBuilder body = new StringBuilder();
++        java.text.DateFormat time = java.text.DateFormat.getDateTimeInstance(
++                java.text.DateFormat.SHORT, java.text.DateFormat.MEDIUM);
++        for (int i = rows.size() - 1; i >= 0; --i) {
++            Row row = rows.get(i);
++            if (row.peer != peer || row.id != item.getId() || row.date != item.messageOwner.date
++                    || item.mgDeletedGhost && (item.messageOwner.from_id == null
++                    || row.sender != MessageObject.getPeerId(item.messageOwner.from_id))) continue;
++            if (body.length() > 0) body.append("\n\n");
++            body.append(time.format(new java.util.Date(row.received))).append(UiText.pick("  编辑前\n", "  Before edit\n")).append(row.text);
++        }
++        AlertDialog dialog = new AlertDialog(host.getParentActivity(), AlertDialog.ALERT_TYPE_MESSAGE);
++        dialog.setTitle(UiText.pick("本机编辑记录", "Local edit history"));
++        dialog.setMessage(body.length() == 0 ? UiText.pick("当前设备没有这条消息的旧版本。", "No earlier versions of this message are saved on this device.") : body.toString());
++        dialog.setNegativeButton(UiText.pick("关闭", "Close"), null);
++        historyDialog = dialog;
++        if (host.showDialog(dialog, ignored -> {
++            if (historyDialog == dialog) {
++                historyDialog = null;
++                historyId = 0;
++            }
++        }) == null) {
++            historyDialog = null;
++            return false;
++        }
++        return true;
+     }
+
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
+@@ -566,6 +566,8 @@
+     }
+
+     public interface ChatMessageCellDelegate {
++        default org.telegram.ui.InlineEdits inlineEdits() { return null; }
++
+         default boolean isReplyOrSelf() {
+             return false;
+         }
+@@ -4370,6 +4372,12 @@
+
+     @Override
+     public boolean onTouchEvent(MotionEvent event) {
++        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
++            cancelInlinePress();
++            inlineTracking = false;
++        }
+         if (event.getActionMasked() == MotionEvent.ACTION_DOWN) lastTouchDownTime = event.getDownTime();
+         if (currentMessageObject == null || delegate != null && !delegate.canPerformActions() || animationRunning) {
++            cancelInlinePress();
++            inlineTracking = false;
+             if (currentMessageObject != null && currentMessageObject.richLayout != null
+@@ -4388,6 +4396,7 @@
+             }
+         }
+
++        if (touchInlineEdits(event)) return true;
+         if (checkTextSelection(event)) {
+             return true;
+         }
+@@ -5839,6 +5848,9 @@
+
+     @Override
+     protected void onDetachedFromWindow() {
++        if (inlineOwner != null) inlineOwner.detach(this);
++        inlineOwner = null;
++        clearInlineEdits();
+         super.onDetachedFromWindow();
+
+         if (observersGroup != null) {
+@@ -6020,6 +6032,8 @@
+         }
+
+         attachedToWindow = true;
++        // 已缓存的气泡可能不经过适配器重新绑定。
++        if (inlineOwner == null) refreshInlineEdits();
+
+         animationOffsetX = 0;
+         slidingOffsetX = 0;
+@@ -6283,6 +6297,18 @@
+         TLRPC.Message newReply = messageObject.hasValidReplyMessageObject() ? messageObject.replyMessageObject.messageOwner : null;
+         boolean messageIdChanged = currentMessageObject == null || currentMessageObject.getId() != messageObject.getId();
+         boolean messageChanged = currentMessageObject != messageObject || messageObject.forceUpdate || (isRoundVideo && isPlayingRound != (MediaController.getInstance().isPlayingMessage(currentMessageObject) && delegate != null && !delegate.keyboardIsOpened()));
++        org.telegram.ui.InlineEdits owner = delegate == null || !isAttachedToWindow() ? null : delegate.inlineEdits();
++        if (currentMessageObject != messageObject || owner != inlineOwner) cancelInlinePress();
++        if (inlineOwner != null && owner != inlineOwner) inlineOwner.detach(this);
++        inlineOwner = owner;
++        org.fluxgram.ui.EditPreview.Data next = owner == null ? null : owner.bind(this, messageObject);
++        if (inlineDirty || next != inlineData) {
++            inlineDirty = false;
++            inlineData = next;
++            inlineLayout = null;
++            cancelInlinePress();
++            messageChanged = true;
++        }
+         boolean dataChanged = currentMessageObject != null && currentMessageObject.getId() == messageObject.getId() && lastSendState == MessageObject.MESSAGE_SEND_STATE_EDITING && messageObject.isSent() ||
+                 currentMessageObject == messageObject && (isUserDataChanged() || photoNotSet) ||
+                 lastPostAuthor != messageObject.messageOwner.post_author ||
+@@ -8413,6 +8439,7 @@
+                     maxChildWidth = Math.max(maxChildWidth, factCheck.contentWidth);
+                     calcBackgroundWidth(maxWidth, timeMore, maxChildWidth);
+                 }
++                if (inlineData != null) backgroundWidth = Math.max(backgroundWidth, Math.min(maxWidth, dp(254)));
+             } else if (messageObject.type == MessageObject.TYPE_PHONE_CALL) {
+                 ensurePhoneCall().layoutCall(messageObject, drawAvatar);
+             } else if (messageObject.type == MessageObject.TYPE_CONTACT) {
+@@ -12263,7 +12290,7 @@
+         }
+         updateSelectionTextPosition();
+
+-        final int normHeight = starsPriceTopPadding + topicSeparatorTopPadding + suggestionOfferTopPadding + totalHeight + keyboardHeight + askBotForumBottomPadding + bottomActionPadding;
++        final int normHeight = starsPriceTopPadding + topicSeparatorTopPadding + suggestionOfferTopPadding + totalHeight + keyboardHeight + askBotForumBottomPadding + bottomActionPadding + measureInlineEdits();
+         int resultHeight = normHeight;
+         ChatActivityDraftMessageMeasureController botDraftHeightController = getDraftMessageMeasureController();
+         if (botDraftHeightController != null) {
+@@ -12279,6 +12306,96 @@
+     }
+
+     private int additionalPaddingHeight;
++
++    // 与正文、说明、文本选择和消息实体分离。只在重新测量时排版。
++    private org.telegram.ui.InlineEdits inlineOwner;
++    private org.fluxgram.ui.EditPreview.Data inlineData;
++    private org.fluxgram.ui.EditPreview inlineLayout;
++    private boolean inlineDirty, inlinePressed, inlineTracking;
++    private float inlineX, inlineY;
++
++    public void clearInlineEdits() {
++        cancelInlinePress();
++        if (inlineData == null) return;
++        inlineData = null;
++        inlineLayout = null;
++        inlineDirty = true;
++        requestLayout();
++        invalidate();
++    }
++
++    public void refreshInlineEdits() {
++        MessageObject item = currentMessageObject;
++        if (item == null || messageObjectToSet != null || frozen || !isAttachedToWindow()) return;
++        if (!inlineDirty && inlineData == null && !item.mgDeletedGhost && item.messageOwner.edit_date <= 0) return;
++        setMessageContent(item, currentMessagesGroup, pinnedBottom, pinnedTop, firstInChat, lastInChatList);
++        requestLayout();
++        invalidate();
++    }
++
++    private int measureInlineEdits() {
++        if (inlineData == null) return 0;
++        int width = Math.max(1, backgroundWidth - dp(34));
++        float size = Math.max(dp(12), Theme.chat_msgTextPaint.getTextSize() * .81f);
++        if (inlineLayout == null || inlineLayout.width != width || inlineLayout.size != size) {
++            inlineLayout = new org.fluxgram.ui.EditPreview(inlineData, width, size, dp(4));
++        }
++        return inlineLayout.height + inlineTimeSpace();
++    }
++
++    private int inlineTimeSpace() {
++        if (!reactionsLayoutInBubble.isEmpty && !reactionsLayoutInBubble.isSmall) return 0;
++        return isCompactTimeInName() || shouldDrawTimeOnMedia() ? 0 : dp(16);
++    }
++
++    private void drawInlineEdits(Canvas canvas) {
++        if (inlineLayout == null || inlineOwner == null || currentMessageObject == null
++                || currentMessageObject.currentAccount != UserConfig.selectedAccount) return;
++        int footer = drawCommentButton ? getCommentButtonHeight() : 0;
++        if (!reactionsLayoutInBubble.isEmpty && !reactionsLayoutInBubble.isSmall) {
++            footer += reactionsLayoutInBubble.totalHeight;
++        }
++        inlineX = isCompactIn() ? getCompactLeft() : getBackgroundDrawableLeft() + dp(mediaBackground || drawPinnedBottom ? 12 : 18);
++        inlineY = layoutHeight - footer - inlineTimeSpace() - inlineLayout.height - dp(7);
++        // drawContent 已计算回应区的真实位置，包括时间换行与照片说明偏移。
++        if (currentMessageObject.shouldDrawReactions() && !reactionsLayoutInBubble.isEmpty && !reactionsLayoutInBubble.isSmall) {
++            inlineY = Math.min(inlineY, reactionsLayoutInBubble.y - dp(4) - inlineLayout.height);
++        }
++        inlineLayout.draw(canvas, inlineX, inlineY, getThemedColor(Theme.key_chat_inTimeText));
++    }
++
++    private void cancelInlinePress() {
++        if (inlinePressed) cancelCheckLongPress();
++        inlinePressed = false;
++    }
++
++    private boolean touchInlineEdits(MotionEvent event) {
++        int action = event.getActionMasked();
++        if (action != MotionEvent.ACTION_DOWN && !inlineTracking) return false;
++        float x = getEventX(event), y = getEventY(event);
++        boolean inside = inlineLayout != null && inlineOwner != null && currentMessageObject != null
++                && x >= inlineX && x < inlineX + inlineLayout.width && y >= inlineY && y < inlineY + inlineLayout.height;
++        if (action == MotionEvent.ACTION_DOWN) {
++            if (!inside || event.getPointerCount() != 1) return false;
++            inlineTracking = inlinePressed = true;
++            lastTouchX = x;
++            lastTouchY = y;
++            // 使用原生长按菜单和触感。长按成功后 BaseCell 会回传取消事件。
++            startCheckLongPress();
++            return true;
++        }
++        float dx = x - lastTouchX, dy = y - lastTouchY;
++        int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
++        if (!inside || event.getPointerCount() != 1 || dx * dx + dy * dy > slop * slop
++                || action != MotionEvent.ACTION_MOVE && action != MotionEvent.ACTION_UP) cancelInlinePress();
++        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
++            boolean open = inlinePressed && event.getEventTime() - event.getDownTime() < ViewConfiguration.getLongPressTimeout();
++            inlineTracking = false;
++            cancelInlinePress();
++            if (open) inlineOwner.open(currentMessageObject);
++        }
++        return true;
++    }
+
+     public int getAdditionalPaddingHeight() {
+         return additionalPaddingHeight;
+@@ -17705,6 +17822,7 @@
+             clipContent = true;
+         }
+         drawContent(canvas, false);
++        drawInlineEdits(canvas);
+
+         if (expiredStoryView != null && expiredStoryView.visible) {
+             expiredStoryView.draw(canvas, this);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+@@ -3444,6 +3444,7 @@
+
+     @Override
+     public void onFragmentDestroy() {
++        inlineEdits.pause();
+         mgGhost.destroy();
+         AndroidUtilities.cancelRunOnUIThread(addToChatsOfferEnd); // [NEWS-ADD-CHATS]
+         if (channelMembershipMenu != null) channelMembershipMenu.dismissImmediately();
+@@ -28136,6 +28137,7 @@
+     // inject path must read or mutate (the adapter is package-private, so the
+     // adapter operations are wrapped rather than exposed).
+     public final it.belloworld.mercurygram.ui.MgChatGhostController mgGhost = new it.belloworld.mercurygram.ui.MgChatGhostController(this);
++    private final InlineEdits inlineEdits = new InlineEdits(this);
+
+     public void mgProcessDeletedMessages(ArrayList<Integer> ids) {
+         // 只撤销 MgChatGhostController.inject 加入的行。原生删除最后一行时可能请求下一页。
+@@ -31820,6 +31822,12 @@
+     @Override
+     public void onResume() {
+         super.onResume();
++        if (chatListView != null) {
++            for (int i = 0; i < chatListView.getChildCount(); ++i) {
++                View child = chatListView.getChildAt(i);
++                if (child instanceof ChatMessageCell) ((ChatMessageCell) child).refreshInlineEdits();
++            }
++        }
+         if (loadIllgramFolds()) {
+             if (headerItem != null) {
+                 if (illgramFolds.active()) headerItem.showSubItem(IllgramFolds.MENU);
+@@ -32073,6 +32081,7 @@
+
+     @Override
+     public void onPause() {
++        inlineEdits.pause();
+         if (channelMembershipMenu != null) channelMembershipMenu.dismissImmediately();
+         org.telegram.messenger.FeedReports.pendingLink.left(); // a link cancelled here sends nothing later
+         super.onPause();
+@@ -41377,6 +41386,8 @@
+     }
+
+     private class ChatMessageCellDelegate implements ChatMessageCell.ChatMessageCellDelegate {
++        @Override public InlineEdits inlineEdits() { return inlineEdits; }
++
+         @Override
+         public boolean isReplyOrSelf() {
+             return UserObject.isReplyUser(currentUser) || UserObject.isUserSelf(currentUser);

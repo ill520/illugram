@@ -1,0 +1,578 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrShareActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrShareActivity.java
+index 34892736506aa6bc5b15f6e9f0175a1330df9da8..78713cd7bb34b97a43511e3200715395ff4abe01 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrShareActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrShareActivity.java
+@@ -43,6 +43,7 @@ import org.telegram.ui.ProfileActivity;
+ public class QrShareActivity extends BaseFragment {
+ 
+     private long userId, chatId;
++    private boolean ownCode;
+     private @Nullable OrientationController.Request portraitRequest;
+     private QrShareView view;
+     private QrShareServer server;
+@@ -65,7 +66,10 @@ public class QrShareActivity extends BaseFragment {
+     public static QrShareActivity self(int account) {
+         final Bundle args = new Bundle();
+         args.putLong("user_id", org.telegram.messenger.UserConfig.getInstance(account).getClientUserId());
+-        return new QrShareActivity(args);
++        QrShareActivity page = new QrShareActivity(args);
++        page.ownCode = true;
++        page.setCurrentAccount(account);
++        return page;
+     }
+ 
+     @Override
+@@ -77,6 +81,7 @@ public class QrShareActivity extends BaseFragment {
+         if (userId == 0 && chatId == 0) {
+             userId = getUserConfig().getClientUserId();
+         }
++        ownCode |= userId != 0 && userId == getUserConfig().getClientUserId();
+         return super.onFragmentCreate();
+     }
+ 
+@@ -87,19 +92,23 @@ public class QrShareActivity extends BaseFragment {
+ 
+     @Override
+     public View createView(Context context) {
++        // 槽位换人后，不能把原本的本人页重新解析成其他用户的公开码。
++        final boolean switched = ownCode && (userId == 0 || userId != getUserConfig().getClientUserId());
+         // the palette of the last time; a refreshed one is used from the next opening
+         final QrBackdrops backdrops = QrBackdrops.get(currentAccount);
+         Backdrops.apply(backdrops.getList());
+         final java.util.List<TLRPC.TL_shareThemeBackdropOption> shownPalette = backdrops.getList();
+         // a changed palette (or the first one ever) is applied at once
+-        backdrops.load(() -> {
++        if (!switched) backdrops.load(() -> {
+             final java.util.List<TLRPC.TL_shareThemeBackdropOption> list = backdrops.getList();
+             if (list == null || list == shownPalette || view == null || isFinished) return;
+             view.replacePalette(list);
+             if (server != null) server.onPaletteChanged();
+         });
+         lockPortrait();
+-        final QrShareServer.Link link = QrShareServer.resolveLink(currentAccount, userId, chatId);
++        final QrShareServer.Link link = switched
++                ? new QrShareServer.Link(null, "", false, false, true, userId, false)
++                : QrShareServer.resolveLink(currentAccount, userId, chatId);
+         frame = new FrameLayout(context);
+         view = new QrShareView(context, currentAccount, link.url, link.caption, link.captionIsUsername, new QrShareView.Delegate() {
+             @Override
+@@ -195,7 +204,21 @@ public class QrShareActivity extends BaseFragment {
+         }
+         fragmentView = frame;
+         if (server != null) server.release();
+-        server = new QrShareServer(currentAccount, view, link);
++        QrShareStatus status = new QrShareStatus(context, org.telegram.ui.ActionBar.Theme.isCurrentThemeDark());
++        status.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
++            if (view == null) return;
++            float top = view.statusCenterY() - v.getHeight() / 2f;
++            v.setY(Math.max(0, Math.min(top, view.getHeight() - v.getHeight())));
++        });
++        frame.addView(status, LayoutHelper.createFrame(278, LayoutHelper.WRAP_CONTENT, android.view.Gravity.CENTER));
++        if (switched) {
++            server = null;
++            view.setThemeEditable(false);
++            view.canShareCode = () -> false;
++            status.show(QrShareStatus.SWITCHED, null);
++            return frame;
++        }
++        server = new QrShareServer(currentAccount, view, link, status);
+         server.start();
+         return frame;
+     }
+@@ -466,6 +489,7 @@ public class QrShareActivity extends BaseFragment {
+     private static final long OPEN_MS = 860;
+     /** The open has finished: a later createView (the views rebuilt in place) shows the screen as it is. */
+     private boolean opened;
++    private int transitionGeneration;
+ 
+     /**
+      * The views are dropped to be rebuilt by createView (LaunchActivity does it after the passcode's unlock, and on a
+@@ -802,6 +826,14 @@ public class QrShareActivity extends BaseFragment {
+         if (!tabsStyled) styleEmojiTabs(); // once the grid has its first cells
+     }
+ 
++    @Override
++    public void onBecomeFullyVisible() {
++        super.onBecomeFullyVisible();
++        // 关闭系统动画或重建时，不能让第一帧的透明状态一直留在前台。
++        opened = true;
++        if (view != null) view.setReveal(1f);
++    }
++
+     @Override
+     public void onTransitionAnimationEnd(boolean isOpen, boolean backward) {
+         super.onTransitionAnimationEnd(isOpen, backward);
+@@ -822,10 +854,15 @@ public class QrShareActivity extends BaseFragment {
+         // tablets: the screen is not full-screen there (a dialog-like layer), the slide-up looks abrupt; the default
+         // transition instead
+         if (view == null || AndroidUtilities.isTablet()) return null;
+-        view.setRevealOpening(isOpen);
+-        view.setReveal(isOpen ? 0f : 1f);
++        // 页面重建时，上次关闭的最后一帧仍可能到达。只更新发起动画的画布。
++        final QrShareView target = view;
++        final int generation = ++transitionGeneration;
++        target.setRevealOpening(isOpen);
++        target.setReveal(isOpen ? 0f : 1f);
+         final android.animation.ValueAnimator va = android.animation.ValueAnimator.ofFloat(isOpen ? 0f : 1f, isOpen ? 1f : 0f);
+-        va.addUpdateListener(a -> view.setReveal((float) a.getAnimatedValue()));
++        va.addUpdateListener(a -> {
++            if (view == target && generation == transitionGeneration) target.setReveal((float) a.getAnimatedValue());
++        });
+         final android.animation.AnimatorSet set = new android.animation.AnimatorSet();
+         set.playTogether(va);
+         set.setDuration(isOpen ? OPEN_MS : 200); // open: the spring settles by ~0.6 s; close: 200 ms ease-in
+@@ -833,12 +870,18 @@ public class QrShareActivity extends BaseFragment {
+         set.addListener(new android.animation.AnimatorListenerAdapter() {
+             @Override
+             public void onAnimationEnd(android.animation.Animator animation) {
+-                unlockTransition();
+-                view.setReveal(isOpen ? 1f : 0f);
++                if (generation == transitionGeneration) {
++                    unlockTransition();
++                    if (view == target) target.setReveal(isOpen ? 1f : 0f);
++                }
+                 callback.run();
+             }
+         });
+         org.telegram.messenger.AndroidUtilities.runOnUIThread(() -> {
++            if (view != target || generation != transitionGeneration) {
++                callback.run();
++                return;
++            }
+             lockTransition();
+             set.start();
+         });
+@@ -1149,6 +1192,7 @@ public class QrShareActivity extends BaseFragment {
+     @Override
+     public void onFragmentDestroy() {
+         super.onFragmentDestroy();
++        transitionGeneration++;
+         unlockTransition(); // a transition cut short
+         unlockPortrait();
+         if (frame != null) frame.removeCallbacks(preloadEmojiRunnable);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrShareServer.java b/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrShareServer.java
+index 5d422cd9d32a17bdd5bdd035a603938e09fc5861..775b2294090501d857ad6eeb6a925fe4d857cb45 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrShareServer.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrShareServer.java
+@@ -45,7 +45,6 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
+     private static final long TEMPORARY_CODE_ROTATION = 30_000;     // the server changes the code every 30 seconds
+     private static final int TEMPORARY_CODE_MARGIN = 5;              // s, a code is replaced this long before it expires
+     private static final long THEME_SAVE_DELAY = 700;                // emoji are often picked in a row
+-    private static final long CONTACT_TOKEN_RETRY = 5_000;           // a failed contact token is asked for again
+     // shared with the previous QR screen, so the state carries over
+     private static final String PREF_NO_PAID_PERMANENT = "qrNoPaidPermanent";
+     private static final String PREF_NO_PAID_TOKEN = "qrNoPaidToken";
+@@ -79,6 +78,7 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
+     private final int account;
+     private final QrShareView view;
+     private final Link link;
++    private final QrShareStatus status;
+ 
+     private int mode = QrShareView.FEE_PAID;
+     /** The free mode of the last time is restored once, when the fee is first known (the settings may come later). */
+@@ -125,8 +125,8 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
+         if (!self) {
+             return new Link(prefix, name, false, false, false, userId, false);
+         }
+-        final TLRPC.TL_exportedContactToken cached = controller.getCachedContactToken();
+-        return new Link(validContact(cached) ? cached.url : null, name, false, true, true, userId, true);
++        // 旧的共享缓存既没有标记登录身份，拒收后也可能一直返回同一条链接。
++        return new Link(null, name, false, true, true, userId, true);
+     }
+ 
+     private static boolean validContact(TLRPC.TL_exportedContactToken token) {
+@@ -135,16 +135,44 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
+     }
+ 
+     private static boolean isContactLink(String url) {
+-        return url != null && url.matches("https://(?:t\\.me|telegram\\.me|telegram\\.dog)/contact/[A-Za-z0-9_-]+={0,2}");
++        if (url == null) return false;
++        try {
++            java.net.URI uri = new java.net.URI(url);
++            String authority = uri.getRawAuthority();
++            String path = uri.getRawPath();
++            return "https".equalsIgnoreCase(uri.getScheme())
++                    && ("t.me".equalsIgnoreCase(authority) || "telegram.me".equalsIgnoreCase(authority)
++                        || "telegram.dog".equalsIgnoreCase(authority))
++                    && uri.getRawQuery() == null && uri.getRawFragment() == null
++                    && path != null && path.startsWith("/contact/") && path.length() > 9
++                    && path.indexOf('/', 9) < 0 && !"/contact/.".equals(uri.getPath())
++                    && !"/contact/..".equals(uri.getPath());
++        } catch (java.net.URISyntaxException invalid) {
++            return false;
++        }
+     }
+ 
+-    QrShareServer(int account, QrShareView view, Link link) {
++    QrShareServer(int account, QrShareView view, Link link, QrShareStatus status) {
+         this.account = account;
+         this.view = view;
+         this.link = link;
++        this.status = status;
+     }
+ 
+     void start() {
++        view.canShareCode = () -> !released && isOwner();
++        view.onCodeBuilt = success -> {
++            if (released) return;
++            if (!isOwner()) {
++                view.clearOwnerCodes();
++                status.show(QrShareStatus.SWITCHED, null);
++                return;
++            }
++            status.show(success ? QrShareStatus.READY : QrShareStatus.BUILD_ERROR, this::retryCode);
++        };
++        if (!link.contactToken && view.getCurrentLink() == null) {
++            status.show(QrShareStatus.BUILD_ERROR, this::retryCode);
++        }
+         view.setTimerOnly(link.contactToken);
+         view.setTemporaryLink(link.contactToken);
+         final LocalTheme local = localThemes(account).get(link.peerId);
+@@ -166,13 +194,7 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
+         }
+         NotificationCenter.getInstance(account).addWeakObserver(this, NotificationCenter.privacyRulesUpdated);
+         if (link.contactToken) {
+-            contactToken = MessagesController.getInstance(account).getCachedContactToken();
+-            if (!validContact(contactToken)) {
+-                contactToken = null;
+-                requestContactToken();
+-            } else {
+-                view.setLinkExpires(contactToken.expires);
+-            }
++            requestContactToken();
+         }
+         updateFee();
+         loadTheme();
+@@ -181,6 +203,9 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
+ 
+     void release() {
+         released = true;
++        view.canShareCode = () -> false;
++        view.onCodeBuilt = null;
++        cancelContact();
+         NotificationCenter.getInstance(account).removeObserver(this, NotificationCenter.privacyRulesUpdated);
+         NotificationCenter.getInstance(account).removeObserver(this, NotificationCenter.userInfoDidLoad);
+         NotificationCenter.getInstance(account).removeObserver(this, NotificationCenter.chatInfoDidLoad);
+@@ -248,34 +273,98 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
+ 
+     /* Ticks: the temporary codes and the contact token */
+ 
++    private int contactRequestId;
++    private int contactGeneration;
++
++    private boolean isOwner() {
++        return !link.self || (link.peerId != 0 && account == UserConfig.selectedAccount
++                && link.peerId == UserConfig.getInstance(account).getClientUserId());
++    }
++
++    private void cancelContact() {
++        contactGeneration++;
++        int id = contactRequestId;
++        contactRequestId = 0;
++        if (id != 0) ConnectionsManager.getInstance(account).cancelRequest(id, true);
++    }
++
++    private void retryCode() {
++        if (released || !isOwner()) return;
++        if (link.contactToken) {
++            requestContactToken();
++        } else {
++            status.show(QrShareStatus.LOADING, null);
++            view.setLinks(link.url, link.caption, link.captionIsUsername);
++        }
++    }
++
+     private void tick() {
+         AndroidUtilities.cancelRunOnUIThread(tick);
+         if (released) {
+             return;
+         }
++        if (!isOwner()) {
++            cancelContact();
++            view.clearOwnerCodes();
++            status.show(QrShareStatus.SWITCHED, null);
++            return;
++        }
+         if (mode == QrShareView.FEE_TIMER && isTemporaryCodeDue()) {
+             requestToken(false, true);
+         }
+-        // the same clock as the cache of MessagesController
+-        if (link.contactToken && (contactToken == null || System.currentTimeMillis() / 1000 >= contactToken.expires)
+-            && SystemClock.elapsedRealtime() - contactTokenRequestTime >= CONTACT_TOKEN_RETRY) {
++        if (contactRequestId != 0 && SystemClock.elapsedRealtime() - contactTokenRequestTime >= 15_000) {
++            cancelContact();
++            status.show(QrShareStatus.ERROR, this::retryCode);
++        } else if (contactToken != null && System.currentTimeMillis() / 1000 >= contactToken.expires) {
+             requestContactToken();
+         }
+         AndroidUtilities.runOnUIThread(tick, 1000);
+     }
+ 
+     private void requestContactToken() {
++        if (released || contactRequestId != 0) return;
++        contactToken = null;
++        view.clearContactCode();
++        if (!isOwner()) {
++            view.clearOwnerCodes();
++            status.show(QrShareStatus.SWITCHED, null);
++            return;
++        }
++        ConnectionsManager manager = ConnectionsManager.getInstance(account);
++        if (manager.getConnectionState() == ConnectionsManager.ConnectionStateWaitingForNetwork) {
++            status.show(QrShareStatus.OFFLINE, this::retryCode);
++            return;
++        }
++        status.show(QrShareStatus.LOADING, null);
+         contactTokenRequestTime = SystemClock.elapsedRealtime();
+-        MessagesController.getInstance(account).requestContactToken(token -> {
+-            if (released || !validContact(token)) {
+-                return;
+-            }
+-            contactToken = token;
+-            // the next one is asked for as soon as this one expires
+-            contactTokenRequestTime = 0;
+-            view.setLinks(token.url, link.caption, false);
+-            view.setLinkExpires(token.expires);
+-        });
++        final int attempt = ++contactGeneration;
++        // 页面自己持有请求，超时或关闭后不再接收这轮结果。不在日志中写入返回内容。
++        contactRequestId = manager.sendRequest(new TLRPC.TL_contacts_exportContactToken(),
++                (res, error) -> AndroidUtilities.runOnUIThread(() -> {
++                    if (released || attempt != contactGeneration) return;
++                    contactGeneration++;
++                    contactRequestId = 0;
++                    if (!isOwner()) {
++                        view.clearOwnerCodes();
++                        status.show(QrShareStatus.SWITCHED, null);
++                    } else if (error != null || !(res instanceof TLRPC.TL_exportedContactToken)) {
++                        status.show(QrShareStatus.ERROR, this::retryCode);
++                    } else {
++                        TLRPC.TL_exportedContactToken token = (TLRPC.TL_exportedContactToken) res;
++                        if (!validContact(token)) {
++                            status.show(token.expires <= System.currentTimeMillis() / 1000
++                                    ? QrShareStatus.EXPIRED : QrShareStatus.INVALID, this::retryCode);
++                            return;
++                        }
++                        contactToken = token;
++                        view.setLinkExpires(token.expires);
++                        view.setLinks(token.url, link.caption, false);
++                    }
++                }));
++        if (contactRequestId == 0) {
++            contactGeneration++;
++            status.show(QrShareStatus.ERROR, this::retryCode);
++        }
+     }
+ 
+     /* Fee */
+@@ -337,7 +426,7 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
+         req.temporary = temporary;
+         final int[] requestId = new int[1];
+         requestId[0] = tokenRequestId = ConnectionsManager.getInstance(account).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
+-            if (tokenRequestId != requestId[0] || released) {
++            if (tokenRequestId != requestId[0] || released || !isOwner()) {
+                 return;
+             }
+             tokenRequestId = 0;
+@@ -396,7 +485,15 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
+         }
+         if (url == null) return null;
+         int query = url.indexOf("?free=");
+-        if (query < 0 || !url.substring(query + 6).matches("[A-Za-z0-9_-]+={0,2}")) return null;
++        if (query < 0 || url.length() == query + 6) return null;
++        try {
++            java.net.URI uri = new java.net.URI(url);
++            String value = url.substring(query + 6);
++            if (uri.getRawFragment() != null || !("free=" + value).equals(uri.getRawQuery())
++                    || value.indexOf('&') >= 0 || value.indexOf('?') >= 0 || value.indexOf('/') >= 0) return null;
++        } catch (java.net.URISyntaxException invalid) {
++            return null;
++        }
+         String base = url.substring(0, query);
+         return (link.contactToken ? isContactLink(base) : base.equals(link.url)) ? url : null;
+     }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrShareStatus.java b/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrShareStatus.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..15aada44bffacf5dbeb86b117e155de13ee446e6
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrShareStatus.java
+@@ -0,0 +1,84 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++package org.telegram.ui.QrShare;
++
++import static org.fluxgram.ui.UiText.pick;
++
++import android.content.Context;
++import android.graphics.Typeface;
++import android.graphics.drawable.GradientDrawable;
++import android.view.Gravity;
++import android.widget.Button;
++import android.widget.LinearLayout;
++import android.widget.TextView;
++
++/** 状态和重试按钮独立于二维码画布，生成失败时仍可操作。 */
++final class QrShareStatus extends LinearLayout {
++    static final int READY = 0, LOADING = 1, OFFLINE = 2, ERROR = 3, INVALID = 4,
++            SWITCHED = 5, EXPIRED = 6, BUILD_ERROR = 7;
++    private final TextView title, detail;
++    private final Button retry;
++
++    QrShareStatus(Context context, boolean dark) {
++        super(context);
++        setOrientation(VERTICAL);
++        setGravity(Gravity.CENTER);
++        setClickable(true);
++        setPadding(dp(18), dp(20), dp(18), dp(16));
++        setBackground(round(dark ? 0xff202b36 : 0xffffffff, 20));
++        setElevation(dp(4));
++        setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
++        title = new TextView(context);
++        title.setTextSize(17);
++        title.setGravity(Gravity.CENTER);
++        title.setTypeface(Typeface.DEFAULT_BOLD);
++        title.setTextColor(dark ? 0xfff4f7fb : 0xff172433);
++        addView(title);
++        detail = new TextView(context);
++        detail.setTextSize(14);
++        detail.setTextColor(dark ? 0xffc0cbd6 : 0xff536475);
++        detail.setGravity(Gravity.CENTER);
++        detail.setPadding(0, dp(8), 0, dp(14));
++        addView(detail);
++        retry = new Button(context);
++        retry.setAllCaps(false);
++        retry.setText(pick("重试", "Retry"));
++        retry.setTextColor(0xffffffff);
++        retry.setBackground(round(0xff146eb5, 14));
++        addView(retry, new LayoutParams(LayoutParams.MATCH_PARENT, dp(48)));
++        setVisibility(GONE);
++    }
++
++    private int dp(int value) {
++        return Math.round(value * getResources().getDisplayMetrics().density);
++    }
++
++    private GradientDrawable round(int color, int radius) {
++        GradientDrawable bg = new GradientDrawable();
++        bg.setColor(color);
++        bg.setCornerRadius(dp(radius));
++        return bg;
++    }
++
++    void show(int state, Runnable action) {
++        retry.setOnClickListener(action == null ? null : v -> action.run());
++        retry.setVisibility(action == null ? GONE : VISIBLE);
++        if (state == READY) {
++            setVisibility(GONE);
++            return;
++        }
++        String text;
++        switch (state) {
++            case LOADING: text = pick("正在生成二维码", "Generating QR code"); break;
++            case OFFLINE: text = pick("网络已断开，请联网后重试", "You’re offline. Reconnect and try again."); break;
++            case EXPIRED: text = pick("临时链接已过期", "The temporary link has expired."); break;
++            case INVALID: text = pick("收到的二维码链接无效", "The QR link is invalid."); break;
++            case SWITCHED: text = pick("账号已切换，请重新打开二维码", "Account changed. Reopen the QR code."); break;
++            case BUILD_ERROR: text = pick("二维码图片生成失败", "Couldn’t draw the QR code."); break;
++            default: text = pick("暂时无法获取链接，请检查网络后重试", "Couldn’t get a link. Check your connection and try again.");
++        }
++        title.setText(text);
++        detail.setVisibility(action == null || state == BUILD_ERROR ? GONE : VISIBLE);
++        detail.setText(pick("也可以在个人资料里设置公开用户名，使用长期有效的二维码。", "Set a public username in your profile for a QR code that doesn’t expire."));
++        setVisibility(VISIBLE);
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrShareView.java b/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrShareView.java
+index 50bc0a5c64da4cb6a471dff35ba1fda1ded8be32..2949984287957a821a060fdf669601f87debe20c 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrShareView.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrShareView.java
+@@ -490,12 +490,15 @@ public class QrShareView extends View {
+             nameLayout = null;
+             nameLayoutWidth = 0;
+         }
+-        if (TextUtils.equals(this.baseLink, baseLink)) {
++        if (feeCode != null && TextUtils.equals(this.baseLink, baseLink)) {
+             return;
+         }
+         this.baseLink = baseLink;
++        int generation = ++buildGeneration;
+         buildCode(baseLink, code -> {
+-            if (!TextUtils.equals(this.baseLink, baseLink)) return;
++            if (generation != buildGeneration || !TextUtils.equals(this.baseLink, baseLink)) return;
++            if (onCodeBuilt != null) onCodeBuilt.run(code != null);
++            if (code == null || generation != buildGeneration) return;
+             final boolean first = feeCode == null;
+             feeCode = code;
+             if (free) return;
+@@ -508,6 +511,24 @@ public class QrShareView extends View {
+         });
+     }
+ 
++    Utilities.Callback<Boolean> onCodeBuilt;
++    Utilities.Callback0Return<Boolean> canShareCode;
++    private int buildGeneration;
++
++    void clearOwnerCodes() {
++        setFreeLink(null);
++        clearContactCode();
++    }
++
++    void clearContactCode() {
++        buildGeneration++;
++        baseLink = null;
++        feeCode = null;
++        setLinkExpires(0);
++        if (!free || freeCode == null) qr.set(null);
++        invalidate();
++    }
++
+     /** The link of the free code from the server: the code appears as soon as it is built, while the chip is free. */
+     public void setFreeLink(String link) {
+         if (TextUtils.equals(freeLink, link)) return;
+@@ -518,6 +539,11 @@ public class QrShareView extends View {
+         }
+         buildCode(link, code -> {
+             if (!TextUtils.equals(freeLink, link)) return;
++            if (code == null) {
++                setFreeLink(null);
++                cancelFree("INVALID_QR_LINK");
++                return;
++            }
+             freeCode = code;
+             if (free && timerOn && timerWaiting) {
+                 // the minute starts with the code on the screen
+@@ -538,6 +564,9 @@ public class QrShareView extends View {
+ 
+     /** The link the code on the screen leads to, null while there is no code yet. */
+     public String getCurrentLink() {
++        // 分享和保存可能先于下一次定时刷新。
++        if (canShareCode != null && !canShareCode.run()) return null;
++        if (linkExpires != 0 && linkExpires <= System.currentTimeMillis() / 1000 && !free) return null;
+         return free && freeLink != null && freeCode != null ? freeLink : feeCode != null ? baseLink : null;
+     }
+ 
+@@ -1667,6 +1696,7 @@ public class QrShareView extends View {
+             return;
+         } // on open: only the reveal, never the swap dust
+         postDelayed(() -> {
++            if (code != (free && freeCode != null ? freeCode : feeCode)) return;
+             if (qr.inIntro()) {
+                 qr.replaceSilently(code);
+                 invalidate();
+@@ -2055,6 +2085,8 @@ public class QrShareView extends View {
+         return lerp(rest, open, sheet);
+     }
+ 
++    float statusCenterY() {return cardTop() + cardH() / 2f;}
++
+     private float chipCY() {return cardTop() + cardH() + dp(24);}
+ 
+     private float barCY() {return getHeight() - insetBottom - dp(40);}
+@@ -7145,6 +7177,8 @@ public class QrShareView extends View {
+     }
+ 
+     public void release() {
++        buildGeneration++;
++        onCodeBuilt = null;
+         logo.recycle(false);
+         if (logoOptimal != null) {
+             logoOptimal.recycle();

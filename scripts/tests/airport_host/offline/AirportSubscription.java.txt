@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+package org.telegram.tgnet;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import org.telegram.ui.AirportHostTest;
+public final class AirportSubscription {
+    public static final class Result {
+        public final byte[] body = AirportHostTest.next.getBytes(StandardCharsets.UTF_8);
+        public final String userInfo = AirportHostTest.userInfo;
+    }
+    public static Result fetch(String address) throws IOException {
+        if (!"https://pool.invalid/fake-link".equals(address)) throw new IOException();
+        AirportHostTest.fetches++;
+        Result result = new Result();
+        if (AirportHostTest.onFetch != null) AirportHostTest.onFetch.run();
+        return result;
+    }
+}

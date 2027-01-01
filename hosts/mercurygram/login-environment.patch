@@ -1,0 +1,397 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java b/TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java
+index 6d3ee8a..c03ca40 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java
+@@ -155,20 +155,18 @@ public class UserConfig extends BaseController {
+     }
+
+     public synchronized void releaseLoginSlot() {
++        // 仅最后一个未完成登录的窗口释放本次选择。清理时槽位仍被占用。
++        if (loginScreenCount == 1 && !isClientActivated()) {
++            org.telegram.ui.AccountProxyActivity.cancelProfile(currentAccount);
++        }
+         if (loginScreenCount > 0) loginScreenCount--;
+     }
+
+     public static int nextLoginAccount(boolean reverse) {
+-        // 保持原有低位顺序，跳过正在登录的窗口，空位用尽后再增长。
+-        for (int i = 0; i < Integer.MAX_VALUE; i++) {
+-            int slot = reverse && i < MAX_ACCOUNT_DEFAULT_COUNT ? MAX_ACCOUNT_DEFAULT_COUNT - 1 - i : i;
+-            UserConfig config = getInstance(slot);
+-            if (!config.isClientActivated() && config.loginScreenCount == 0) {
+-                includeSlot(slot);
+-                return slot;
+-            }
+-        }
+-        return -1;
++        int slot = org.fluxgram.core.LoginPolicy.nextSlot(reverse,
++                i -> getInstance(i).isClientActivated(), i -> getInstance(i).loginScreenCount > 0);
++        if (slot >= 0) includeSlot(slot);
++        return slot;
+     }
+
+     public int getNewMessageId() {
+diff --git a/TMessagesProj/src/main/java/org/telegram/tgnet/AccountRoute.java b/TMessagesProj/src/main/java/org/telegram/tgnet/AccountRoute.java
+index 4563081..18c708c 100644
+--- a/TMessagesProj/src/main/java/org/telegram/tgnet/AccountRoute.java
++++ b/TMessagesProj/src/main/java/org/telegram/tgnet/AccountRoute.java
+@@ -2,6 +2,7 @@
+ package org.telegram.tgnet;
+
+ import android.content.SharedPreferences;
++import org.fluxgram.core.LoginPolicy;
+ import java.io.IOException;
+ import java.net.InetSocketAddress;
+ import java.net.Proxy;
+@@ -124,12 +125,26 @@ public final class AccountRoute {
+                 p.getUser(), p.getPassword(), p.getSecret());
+     }
+
++    public static LoginPolicy.Choice mode(String key) {
++        if (FOLLOW.equals(key)) return LoginPolicy.Choice.FOLLOW;
++        return DIRECT.equals(key) ? LoginPolicy.Choice.DIRECT : LoginPolicy.Choice.PINNED;
++    }
++
++    public static LoginPolicy.Route preview(LoginPolicy.Environment env, boolean pinnedValid) {
++        boolean enabled = globalEnabled();
++        return env.route(SharedConfig.mg_useTor, enabled,
++                enabled && ProxySettings.fromSharedPreferences(prefs()).isValid(), pinnedValid);
++    }
++
+     public static synchronized boolean applyOverride(int slot) {
+-        if (SharedConfig.mg_useTor) return false;
+         String key = choice(slot);
+-        if (FOLLOW.equals(key)) return false;
+-        if (DIRECT.equals(key)) ConnectionsManager.native_setProxySettings(slot, "", 1080, "", "", "");
+-        else write(slot, lookup(key));
++        LoginPolicy.Choice choice = mode(key);
++        if (choice == LoginPolicy.Choice.FOLLOW || SharedConfig.mg_useTor) return false;
++        ProxySettings proxy = choice == LoginPolicy.Choice.PINNED ? lookup(key) : null;
++        LoginPolicy.Route route = LoginPolicy.environment(true, choice, false).route(false, false, false, proxy != null);
++        if (route == LoginPolicy.Route.DIRECT) ConnectionsManager.native_setProxySettings(slot, "", 1080, "", "", "");
++        else if (route == LoginPolicy.Route.PINNED) write(slot, proxy);
++        else block(slot);
+         return true;
+     }
+
+@@ -150,12 +165,13 @@ public final class AccountRoute {
+         SharedPreferences preferences = prefs();
+         ProxySettings p = ProxySettings.fromSharedPreferences(preferences);
+         boolean enabled = preferences.getBoolean("proxy_enabled", false);
+-        if (SharedConfig.mg_useTor && it.belloworld.mercurygram.tor.MgTorClient.blocksProxyWrite(
++        LoginPolicy.Route route = LoginPolicy.start().route(SharedConfig.mg_useTor, enabled, p.isValid(), false);
++        if (route == LoginPolicy.Route.TOR && it.belloworld.mercurygram.tor.MgTorClient.blocksProxyWrite(
+                 enabled, p.getAddress(), p.getPort())) {
+             block(slot);
+-        } else if (!enabled && !SharedConfig.mg_useTor) {
++        } else if (route == LoginPolicy.Route.DIRECT) {
+             ConnectionsManager.native_setProxySettings(slot, "", 1080, "", "", "");
+-        } else if (!p.isValid()) {
++        } else if (route == LoginPolicy.Route.WAIT || !p.isValid()) {
+             block(slot);
+         } else if (p.getType() == ProxySettings.Type.WEB) {
+             int port = WebProxyTransport.start(p.getAddress(), p.getSecret());
+diff --git a/TMessagesProj/src/main/java/org/telegram/tgnet/DevicePrivacy.java b/TMessagesProj/src/main/java/org/telegram/tgnet/DevicePrivacy.java
+index 4597f69..786d1e9 100644
+--- a/TMessagesProj/src/main/java/org/telegram/tgnet/DevicePrivacy.java
++++ b/TMessagesProj/src/main/java/org/telegram/tgnet/DevicePrivacy.java
+@@ -2,6 +2,8 @@
+ package org.telegram.tgnet;
+
+ import android.util.AtomicFile;
++import org.fluxgram.core.DevicePolicy;
++import java.util.IdentityHashMap;
+
+ import org.telegram.messenger.ApplicationLoader;
+ import org.telegram.messenger.UserConfig;
+@@ -52,7 +54,11 @@ public final class DevicePrivacy {
+         if (store == null) {
+             try {
+                 File dir = ApplicationLoader.applicationContext.getNoBackupFilesDir();
+-                if (dir != null) store = new Store(new File(dir, "illgram-profiles-v1"), new SecureRandom());
++                if (dir != null) {
++                    Store candidate = new Store(new File(dir, "illgram-profiles-v1"), new SecureRandom());
++                    // 读取失败时保留原文件，下次选择或取消登录时重新读取。
++                    if (candidate.readable) store = candidate;
++                }
+             } catch (RuntimeException unavailable) {
+                 return null;
+             }
+@@ -106,80 +112,49 @@ public final class DevicePrivacy {
+     }
+
+     static final class Store {
+-        private final Profile[] profiles = new Profile[MODELS.length * 3];
+         private final Properties keys = new Properties();
+         private final AtomicFile file;
+-        private final SecureRandom random;
+-        private boolean pendingClear;
++        private final boolean readable;
++        private final DevicePolicy policy;
++        // 保留宿主用引用比较初始化前后资料的约定，同一组机型只包装一次。
++        private final IdentityHashMap<DevicePolicy.Profile, Profile> profiles = new IdentityHashMap<>();
+
+         Store(File path, SecureRandom random) {
+-            this.random = random;
+             file = new AtomicFile(path);
++            Properties loaded = keys;
+             try (FileInputStream input = file.openRead()) {
+                 keys.load(input);
+             } catch (FileNotFoundException firstRun) {
+-                // 老账号和新槽位均默认通用值，无需迁移或改写任何账号配置。
++                if (path.exists()) loaded = null;
+             } catch (IOException | RuntimeException invalid) {
+-                keys.clear();
+-            }
+-        }
+-
+-        private int index(String key) {
+-            try {
+-                int id = Integer.parseInt(keys.getProperty(key, "-1"));
+-                return id >= 0 && id < profiles.length ? id : -1;
+-            } catch (NumberFormatException invalid) {
+-                return -1;
++                loaded = null;
+             }
++            readable = loaded != null;
++            policy = new DevicePolicy(loaded, MODELS, new String[]{"SDK 33", "SDK 34", "SDK 35"},
++                    GENERIC.model, GENERIC.system, random, this::save);
+         }
+
+         synchronized boolean enabled(int slot) {
+-            return index(Integer.toString(slot)) >= 0;
++            return policy.enabled(slot);
+         }
+
+         synchronized Profile get(int slot) {
+-            int id = index(Integer.toString(slot));
+-            if (id < 0) return GENERIC;
+-            if (profiles[id] == null) profiles[id] = new Profile(MODELS[id / 3], "SDK " + (33 + id % 3));
+-            return profiles[id];
++            DevicePolicy.Profile value = policy.get(slot);
++            if (!policy.enabled(slot)) return GENERIC;
++            Profile profile = profiles.get(value);
++            if (profile == null) {
++                profile = new Profile(value.model, value.system);
++                profiles.put(value, profile);
++            }
++            return profile;
+         }
+
+         synchronized boolean choose(int slot, boolean enabled) {
+-            if (!enabled) return clear(slot, false);
+-            if (enabled(slot)) return true;
+-            int last = index("last." + slot);
+-            boolean[] used = new boolean[profiles.length];
+-            for (String key : keys.stringPropertyNames()) {
+-                if (key.startsWith("last.")) continue;
+-                int id = index(key);
+-                if (id >= 0) used[id] = true;
+-            }
+-            ArrayList<Integer> available = new ArrayList<>();
+-            // 若未来槽位多于表内组合，允许独立抽中相同组合，仍排除本槽上次的机型。
+-            for (int pass = 0; pass < 2 && available.isEmpty(); pass++) {
+-                for (int i = 0; i < profiles.length; i++) {
+-                    if ((pass == 1 || !used[i]) && (last < 0 || i / 3 != last / 3)) available.add(i);
+-                }
+-            }
+-            String key = Integer.toString(slot);
+-            try {
+-                keys.setProperty(key, Integer.toString(available.get(random.nextInt(available.size()))));
+-            } catch (RuntimeException unavailable) {
+-                return false;
+-            }
+-            if (save()) return true;
+-            keys.remove(key);
+-            return false;
++            return policy.choose(slot, enabled);
+         }
+
+         synchronized boolean clear(int slot, boolean logout) {
+-            String key = Integer.toString(slot);
+-            int id = index(key);
+-            if (keys.remove(key) == null && !pendingClear) return true;
+-            // 只保留上次已登录的表下标以避免重复。取消登录不保存本次候选。
+-            if (logout && id >= 0) keys.setProperty("last." + slot, Integer.toString(id));
+-            pendingClear = !save();
+-            return !pendingClear;
++            return policy.clear(slot, logout);
+         }
+
+         private boolean save() {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/AccountProxyActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/AccountProxyActivity.java
+index 7e72715..35a21f1 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/AccountProxyActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/AccountProxyActivity.java
+@@ -11,6 +11,8 @@ import org.telegram.messenger.ProxyRotationController;
+ import org.telegram.messenger.SharedConfig;
+ import org.telegram.messenger.UserConfig;
+ import org.telegram.tgnet.AccountRoute;
++import org.telegram.tgnet.DevicePrivacy;
++import org.fluxgram.core.LoginPolicy;
+ import org.telegram.ui.Components.UItem;
+ import org.telegram.ui.Components.UniversalAdapter;
+ import org.telegram.ui.Components.UniversalFragment;
+@@ -21,10 +23,15 @@ public final class AccountProxyActivity extends UniversalFragment {
+     private static final int FOLLOW = -1, DIRECT = -2, ADD = -3;
+     private final int slot;
+     private final boolean adding;
+-    private static final int ENVIRONMENT = -4, CONTINUE = -5;
++    private static final int ENVIRONMENT = -4, CONTINUE = -5, RANDOM_PHONE = -6;
+     private boolean opening;
+-    private boolean expanded;
+-    private String chosen = AccountRoute.FOLLOW;
++    private LoginPolicy.Environment environment = LoginPolicy.start();
++    private String pinnedKey;
++
++    private String chosen() {
++        if (environment.choice == LoginPolicy.Choice.PINNED) return pinnedKey;
++        return environment.choice == LoginPolicy.Choice.DIRECT ? AccountRoute.DIRECT : AccountRoute.FOLLOW;
++    }
+
+     public AccountProxyActivity(int target, boolean adding) {
+         slot = target;
+@@ -87,23 +94,24 @@ public final class AccountProxyActivity extends UniversalFragment {
+     @Override
+     protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
+         SharedConfig.loadProxyList();
+-        String key = adding ? chosen : AccountRoute.choice(slot);
++        String key = adding ? chosen() : AccountRoute.choice(slot);
+         if (adding) {
+-            items.add(UItem.asCheck(ENVIRONMENT, text("登录环境设置", "Login environment")).setChecked(expanded));
++            items.add(UItem.asCheck(ENVIRONMENT, text("登录环境设置", "Login environment")).setChecked(environment.enabled));
++            ProxySettings proxy = environment.choice == LoginPolicy.Choice.PINNED ? AccountRoute.lookup(key) : null;
+             String route;
+-            if (SharedConfig.mg_useTor) route = text("当前所有账号使用 Tor", "All accounts use Tor");
+-            else if (!expanded || AccountRoute.FOLLOW.equals(chosen)) {
+-                route = AccountRoute.globalEnabled() ? text("本次登录跟随全局代理", "Login uses the global proxy")
+-                        : text("本次登录将直连", "Login connects directly");
+-            } else if (AccountRoute.DIRECT.equals(chosen)) route = direct();
+-            else {
+-                ProxySettings proxy = AccountRoute.lookup(chosen);
+-                route = proxy == null ? text("代理缺失，请重新选择", "Choose another proxy") : address(proxy);
++            switch (AccountRoute.preview(environment, proxy != null)) {
++                case TOR: route = text("当前所有账号使用 Tor", "All accounts use Tor"); break;
++                case GLOBAL: route = text("本次登录跟随全局代理", "Login uses the global proxy"); break;
++                case DIRECT: route = text("本次登录将直连", "Login connects directly"); break;
++                case PINNED: route = address(proxy); break;
++                default: route = text("代理不可用，等待恢复或重新选择", "Proxy unavailable. Wait or choose another");
+             }
+             items.add(UItem.asShadow(route));
+             items.add(UItem.asButton(CONTINUE, text("继续登录", "Continue to login")).accent());
+-            if (!expanded) return;
+-            // 登录环境的第二项由手机信息工单接入，状态与代理互相独立。
++            if (!environment.enabled) return;
++            items.add(UItem.asCheck(RANDOM_PHONE, text("使用随机手机信息", "Use random phone information")).setChecked(environment.random));
++            items.add(UItem.asShadow(text("默认发送固定通用名称，开启后发送随机机型。两种方式都不发送真实型号或系统版本，也不能保证免除 Telegram 验证。",
++                    "By default we send a fixed generic name. Turn this on to send a random model. Neither option sends your real model or OS version. Telegram may still require verification.")));
+             items.add(UItem.asHeader(text("选择代理", "Choose proxy")));
+         }
+         if (SharedConfig.mg_useTor) {
+@@ -140,8 +148,29 @@ public final class AccountProxyActivity extends UniversalFragment {
+     protected void onClick(UItem item, View view, int position, float x, float y) {
+         if (opening) return;
+         if (adding && item.id == ENVIRONMENT) {
+-            expanded = !expanded;
+-            if (!expanded) chosen = AccountRoute.FOLLOW;
++            environment = LoginPolicy.environment(!environment.enabled, environment.choice, environment.random);
++            if (!environment.enabled) pinnedKey = null;
++            if (listView != null) listView.adapter.update(false);
++            return;
++        }
++        if (adding && item.id == CONTINUE) {
++            if (!prepareLogin()) return;
++            opening = true;
++            ImageLoader.getInstance().attachAccount(slot);
++            MediaController.getInstance().attachAccount(slot);
++            ProxyRotationController.attachAccount(slot);
++            it.belloworld.mercurygram.folders.MgFolderSync.attachAccount(slot);
++            if (!presentFragment(new LoginActivity(slot), true)) {
++                AccountRoute.cancel(slot);
++                cancelProfile(slot);
++                opening = false;
++                Toast.makeText(ApplicationLoader.applicationContext, text("无法打开登录页，请重试", "Could not open login. Try again"), Toast.LENGTH_LONG).show();
++            }
++            return;
++        }
++        if (adding && !environment.enabled) return;
++        if (adding && item.id == RANDOM_PHONE) {
++            environment = LoginPolicy.environment(true, environment.choice, !environment.random);
+             if (listView != null) listView.adapter.update(false);
+             return;
+         }
+@@ -150,8 +179,7 @@ public final class AccountProxyActivity extends UniversalFragment {
+             return;
+         }
+         String key;
+-        if (adding && item.id == CONTINUE) key = expanded ? chosen : AccountRoute.FOLLOW;
+-        else if (item.id == FOLLOW) key = AccountRoute.FOLLOW;
++        if (item.id == FOLLOW) key = AccountRoute.FOLLOW;
+         else if (item.id == DIRECT) key = AccountRoute.DIRECT;
+         else if (item.object instanceof ProxySettings && AccountRoute.usable((ProxySettings) item.object)) {
+             key = AccountRoute.id((ProxySettings) item.object);
+@@ -161,35 +189,44 @@ public final class AccountProxyActivity extends UniversalFragment {
+                 return;
+             }
+         } else return;
+-        if (adding && item.id != CONTINUE) {
+-            chosen = key;
++        if (adding) {
++            environment = LoginPolicy.environment(true, AccountRoute.mode(key), environment.random);
++            pinnedKey = environment.choice == LoginPolicy.Choice.PINNED ? key : null;
+             if (listView != null) listView.adapter.update(false);
+             return;
+         }
+-        if (!AccountRoute.FOLLOW.equals(key) && !AccountRoute.DIRECT.equals(key) && AccountRoute.lookup(key) == null) {
++        opening = true;
++        AccountRoute.select(slot, key, !UserConfig.getInstance(slot).isClientActivated());
++        finishFragment();
++    }
++
++    // 在任何可能创建目标连接的调用之前，先完成本次设备选择的写入和回读。
++    boolean prepareLogin() {
++        if (!adding || opening) return false;
++        String key = chosen();
++        if (environment.choice == LoginPolicy.Choice.PINNED && AccountRoute.lookup(key) == null) {
+             waiting();
+-            return;
++            return false;
+         }
+         UserConfig config = UserConfig.getInstance(slot);
+-        if (adding && (config.isClientActivated() || config.hasLoginScreen())) {
+-            Toast.makeText(getParentActivity(), text("账号位置已占用，请重新添加", "Slot in use. Start again"), Toast.LENGTH_LONG).show();
++        if (!LoginPolicy.available(config.isClientActivated(), config.hasLoginScreen())) {
++            Toast.makeText(ApplicationLoader.applicationContext, text("账号位置已占用，请重新添加", "Slot in use. Start again"), Toast.LENGTH_LONG).show();
+             finishFragment();
+-            return;
++            return false;
+         }
+-        opening = true;
+-        AccountRoute.select(slot, key, !config.isClientActivated());
+-        if (adding) {
+-            ImageLoader.getInstance().attachAccount(slot);
+-            MediaController.getInstance().attachAccount(slot);
+-            ProxyRotationController.attachAccount(slot);
+-            it.belloworld.mercurygram.folders.MgFolderSync.attachAccount(slot);
+-            if (!presentFragment(new LoginActivity(slot), true)) {
+-                AccountRoute.cancel(slot);
+-                opening = false;
+-            }
+-        } else {
+-            finishFragment();
++        if (!DevicePrivacy.setRandomBeforeLogin(slot, environment.random)) {
++            Toast.makeText(ApplicationLoader.applicationContext, text("无法保存手机信息设置，请检查存储空间后重试", "Could not save phone settings. Check storage and try again"), Toast.LENGTH_LONG).show();
++            return false;
++        }
++        AccountRoute.select(slot, key, true);
++        return true;
++    }
++
++    public static void cancelProfile(int slot) {
++        if (!DevicePrivacy.cancelLogin(slot) && !UserConfig.getInstance(slot).isClientActivated()
++                && !DevicePrivacy.cancelLogin(slot)) {
++            Toast.makeText(ApplicationLoader.applicationContext, text("未能清除手机信息设置，请检查存储空间后重新添加账号", "Could not clear phone settings. Check storage and add the account again"), Toast.LENGTH_LONG).show();
+         }
+     }
+
+     @Override

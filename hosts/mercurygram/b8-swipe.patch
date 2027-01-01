@@ -1,0 +1,61 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+@@ -5322,5 +5322,6 @@
+                     scrollByTouch = true;
+                 }
+-                if (pullingDownOffset != 0 && (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL)) {
++                if (pullingDownOffset != 0 && (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL)
++                        && !illgramCancelChannelPull()) {
+                     float progress = Math.min(1f, pullingDownOffset / AndroidUtilities.dp(110));
+                     if (e.getAction() == MotionEvent.ACTION_UP && progress == 1 && pullingDownDrawable != null && !pullingDownDrawable.emptyStub) {
+@@ -6891,5 +6892,6 @@
+                 }
+                 final boolean allowPullingDownScroll = !isInPollAddOptionMode() && !hasSelectedMessages();
+-                if (allowPullingDownScroll && dy > 0 && scrolled == 0 && (ChatObject.isChannel(currentChat) && !currentChat.megagroup || isTopic && !UserObject.isBotForum(currentUser)) && chatMode != MODE_SAVED && chatMode != MODE_WELCOME_MESSAGES && chatMode != MODE_SCHEDULED && chatListView.getScrollState() == RecyclerView.SCROLL_STATE_DRAGGING && !chatListView.isFastScrollAnimationRunning() && !chatListView.isMultiselect() && !isReport()) {
++                if (allowPullingDownScroll && dy > 0 && scrolled == 0 && (ChatObject.isChannel(currentChat) && !currentChat.megagroup || isTopic && !UserObject.isBotForum(currentUser)) && chatMode != MODE_SAVED && chatMode != MODE_WELCOME_MESSAGES && chatMode != MODE_SCHEDULED && chatListView.getScrollState() == RecyclerView.SCROLL_STATE_DRAGGING && !chatListView.isFastScrollAnimationRunning() && !chatListView.isMultiselect() && !isReport()
++                        && !illgramCancelChannelPull()) {
+                     if (pullingDownOffset == 0 && pullingDownDrawable != null) {
+                         if (nextChannels != null && !nextChannels.isEmpty()) {
+@@ -11885,6 +11887,33 @@
+     }
+
++    // illgram 2026-12-30. Adapted from NextAlone/Nagram, ChatActivity.java
++    // 1b847be656c35aec4c0d62387be7eeaa8b1c755d (GPL-2.0-or-later).
++    // Keep topic navigation intact. A release callback may still be pending after a setting change.
++    private boolean illgramCancelChannelPull() {
++        if (isTopic || !ChatObject.isChannel(currentChat) || currentChat.megagroup
++                || !org.telegram.ui.IllgramFeatures.on("swipe")) return false;
++        if (pullingDownBackAnimator != null) {
++            pullingDownBackAnimator.removeAllListeners();
++            pullingDownBackAnimator.cancel();
++            pullingDownBackAnimator = null;
++        }
++        if (pullingDownDrawable != null) {
++            pullingDownDrawable.reset();
++            pullingDownDrawable.onDetach();
++            pullingDownDrawable = null;
++        }
++        if (pullingDownOffset != 0 || animatorPullingDownContainerVisibility.getFloatValue() != 0) {
++            pullingDownOffset = 0;
++            animatorPullingDownContainerVisibility.setValue(false, false);
++            if (chatListView != null) {
++                chatListView.setOverScrollMode(View.OVER_SCROLL_ALWAYS);
++                chatListView.invalidate();
++            }
++        }
++        return true;
++    }
++
+     private void animateToNextChat() {
+-        if (pullingDownDrawable == null) {
++        if (pullingDownDrawable == null || illgramCancelChannelPull()) {
+             return;
+         }
+@@ -31682,5 +31711,5 @@
+         showGigagroupConvertAlert();
+
+-        if (pullingDownOffset != 0) {
++        if (pullingDownOffset != 0 && !illgramCancelChannelPull()) {
+             pullingDownOffset = 0;
+             chatListView.invalidate();

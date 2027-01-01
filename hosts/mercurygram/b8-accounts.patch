@@ -1,0 +1,1159 @@
+diff --git a/TMessagesProj/jni/tgnet/Defines.h b/TMessagesProj/jni/tgnet/Defines.h
+--- a/TMessagesProj/jni/tgnet/Defines.h
++++ b/TMessagesProj/jni/tgnet/Defines.h
+@@ -30,3 +30,3 @@
+ #define CONNECTION_BACKGROUND_KEEP_TIME 10000
+-#define MAX_ACCOUNT_COUNT 8
++#define MAX_ACCOUNT_COUNT 50
+ #define USE_DELEGATE_HOST_RESOLVE
+diff --git a/TMessagesProj/jni/tgnet/ConnectionsManager.cpp b/TMessagesProj/jni/tgnet/ConnectionsManager.cpp
+--- a/TMessagesProj/jni/tgnet/ConnectionsManager.cpp
++++ b/TMessagesProj/jni/tgnet/ConnectionsManager.cpp
+@@ -7,6 +7,8 @@
+  */
+
+ #include <cassert>
++#include <array>
++#include <utility>
+ #include <cstdlib>
+ #include <sys/eventfd.h>
+ #include <unistd.h>
+@@ -137,34 +139,26 @@
+     pthread_mutex_destroy(&mutex);
+ }
+
++// illgram: keep the original zero-initialized, thread-safe local statics.
++// Each slot acquires its event descriptors and network buffer on first use.
++template <size_t Slot>
++static ConnectionsManager &accountManager() {
++    static ConnectionsManager manager(Slot);
++    return manager;
++}
++
++template <size_t... Slots>
++static ConnectionsManager &accountManagerAt(int32_t slot, std::index_sequence<Slots...>) {
++    static constexpr auto getters = std::array{&accountManager<Slots>...};
++    return getters[slot]();
++}
++
+ ConnectionsManager& ConnectionsManager::getInstance(int32_t instanceNum) {
+-    switch (instanceNum) {
+-        case 0:
+-            static ConnectionsManager instance0(0);
+-            return instance0;
+-        case 1:
+-            static ConnectionsManager instance1(1);
+-            return instance1;
+-        case 2:
+-            static ConnectionsManager instance2(2);
+-            return instance2;
+-        case 3:
+-            static ConnectionsManager instance3(3);
+-            return instance3;
+-        case 4:
+-            static ConnectionsManager instance4(4);
+-            return instance4;
+-        case 5:
+-            static ConnectionsManager instance5(5);
+-            return instance5;
+-        case 6:
+-            static ConnectionsManager instance6(6);
+-            return instance6;
+-        case 7:
+-        default:
+-            static ConnectionsManager instance7(7);
+-            return instance7;
+-    }
++    // JNI only accepts real account slots. Never alias an invalid ID to a live account.
++    if (instanceNum < 0 || instanceNum >= MAX_ACCOUNT_COUNT) {
++        std::abort();
++    }
++    return accountManagerAt(instanceNum, std::make_index_sequence<MAX_ACCOUNT_COUNT>{});
+ }
+
+ int ConnectionsManager::callEvents(int64_t now) {
+diff --git a/TMessagesProj/jni/TgNetWrapper.cpp b/TMessagesProj/jni/TgNetWrapper.cpp
+--- a/TMessagesProj/jni/TgNetWrapper.cpp
++++ b/TMessagesProj/jni/TgNetWrapper.cpp
+@@ -81,3 +81,15 @@
+
++// Reject invalid Java input before allocating buffers, retaining references or looking up a manager.
++static bool checkAccountSlot(JNIEnv *env, jint slot) {
++    if (slot >= 0 && slot < MAX_ACCOUNT_COUNT) return true;
++    jclass error = env->FindClass("java/lang/IllegalArgumentException");
++    if (error != nullptr) {
++        env->ThrowNew(error, "Account slot outside the supported range");
++        env->DeleteLocalRef(error);
++    }
++    return false;
++}
++
+ jlong getCurrentTimeMillis(JNIEnv *env, jclass c, jint instanceNum) {
++    if (!checkAccountSlot(env, instanceNum)) return 0;
+     return ConnectionsManager::getInstance(instanceNum).getCurrentTimeMillis() + ((jlong) ConnectionsManager::getInstance(instanceNum).getTimeDifference()) * 1000;
+@@ -86,2 +98,3 @@
+ jint getCurrentTime(JNIEnv *env, jclass c, jint instanceNum) {
++    if (!checkAccountSlot(env, instanceNum)) return 0;
+     return ConnectionsManager::getInstance(instanceNum).getCurrentTime();
+@@ -90,2 +103,3 @@
+ jint getCurrentPingTime(JNIEnv *env, jclass c, jint instanceNum) {
++    if (!checkAccountSlot(env, instanceNum)) return 0;
+     return ConnectionsManager::getInstance(instanceNum).getCurrentPingTime();
+@@ -94,2 +108,3 @@
+ jint getCurrentDatacenterId(JNIEnv *env, jclass c, jint instanceNum) {
++    if (!checkAccountSlot(env, instanceNum)) return 0;
+     return ConnectionsManager::getInstance(instanceNum).getCurrentDatacenterId();
+@@ -98,2 +113,3 @@
+ jlong getCurrentAuthKeyId(JNIEnv *env, jclass c, jint instanceNum) {
++    if (!checkAccountSlot(env, instanceNum)) return 0;
+     return ConnectionsManager::getInstance(instanceNum).getCurrentAuthKeyId();
+@@ -102,2 +118,3 @@
+ jint isTestBackend(JNIEnv *env, jclass c, jint instanceNum) {
++    if (!checkAccountSlot(env, instanceNum)) return 0;
+     return ConnectionsManager::getInstance(instanceNum).isTestBackend() ? 1 : 0;
+@@ -106,2 +123,3 @@
+ jint getTimeDifference(JNIEnv *env, jclass c, jint instanceNum) {
++    if (!checkAccountSlot(env, instanceNum)) return 0;
+     return ConnectionsManager::getInstance(instanceNum).getTimeDifference();
+@@ -110,2 +128,3 @@
+ void sendRequest(JNIEnv *env, jclass c, jint instanceNum, jlong object, jint flags, jint datacenterId, jint connectionType, jboolean immediate, jint token, jint downloadSize) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     TL_api_request *request = new TL_api_request();
+@@ -144,2 +163,3 @@
+ void cancelRequest(JNIEnv *env, jclass c, jint instanceNum, jint token, jboolean notifyServer) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     return ConnectionsManager::getInstance(instanceNum).cancelRequest(token, notifyServer, ([instanceNum, token]() -> void {
+@@ -150,2 +170,3 @@
+ void failNotRunningRequest(JNIEnv *env, jclass c, jint instanceNum, jint token) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     return ConnectionsManager::getInstance(instanceNum).failNotRunningRequest(token);
+@@ -154,2 +175,3 @@
+ void receivedIntegrityCheckClassic(JNIEnv *env, jclass c, jint instanceNum, jint requestToken, jstring nonce, jstring token) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     const char* nonceStr = env->GetStringUTFChars(nonce, 0);
+@@ -168,2 +190,3 @@
+ void receivedCaptchaResult(JNIEnv *env, jclass c, jint instanceNum, jint requestToken, jint generation, jstring token) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     // Always resume the request: a missing token is sent as a failure marker,
+@@ -202,2 +225,3 @@
+ void cleanUp(JNIEnv *env, jclass c, jint instanceNum, jboolean resetKeys) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     return ConnectionsManager::getInstance(instanceNum).cleanUp(resetKeys, -1);
+@@ -206,2 +230,3 @@
+ void cancelRequestsForGuid(JNIEnv *env, jclass c, jint instanceNum, jint guid) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     return ConnectionsManager::getInstance(instanceNum).cancelRequestsForGuid(guid);
+@@ -210,2 +235,3 @@
+ void bindRequestToGuid(JNIEnv *env, jclass c, jint instanceNum, jint requestToken, jint guid) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     return ConnectionsManager::getInstance(instanceNum).bindRequestToGuid(requestToken, guid);
+@@ -214,2 +240,3 @@
+ void applyDatacenterAddress(JNIEnv *env, jclass c, jint instanceNum, jint datacenterId, jstring ipAddress, jint port) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     const char *valueStr = env->GetStringUTFChars(ipAddress, 0);
+@@ -224,2 +251,3 @@
+ void setProxySettings(JNIEnv *env, jclass c, jint instanceNum, jstring address, jint port, jstring username, jstring password, jstring secret) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     const char *addressStr = env->GetStringUTFChars(address, 0);
+@@ -246,2 +274,3 @@
+ jint getConnectionState(JNIEnv *env, jclass c, jint instanceNum) {
++    if (!checkAccountSlot(env, instanceNum)) return 0;
+     return ConnectionsManager::getInstance(instanceNum).getConnectionState();
+@@ -250,2 +279,3 @@
+ void setUserId(JNIEnv *env, jclass c, jint instanceNum, int64_t id) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     ConnectionsManager::getInstance(instanceNum).setUserId(id);
+@@ -254,2 +284,3 @@
+ void setUserPremium(JNIEnv *env, jclass c, jint instanceNum, bool premium) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     ConnectionsManager::getInstance(instanceNum).setUserPremium(premium);
+@@ -258,2 +289,3 @@
+ void switchBackend(JNIEnv *env, jclass c, jint instanceNum, jboolean restart) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     ConnectionsManager::getInstance(instanceNum).switchBackend(restart);
+@@ -262,2 +294,3 @@
+ void pauseNetwork(JNIEnv *env, jclass c, jint instanceNum) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     ConnectionsManager::getInstance(instanceNum).pauseNetwork();
+@@ -266,2 +299,3 @@
+ void resumeNetwork(JNIEnv *env, jclass c, jint instanceNum, jboolean partial) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     ConnectionsManager::getInstance(instanceNum).resumeNetwork(partial);
+@@ -270,2 +304,3 @@
+ void updateDcSettings(JNIEnv *env, jclass c, jint instanceNum) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     ConnectionsManager::getInstance(instanceNum).updateDcSettings(0, false, false);
+@@ -274,2 +309,3 @@
+ void moveDatacenter(JNIEnv *env, jclass c, jint instanceNum, jint datacenterId) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     ConnectionsManager::getInstance(instanceNum).moveToDatacenter(datacenterId);
+@@ -278,2 +314,3 @@
+ void setIpStrategy(JNIEnv *env, jclass c, jint instanceNum, jbyte value) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     ConnectionsManager::getInstance(instanceNum).setIpStrategy((uint8_t) value);
+@@ -282,2 +319,3 @@
+ void setNetworkAvailable(JNIEnv *env, jclass c, jint instanceNum, jboolean value, jint networkType, jboolean slow) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     ConnectionsManager::getInstance(instanceNum).setNetworkAvailable(value, networkType, slow);
+@@ -286,2 +324,3 @@
+ void setPushConnectionEnabled(JNIEnv *env, jclass c, jint instanceNum, jboolean value) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     ConnectionsManager::getInstance(instanceNum).setPushConnectionEnabled(value);
+@@ -290,2 +329,3 @@
+ void rotateTempAuthKeys(JNIEnv *env, jclass c, jint instanceNum) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     ConnectionsManager::getInstance(instanceNum).rotateTempAuthKeys();
+@@ -294,2 +334,3 @@
+ void setReducedTempKeyMode(JNIEnv *env, jclass c, jint instanceNum, jboolean enabled) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     ConnectionsManager::getInstance(instanceNum).setReducedTempKeyMode(enabled);
+@@ -298,2 +339,3 @@
+ void applyDnsConfig(JNIEnv *env, jclass c, jint instanceNum, jlong address, jstring phone, jint date) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     const char *phoneStr = env->GetStringUTFChars(phone, 0);
+@@ -307,2 +349,3 @@
+ jlong checkProxy(JNIEnv *env, jclass c, jint instanceNum, jstring address, jint port, jstring username, jstring password, jstring secret, jobject requestTimeFunc) {
++    if (!checkAccountSlot(env, instanceNum)) return 0;
+     const char *addressStr = env->GetStringUTFChars(address, 0);
+@@ -443,2 +486,3 @@
+ void discardConnection(JNIEnv *env, jclass c,  jint instanceNum, jint datacenerId, jint connectionType) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     ConnectionsManager::getInstance(instanceNum).reconnect(datacenerId, connectionType);
+@@ -447,2 +491,3 @@
+ void setLangCode(JNIEnv *env, jclass c, jint instanceNum, jstring langCode) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     const char *langCodeStr = env->GetStringUTFChars(langCode, 0);
+@@ -457,2 +502,3 @@
+ void setRegId(JNIEnv *env, jclass c, jint instanceNum, jstring regId) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     const char *regIdStr = env->GetStringUTFChars(regId, 0);
+@@ -467,2 +513,3 @@
+ void setSystemLangCode(JNIEnv *env, jclass c, jint instanceNum, jstring langCode) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     const char *langCodeStr = env->GetStringUTFChars(langCode, 0);
+@@ -477,2 +524,3 @@
+ void init(JNIEnv *env, jclass c, jint instanceNum, jint version, jint layer, jint apiId, jstring deviceModel, jstring systemVersion, jstring appVersion, jstring langCode, jstring systemLangCode, jstring configPath, jstring logPath, jstring regId, jstring cFingerprint, jstring installerId, jstring packageId, jint timezoneOffset, jlong userId, jboolean userPremium, jboolean enablePushConnection, jboolean hasNetwork, jint networkType, jint performanceClass) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     const char *deviceModelStr = env->GetStringUTFChars(deviceModel, 0);
+@@ -487,7 +535,11 @@
+     const char *installerIdStr = env->GetStringUTFChars(installerId, 0);
+     const char *packageIdStr = env->GetStringUTFChars(packageId, 0);
+
+-    ConnectionsManager::getInstance(instanceNum).init((uint32_t) version, layer, apiId, std::string(deviceModelStr), std::string(systemVersionStr), std::string(appVersionStr), std::string(langCodeStr), std::string(systemLangCodeStr), std::string(configPathStr), std::string(logPathStr), std::string(regIdStr), std::string(cFingerprintStr), std::string(installerIdStr), std::string(packageIdStr), timezoneOffset, userId, userPremium, true, enablePushConnection, hasNetwork, networkType, performanceClass);
++    // illgram: install the per-slot callback before init starts its network thread.
++    auto &manager = ConnectionsManager::getInstance(instanceNum);
++    static Delegate delegates[MAX_ACCOUNT_COUNT];
++    manager.setDelegate(&delegates[instanceNum]);
++    manager.init((uint32_t) version, layer, apiId, std::string(deviceModelStr), std::string(systemVersionStr), std::string(appVersionStr), std::string(langCodeStr), std::string(systemLangCodeStr), std::string(configPathStr), std::string(logPathStr), std::string(regIdStr), std::string(cFingerprintStr), std::string(installerIdStr), std::string(packageIdStr), timezoneOffset, userId, userPremium, true, enablePushConnection, hasNetwork, networkType, performanceClass);
+
+     if (deviceModelStr != 0) {
+         env->ReleaseStringUTFChars(deviceModel, deviceModelStr);
+@@ -527,2 +579,3 @@
+ void setRustEngine(JNIEnv *env, jclass c, jint instanceNum, jboolean value) {
++    if (!checkAccountSlot(env, instanceNum)) return;
+     ConnectionsManager::getInstance(instanceNum).setRustEngineRequested(value);
+@@ -530,9 +583,6 @@
+
+ void setJava(JNIEnv *env, jclass c, jboolean useJavaByteBuffers) {
+     ConnectionsManager::useJavaVM(java, useJavaByteBuffers);
+-    for (int a = 0; a < MAX_ACCOUNT_COUNT; a++) {
+-        ConnectionsManager::getInstance(a).setDelegate(new Delegate());
+-    }
+ }
+
+ static const char *ConnectionsManagerClassPathName = "org/telegram/tgnet/ConnectionsManager";
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java b/TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java
+@@ -28,7 +28,9 @@
+
+     public static int selectedAccount;
+     public final static int MAX_ACCOUNT_DEFAULT_COUNT = 8;
+-    public final static int MAX_ACCOUNT_COUNT = 8;
++    // illgram: persistent slot IDs and the new-login limit have different lifetimes.
++    public final static int MAX_ACCOUNT_COUNT = 50;
++    private volatile int loginScreenCount;
+
+     private final Object sync = new Object();
+     private volatile boolean configLoaded;
+@@ -126,7 +128,43 @@
+     }
+
+     public static int getMaxAccountCount() {
+-        return MAX_ACCOUNT_COUNT;
++        return org.telegram.ui.IllgramFeatures.on("moreaccounts") ? MAX_ACCOUNT_COUNT : MAX_ACCOUNT_DEFAULT_COUNT;
++    }
++
++    // Turning the option off never hides or renumbers existing accounts.
++    public static boolean canAddAccount() {
++        return getActivatedAccountsCount() < getMaxAccountCount();
++    }
++
++    // Keep the original eight slots ready. Expanded slots get heavyweight services
++    // only when restoring a signed-in account or opening the login screen.
++    public static boolean isAccountSlotInUse(int slot) {
++        if (slot < 0 || slot >= MAX_ACCOUNT_COUNT) return false;
++        if (slot < MAX_ACCOUNT_DEFAULT_COUNT) return true;
++        UserConfig config = getInstance(slot);
++        return slot == selectedAccount || config.loginScreenCount > 0 || config.isClientActivated();
++    }
++
++    public synchronized void retainLoginSlot() {
++        loginScreenCount++;
++    }
++
++    public synchronized void releaseLoginSlot() {
++        if (loginScreenCount > 0) loginScreenCount--;
++    }
++
++    public static int nextLoginAccount(boolean reverse) {
++        if (!canAddAccount()) return -1;
++        int limit = getMaxAccountCount();
++        for (int i = 0; i < limit; i++) {
++            // Preserve the original slot order, then grow contiguously.
++            int slot = reverse && i < MAX_ACCOUNT_DEFAULT_COUNT ? MAX_ACCOUNT_DEFAULT_COUNT - 1 - i : i;
++            UserConfig config = getInstance(slot);
++            if (!config.isClientActivated()) {
++                return slot;
++            }
++        }
++        return -1;
+     }
+
+     public int getNewMessageId() {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java
+@@ -344,6 +344,7 @@
+     private boolean checkPermissions = true;
+     private boolean checkShowPermissions = true;
+     private boolean newAccount;
++    private UserConfig loginSlot;
+     private boolean syncContacts = true;
+     private boolean testBackend = false;
+
+@@ -536,6 +537,10 @@
+     public void onFragmentDestroy() {
+         loginStopRevision++;
+         clearLoginPrompt();
++        if (loginSlot != null) {
++            loginSlot.releaseLoginSlot();
++            loginSlot = null;
++        }
+         super.onFragmentDestroy();
+         for (int a = 0; a < views.length; a++) {
+             if (views[a] != null) {
+@@ -559,7 +564,12 @@
+     public boolean onFragmentCreate() {
+         getNotificationCenter().addWeakObserver(this, NotificationCenter.didUpdateConnectionState);
+         getNotificationCenter().addWeakObserver(this, NotificationCenter.newSuggestionsAvailable);
+-        return super.onFragmentCreate();
++        if (!super.onFragmentCreate()) return false;
++        if (activityMode == MODE_LOGIN && loginSlot == null && currentAccount >= UserConfig.MAX_ACCOUNT_DEFAULT_COUNT) {
++            loginSlot = UserConfig.getInstance(currentAccount);
++            loginSlot.retainLoginSlot();
++        }
++        return true;
+     }
+
+     private Space statusBarSpacer;
+@@ -3306,8 +3316,8 @@
+                 if (getParentActivity() instanceof LaunchActivity) {
+                     for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+-                        UserConfig userConfig = UserConfig.getInstance(a);
+-                        if (!userConfig.isClientActivated()) {
++                        if (!it.belloworld.mercurygram.HiddenAccountHelper.isVisibleActivatedAccount(a)) {
+                             continue;
+                         }
++                        UserConfig userConfig = UserConfig.getInstance(a);
+                         String userPhone = userConfig.getCurrentUser().phone;
+                         if (PhoneNumberUtils.compare(phone, userPhone) && ConnectionsManager.getInstance(a).isTestBackend() == testBackend) {
+@@ -3856,8 +3866,8 @@
+                 if (userId != 0 && getParentActivity() instanceof LaunchActivity) {
+                     for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+-                        UserConfig userConfig = UserConfig.getInstance(a);
+-                        if (!userConfig.isClientActivated()) {
++                        if (!it.belloworld.mercurygram.HiddenAccountHelper.isVisibleActivatedAccount(a)) {
+                             continue;
+                         }
++                        UserConfig userConfig = UserConfig.getInstance(a);
+                         if (userConfig.getClientUserId() == userId && ConnectionsManager.getInstance(a).isTestBackend() == testBackend) {
+                             if (UserConfig.selectedAccount != a) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/MainTabsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/MainTabsActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/MainTabsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/MainTabsActivity.java
+@@ -684,25 +684,11 @@
+         HiddenAccountHelper.collectVisibleAccountNumbers(accountNumbers);
+
+         ItemOptions o = ItemOptions.makeOptions(this, button);
+-        if (UserConfig.getActivatedAccountsCount() < UserConfig.MAX_ACCOUNT_COUNT) {
++        if (UserConfig.canAddAccount()) {
+             o.add(R.drawable.msg_addbot, getString(R.string.AddAccount), () -> {
+-                int freeAccounts = 0;
+-                Integer availableAccount = null;
+-                for (int a = UserConfig.MAX_ACCOUNT_COUNT - 1; a >= 0; a--) {
+-                    if (!UserConfig.getInstance(a).isClientActivated()) {
+-                        freeAccounts++;
+-                        if (availableAccount == null) {
+-                            availableAccount = a;
+-                        }
+-                    }
+-                }
+-                if (!UserConfig.hasPremiumOnAccounts()) {
+-                    freeAccounts -= (UserConfig.MAX_ACCOUNT_COUNT - UserConfig.MAX_ACCOUNT_DEFAULT_COUNT);
+-                }
+-                if (freeAccounts > 0 && availableAccount != null) {
++                int availableAccount = UserConfig.nextLoginAccount(true);
++                if (availableAccount >= 0) {
+                     presentFragment(new LoginActivity(availableAccount));
+-                } else if (!UserConfig.hasPremiumOnAccounts()) {
+-                    showDialog(new LimitReachedBottomSheet(this, getContext(), TYPE_ACCOUNTS, currentAccount, null));
+                 }
+             });
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/UserInfoActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/UserInfoActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/UserInfoActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/UserInfoActivity.java
+@@ -406,7 +406,7 @@
+             items.add(SettingsActivity.SettingCell.Factory.of(BUTTON_AI, IconBackgroundColors.PURPLE.top, IconBackgroundColors.PURPLE.bottom, R.drawable.premium_ai_editor, applyNewSpan(getString(R.string.EditProfileChatAutomation))));
+         }
+         items.add(UItem.asShadow(-3, getString(R.string.EditProfileChatAutomationInfo)));
+-        final boolean hasAddAccount = UserConfig.getActivatedAccountsCount() < UserConfig.MAX_ACCOUNT_COUNT;
++        final boolean hasAddAccount = UserConfig.canAddAccount();
+         if (hasAddAccount) {
+             addAccountRow = items.size();
+             items.add(InfoCell.Factory.of(BUTTON_ADD_ACCOUNT, R.drawable.outline_add_account, getString(R.string.AddAccount), null, 0).accent());
+@@ -420,20 +420,9 @@
+             }
+             if (!UserConfig.hasPremiumOnAccounts()) {
+                 final int moreAccounts = Math.max(0, UserConfig.getMaxAccountCount() - UserConfig.getActivatedAccountsCount());
+-                if (UserConfig.MAX_ACCOUNT_DEFAULT_COUNT == UserConfig.MAX_ACCOUNT_COUNT) {
+-                    items.add(UItem.asShadow(
+-                        moreAccounts > 0 ? LocaleController.formatPluralStringComma("AddAccountInfo1", moreAccounts) : null
+-                    ));
+-                } else {
+-                    items.add(UItem.asShadow(
+-                        TextUtils.concat(
+-                            moreAccounts > 0 ? LocaleController.formatPluralStringComma("AddAccountInfo1", moreAccounts) + " " : "",
+-                            replaceSingleTag(LocaleController.formatPluralStringComma("AddAccountInfo2", UserConfig.getMaxAccountCount()), () -> {
+-                                presentFragment(new PremiumPreviewFragment("add_account"));
+-                            })
+-                        )
+-                    ));
+-                }
++                items.add(UItem.asShadow(
++                    moreAccounts > 0 ? LocaleController.formatPluralStringComma("AddAccountInfo1", moreAccounts) : null
++                ));
+             } else {
+                 items.add(UItem.asShadow(null));
+             }
+@@ -463,24 +452,10 @@
+
+     @Override
+     protected void onClick(UItem item, View view, int position, float x, float y) {
+-        if (item.id == BUTTON_ADD_ACCOUNT) {
+-            int freeAccounts = 0;
+-            Integer availableAccount = null;
+-            for (int a = UserConfig.MAX_ACCOUNT_COUNT - 1; a >= 0; a--) {
+-                if (!UserConfig.getInstance(a).isClientActivated()) {
+-                    freeAccounts++;
+-                    if (availableAccount == null) {
+-                        availableAccount = a;
+-                    }
+-                }
+-            }
+-            if (!UserConfig.hasPremiumOnAccounts()) {
+-                freeAccounts -= (UserConfig.MAX_ACCOUNT_COUNT - UserConfig.MAX_ACCOUNT_DEFAULT_COUNT);
+-            }
+-            if (freeAccounts > 0 && availableAccount != null) {
++        if (!item.instanceOf(SettingsActivity.AccountCell.Factory.class) && item.id == BUTTON_ADD_ACCOUNT) {
++            int availableAccount = UserConfig.nextLoginAccount(true);
++            if (availableAccount >= 0) {
+                 presentFragment(new LoginActivity(availableAccount));
+-            } else if (!UserConfig.hasPremiumOnAccounts()) {
+-                showDialog(new LimitReachedBottomSheet(this, getContext(), TYPE_ACCOUNTS, currentAccount, null));
+             }
+         } else if (item.instanceOf(SettingsActivity.AccountCell.Factory.class)) {
+             final int account = item.intValue;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LogoutActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LogoutActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LogoutActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LogoutActivity.java
+@@ -78,7 +78,7 @@
+
+         rowCount = 0;
+         alternativeHeaderRow = rowCount++;
+-        if (UserConfig.getActivatedAccountsCount() < UserConfig.MAX_ACCOUNT_COUNT) {
++        if (UserConfig.canAddAccount()) {
+             addAccountRow = rowCount++;
+         } else {
+             addAccountRow = -1;
+@@ -132,24 +132,9 @@
+         listView.setAdapter(listAdapter);
+         listView.setOnItemClickListener((view, position, x, y) -> {
+             if (position == addAccountRow) {
+-                int freeAccounts = 0;
+-                Integer availableAccount = null;
+-                for (int a = UserConfig.MAX_ACCOUNT_COUNT - 1; a >= 0; a--) {
+-                    if (!UserConfig.getInstance(a).isClientActivated()) {
+-                        freeAccounts++;
+-                        if (availableAccount == null) {
+-                            availableAccount = a;
+-                        }
+-                    }
+-                }
+-                if (!UserConfig.hasPremiumOnAccounts()) {
+-                    freeAccounts -= (UserConfig.MAX_ACCOUNT_COUNT - UserConfig.MAX_ACCOUNT_DEFAULT_COUNT);
+-                }
+-                if (freeAccounts > 0 && availableAccount != null) {
++                int availableAccount = UserConfig.nextLoginAccount(true);
++                if (availableAccount >= 0) {
+                     presentFragment(new LoginActivity(availableAccount));
+-                } else if (!UserConfig.hasPremiumOnAccounts()) {
+-                    LimitReachedBottomSheet limitReachedBottomSheet = new LimitReachedBottomSheet(this, getContext(), TYPE_ACCOUNTS, currentAccount, null);
+-                    showDialog(limitReachedBottomSheet);
+                 }
+             } else if (position == passcodeRow) {
+                 presentFragment(PasscodeActivity.determineOpenFragment());
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java
+@@ -15510,13 +15510,7 @@
+                     new SearchResult(500, getString(R.string.EditName), 0, () -> f.presentFragment(new ChangeNameActivity(resourcesProvider))),
+                     new SearchResult(501, getString(R.string.ChangePhoneNumber), 0, () -> f.presentFragment(new ActionIntroActivity(ActionIntroActivity.ACTION_TYPE_CHANGE_PHONE_NUMBER))).withLink("tg://settings/edit/change-number"),
+                     new SearchResult(502, getString(R.string.AddAnotherAccount), 0, () -> {
+-                        int freeAccount = -1;
+-                        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+-                            if (!UserConfig.getInstance(a).isClientActivated()) {
+-                                freeAccount = a;
+-                                break;
+-                            }
+-                        }
++                        int freeAccount = UserConfig.nextLoginAccount(false);
+                         if (freeAccount >= 0) {
+                             f.presentFragment(new LoginActivity(freeAccount));
+                         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/Premium/DoubledLimitsBottomSheet.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/Premium/DoubledLimitsBottomSheet.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/Premium/DoubledLimitsBottomSheet.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/Premium/DoubledLimitsBottomSheet.java
+@@ -320,13 +320,7 @@
+                     LocaleController.formatString(R.string.ChatPerFolderLimitSubtitle, messagesController.config.dialogFiltersChatsLimitPremium.get()),
+                     messagesController.config.dialogFiltersChatsLimitDefault.get(), messagesController.config.dialogFiltersChatsLimitPremium.get()
+             ));
+-            if (UserConfig.MAX_ACCOUNT_DEFAULT_COUNT != UserConfig.MAX_ACCOUNT_COUNT) {
+-                limits.add(new Limit(
+-                        LocaleController.getString(R.string.ConnectedAccountsLimitTitle),
+-                        LocaleController.formatString(R.string.ConnectedAccountsLimitSubtitle, UserConfig.MAX_ACCOUNT_COUNT),
+-                        UserConfig.MAX_ACCOUNT_DEFAULT_COUNT, UserConfig.MAX_ACCOUNT_COUNT
+-                ));
+-            }
++            // illgram: the device login limit is independent of Premium.
+             limits.add(new Limit(
+                     LocaleController.getString(R.string.SimilarChannelsLimitTitle),
+                     LocaleController.formatString(R.string.SimilarChannelsLimitSubtitle, messagesController.config.recommendedChannelsLimitPremium.get()),
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/Premium/LimitReachedBottomSheet.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/Premium/LimitReachedBottomSheet.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/Premium/LimitReachedBottomSheet.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/Premium/LimitReachedBottomSheet.java
+@@ -2473,8 +2473,8 @@
+             limitParams.descriptionStrPremium = LocaleController.formatString("LimitReachedFileSizePremium", R.string.LimitReachedFileSizePremium, "4 GB");
+             limitParams.descriptionStrLocked = LocaleController.formatString("LimitReachedFileSizeLocked", R.string.LimitReachedFileSizeLocked, "2 GB");
+         } else if (type == TYPE_ACCOUNTS) {
+-            limitParams.defaultLimit = UserConfig.MAX_ACCOUNT_DEFAULT_COUNT;
+-            limitParams.premiumLimit = UserConfig.MAX_ACCOUNT_COUNT;
++            limitParams.defaultLimit = UserConfig.getMaxAccountCount();
++            limitParams.premiumLimit = limitParams.defaultLimit;
+             limitParams.icon = R.drawable.msg_limit_accounts;
+             if (limitParams.defaultLimit == limitParams.premiumLimit) {
+                 limitParams.descriptionStr = LocaleController.formatString("LimitReachedAccountsPremium", R.string.LimitReachedAccountsPremium, limitParams.defaultLimit);
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java b/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java
+@@ -213,6 +213,7 @@
+
+                     boolean isSlow = isConnectionSlow();
+                     for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++                        if (!UserConfig.isAccountSlotInUse(a)) continue;
+                         ConnectionsManager.getInstance(a).checkConnection();
+                         FileLoader.getInstance(a).onNetworkChanged(isSlow);
+                     }
+@@ -259,6 +260,7 @@
+         it.belloworld.mercurygram.tor.MgTorClient.preInit();
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) { //TODO improve account
+             UserConfig.getInstance(a).loadConfig();
++            if (!UserConfig.isAccountSlotInUse(a)) continue;
+             MessagesController.getInstance(a);
+             if (a == 0) {
+                 SharedConfig.pushStringStatus = "__FIREBASE_GENERATING_SINCE_" + ConnectionsManager.getInstance(a).getCurrentTime() + "__";
+@@ -285,6 +287,7 @@
+
+         MediaController.getInstance();
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) { //TODO improve account
++            if (!UserConfig.isAccountSlotInUse(a)) continue;
+             ContactsController.getInstance(a).checkAppAccount();
+             DownloadController.getInstance(a);
+         }
+@@ -415,6 +418,9 @@
+         }
+
+         applicationHandler = new Handler(applicationContext.getMainLooper());
++        if (isApprovalMainProcess(applicationContext)) {
++            Utilities.globalQueue.postRunnable(ApplicationLoader::clearLegacyMessageNotifications);
++        }
+
+         AndroidUtilities.runOnUIThread(ApplicationLoader::startPushService);
+
+@@ -430,6 +436,26 @@
+
+     }
++
++    // 旧版前八个账号共用了没有标签的消息通知。
++    private static void clearLegacyMessageNotifications() {
++        try {
++            SharedPreferences prefs = applicationContext.getSharedPreferences("illgram_migrations", Context.MODE_PRIVATE);
++            String key = "clearedUntaggedMessages";
++            if (prefs.getBoolean(key, false)) return;
++            android.app.NotificationManager manager = applicationContext.getSystemService(android.app.NotificationManager.class);
++            if (manager == null) return;
++            for (android.service.notification.StatusBarNotification item : manager.getActiveNotifications()) {
++                if (item.getTag() == null && android.app.Notification.CATEGORY_MESSAGE.equals(item.getNotification().category)) {
++                    manager.cancel(item.getId());
++                }
++            }
++            prefs.edit().putBoolean(key, true).apply();
++        } catch (RuntimeException e) {
++            // 系统无法列出或取消通知时，下次启动再试。
++            FileLog.e(e);
++        }
++    }
+
+     private final Runnable debugEverySecondChecks = () -> AndroidUtilities.runOnUIThread(() -> {
+         NotificationCenter.sanitize();
+     });
+diff --git a/TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java b/TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java
+--- a/TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java
++++ b/TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java
+@@ -733,2 +733,3 @@
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++            if (!UserConfig.isAccountSlotInUse(a)) continue;
+             native_setLangCode(a, langCode);
+@@ -750,2 +751,3 @@
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++            if (!UserConfig.isAccountSlotInUse(a)) continue;
+             native_setRegId(a, pushString);
+@@ -757,2 +759,3 @@
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++            if (!UserConfig.isAccountSlotInUse(a)) continue;
+             native_setSystemLangCode(a, langCode);
+@@ -1071,2 +1074,3 @@
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++            if (!UserConfig.isAccountSlotInUse(a)) continue;
+             if (enabled && settings != null && settings.isValid()) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java b/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java
+@@ -505,2 +505,3 @@
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++            if (!UserConfig.isAccountSlotInUse(a)) continue;
+             // Per-iteration guard so a failure on account N (e.g. native
+@@ -1511,3 +1512,3 @@
+         boolean hideChatKeyboard = mainconfig.getBoolean("hide_chat_keyboard", false);
+-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++        for (int a = 0; a < UserConfig.MAX_ACCOUNT_DEFAULT_COUNT; a++) {
+             String name = a == 0 ? "userconfing" : "userconfig" + a;
+@@ -1539,3 +1540,3 @@
+         String transcribeLang = mainconfig.getString("mg_transcribeLang", MG_TRANSCRIBE_LANG_DEVICE);
+-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++        for (int a = 0; a < UserConfig.MAX_ACCOUNT_DEFAULT_COUNT; a++) {
+             String name = a == 0 ? "userconfing" : "userconfig" + a;
+@@ -1561,3 +1562,3 @@
+         boolean hideStories = mainconfig.getBoolean("mg_hideStories", false);
+-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++        for (int a = 0; a < UserConfig.MAX_ACCOUNT_DEFAULT_COUNT; a++) {
+             String name = a == 0 ? "userconfing" : "userconfig" + a;
+@@ -1582,3 +1583,3 @@
+         boolean disableGlobalSearch = mainconfig.getBoolean("mg_disableGlobalSearch", false);
+-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++        for (int a = 0; a < UserConfig.MAX_ACCOUNT_DEFAULT_COUNT; a++) {
+             String name = a == 0 ? "userconfing" : "userconfig" + a;
+@@ -1604,3 +1605,3 @@
+         boolean deleteForAllByDefault = mainconfig.getBoolean("mg_deleteForAllByDefault", false);
+-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++        for (int a = 0; a < UserConfig.MAX_ACCOUNT_DEFAULT_COUNT; a++) {
+             String name = a == 0 ? "userconfing" : "userconfig" + a;
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/LocationController.java b/TMessagesProj/src/main/java/org/telegram/messenger/LocationController.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/LocationController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/LocationController.java
+@@ -1002,6 +1002,7 @@
+     public static int getLocationsCount() {
+         int count = 0;
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++            if (!UserConfig.isAccountSlotInUse(a)) continue;
+             count += LocationController.getInstance(a).sharingLocationsUI.size();
+         }
+         return count;
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/LocationSharingService.java b/TMessagesProj/src/main/java/org/telegram/messenger/LocationSharingService.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/LocationSharingService.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/LocationSharingService.java
+@@ -47,6 +47,7 @@
+             handler.postDelayed(runnable, 1000);
+             Utilities.stageQueue.postRunnable(() -> {
+                 for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++                    if (!UserConfig.isAccountSlotInUse(a)) continue;
+                     LocationController.getInstance(a).update();
+                 }
+             });
+@@ -87,6 +88,7 @@
+     private ArrayList<LocationController.SharingLocationInfo> getInfos() {
+         ArrayList<LocationController.SharingLocationInfo> infos = new ArrayList<>();
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++            if (!UserConfig.isAccountSlotInUse(a)) continue;
+             ArrayList<LocationController.SharingLocationInfo> arrayList = LocationController.getInstance(a).sharingLocationsUI;
+             if (!arrayList.isEmpty()) {
+                 infos.addAll(arrayList);
+@@ -198,6 +200,7 @@
+         boolean forever = false;
+         long timeLeft = 0;
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++            if (!UserConfig.isAccountSlotInUse(a)) continue;
+             final ArrayList<LocationController.SharingLocationInfo> infos = LocationController.getInstance(a).sharingLocationsUI;
+             for (int i = 0; i < infos.size(); i++) {
+                 final LocationController.SharingLocationInfo info = infos.get(i);
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/StopLiveLocationReceiver.java b/TMessagesProj/src/main/java/org/telegram/messenger/StopLiveLocationReceiver.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/StopLiveLocationReceiver.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/StopLiveLocationReceiver.java
+@@ -17,6 +17,7 @@
+     @Override
+     public void onReceive(Context context, Intent intent) {
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++            if (!UserConfig.isAccountSlotInUse(a)) continue;
+             LocationController.getInstance(a).removeAllLocationSharings();
+         }
+     }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/ImportingService.java b/TMessagesProj/src/main/java/org/telegram/messenger/ImportingService.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/ImportingService.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/ImportingService.java
+@@ -59,6 +59,7 @@
+
+     private boolean hasImportingHistory() {
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++            if (!UserConfig.isAccountSlotInUse(a)) continue;
+             if (SendMessagesHelper.getInstance(a).isImportingHistory()) {
+                 return true;
+             }
+@@ -68,6 +69,7 @@
+
+     private boolean hasImportingStickers() {
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++            if (!UserConfig.isAccountSlotInUse(a)) continue;
+             if (SendMessagesHelper.getInstance(a).isImportingStickers()) {
+                 return true;
+             }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java b/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
+@@ -1719,6 +1719,7 @@
+         audioInfo = null;
+         playMusicAgain = false;
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++            if (!UserConfig.isAccountSlotInUse(a)) continue;
+             DownloadController.getInstance(a).cleanup();
+         }
+         videoConvertQueue.clear();
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/PushListenerController.java b/TMessagesProj/src/main/java/org/telegram/messenger/PushListenerController.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/PushListenerController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/PushListenerController.java
+@@ -59,6 +59,7 @@
+             SharedConfig.pushString = token;
+             SharedConfig.pushType = pushType;
+             for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++                if (!UserConfig.isAccountSlotInUse(a)) continue;
+                 UserConfig userConfig = UserConfig.getInstance(a);
+                 userConfig.registeredForPush = false;
+                 userConfig.saveConfig(false);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/SharingLocationsAlert.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/SharingLocationsAlert.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/SharingLocationsAlert.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/SharingLocationsAlert.java
+@@ -184,6 +184,7 @@
+         pickerBottomLayout.cancelButton.setText(LocaleController.getString(R.string.StopAllLocationSharings));
+         pickerBottomLayout.cancelButton.setOnClickListener(view -> {
+             for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++                if (!UserConfig.isAccountSlotInUse(a)) continue;
+                 LocationController.getInstance(a).removeAllLocationSharings();
+             }
+             dismiss();
+@@ -232,6 +233,7 @@
+
+     private LocationController.SharingLocationInfo getLocation(int position) {
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++            if (!UserConfig.isAccountSlotInUse(a)) continue;
+             ArrayList<LocationController.SharingLocationInfo> infos = LocationController.getInstance(a).sharingLocationsUI;
+             if (position >= infos.size()) {
+                 position -= infos.size();
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/FragmentContextView.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/FragmentContextView.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/FragmentContextView.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/FragmentContextView.java
+@@ -721,6 +721,7 @@
+                 builder.setPositiveButton(getString(R.string.Stop), (dialogInterface, i) -> {
+                     if (fragment instanceof DialogsActivity) {
+                         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++                            if (!UserConfig.isAccountSlotInUse(a)) continue;
+                             LocationController.getInstance(a).removeAllLocationSharings();
+                         }
+                     } else {
+@@ -805,6 +806,7 @@
+                     account = fragment.getCurrentAccount();
+                 } else if (LocationController.getLocationsCount() == 1) {
+                     for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++                        if (!UserConfig.isAccountSlotInUse(a)) continue;
+                         ArrayList<LocationController.SharingLocationInfo> arrayList = LocationController.getInstance(a).sharingLocationsUI;
+                         if (!arrayList.isEmpty()) {
+                             LocationController.SharingLocationInfo info = LocationController.getInstance(a).sharingLocationsUI.get(0);
+@@ -1718,6 +1720,7 @@
+                 String str;
+                 ArrayList<LocationController.SharingLocationInfo> infos = new ArrayList<>();
+                 for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++                    if (!UserConfig.isAccountSlotInUse(a)) continue;
+                     infos.addAll(LocationController.getInstance(a).sharingLocationsUI);
+                 }
+                 if (infos.size() == 1) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/NotificationPermissionDialog.java b/TMessagesProj/src/main/java/org/telegram/ui/NotificationPermissionDialog.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/NotificationPermissionDialog.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/NotificationPermissionDialog.java
+@@ -133,6 +133,7 @@
+     public void updateCounter() {
+         int counter = 0;
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; ++a) {
++            if (!UserConfig.isAccountSlotInUse(a)) continue;
+             MessagesStorage messagesStorage = MessagesStorage.getInstance(a);
+             if (messagesStorage != null) {
+                 counter += messagesStorage.getMainUnreadCount();
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/NotificationsSettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/NotificationsSettingsActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/NotificationsSettingsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/NotificationsSettingsActivity.java
+@@ -765,6 +765,7 @@
+                 editor.commit();
+                 SharedConfig.showNotificationsForAllAccounts = !enabled;
+                 for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++                    if (!UserConfig.isAccountSlotInUse(a)) continue;
+                     if (SharedConfig.showNotificationsForAllAccounts) {
+                         NotificationsController.getInstance(a).showNotifications();
+                     } else {
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/voip/VoIPPreNotificationService.java b/TMessagesProj/src/main/java/org/telegram/messenger/voip/VoIPPreNotificationService.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/voip/VoIPPreNotificationService.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/voip/VoIPPreNotificationService.java
+@@ -591,6 +591,7 @@
+         stopRinging();
+         if (!answered) {
+             for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; ++i) {
++                if (!UserConfig.isAccountSlotInUse(i)) continue;
+                 MessagesController.getInstance(i).ignoreSetOnline = false;
+             }
+             AndroidUtilities.runOnUIThread(() -> {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/RestrictedLanguagesSelectActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/RestrictedLanguagesSelectActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/RestrictedLanguagesSelectActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/RestrictedLanguagesSelectActivity.java
+@@ -563,6 +563,7 @@
+                 invalidateRestrictedLanguages();
+
+                 for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; ++i) {
++                    if (!UserConfig.isAccountSlotInUse(i)) continue;
+                     final int account = i;
+                     try {
+                         MessagesController.getInstance(account).getTranslateController().checkRestrictedLanguagesUpdate();
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/NotificationsController.java b/TMessagesProj/src/main/java/org/telegram/messenger/NotificationsController.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/NotificationsController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/NotificationsController.java
+@@ -162,6 +162,19 @@
+     private boolean soundRecordLoaded;
+     protected static AudioManager audioManager;
+     private AlarmManager alarmManager;
++
++    private String accountNotificationTag(boolean summary) {
++        return summary ? "illgram.summary." + currentAccount : dialogNotificationTag(currentAccount);
++    }
++
++    static String dialogNotificationTag(int account) {
++        return "illgram.dialog." + account;
++    }
++
++    private Intent accountAction(Intent intent, boolean summary) {
++        // 系统匹配 PendingIntent 时会忽略 extras 中的账号编号。
++        return intent.addCategory(accountNotificationTag(summary));
++    }
+
+     private int notificationId;
+     private String notificationGroup;
+@@ -3313,7 +3326,7 @@
+         try {
+             Intent intent = new Intent(ApplicationLoader.applicationContext, NotificationRepeat.class);
+             intent.putExtra("currentAccount", currentAccount);
+-            PendingIntent pintent = PendingIntent.getService(ApplicationLoader.applicationContext, 0, intent, PendingIntent.FLAG_MUTABLE);
++            PendingIntent pintent = PendingIntent.getService(ApplicationLoader.applicationContext, 0, accountAction(intent, true), PendingIntent.FLAG_MUTABLE);
+             SharedPreferences preferences = getAccountInstance().getNotificationsSettings();
+             int minutes = preferences.getInt("repeat_messages", 60);
+             if (minutes > 0 && personalCount > 0) {
+@@ -3351,10 +3364,10 @@
+
+     public void hideNotifications() {
+         notificationsQueue.postRunnable(() -> {
+-            notificationManager.cancel(notificationId);
++            notificationManager.cancel(accountNotificationTag(true), notificationId);
+             lastWearNotifiedMessageId.clear();
+             for (int a = 0; a < wearNotificationsIds.size(); a++) {
+-                notificationManager.cancel(wearNotificationsIds.valueAt(a));
++                notificationManager.cancel(accountNotificationTag(false), wearNotificationsIds.valueAt(a));
+             }
+             wearNotificationsIds.clear();
+         });
+@@ -3363,7 +3376,7 @@
+     private void dismissNotification() {
+         FileLog.d("NotificationsController dismissNotification");
+         try {
+-            notificationManager.cancel(notificationId);
++            notificationManager.cancel(accountNotificationTag(true), notificationId);
+             pushMessages.clear();
+             pushMessagesDict.clear();
+             lastWearNotifiedMessageId.clear();
+@@ -3372,7 +3385,7 @@
+                 if (openedInBubbleDialogs.contains(did)) {
+                     continue;
+                 }
+-                notificationManager.cancel(wearNotificationsIds.valueAt(a));
++                notificationManager.cancel(accountNotificationTag(false), wearNotificationsIds.valueAt(a));
+             }
+             wearNotificationsIds.clear();
+             AndroidUtilities.runOnUIThread(() -> NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.pushMessagesUpdated));
+@@ -3474,7 +3487,7 @@
+         notificationsQueue.postRunnable(() -> {
+             int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+             if (hour >= 11 && hour <= 22) {
+-                notificationManager.cancel(notificationId);
++                notificationManager.cancel(accountNotificationTag(true), notificationId);
+                 showOrUpdateNotification(true);
+             } else {
+                 scheduleNotificationRepeat();
+@@ -4692,7 +4705,7 @@
+                 if (lastMessageObject.isStoryReactionPush) {
+                     dismissIntent.putExtra("storyReaction", true);
+                 }
+-                mBuilder.setDeleteIntent(PendingIntent.getBroadcast(ApplicationLoader.applicationContext, 1, dismissIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
++                mBuilder.setDeleteIntent(PendingIntent.getBroadcast(ApplicationLoader.applicationContext, 1, accountAction(dismissIntent, true), PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+             } catch (Throwable e) {
+                 FileLog.e(e);
+             }
+@@ -4821,7 +4834,7 @@
+                                     callbackIntent.putExtra("data", buttonTypeCallback.data);
+                                 }
+                                 callbackIntent.putExtra("mid", lastMessageObject.getId());
+-                                mBuilder.addAction(0, button.text, PendingIntent.getBroadcast(ApplicationLoader.applicationContext, lastButtonId++, callbackIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
++                                mBuilder.addAction(0, button.text, PendingIntent.getBroadcast(ApplicationLoader.applicationContext, lastButtonId++, accountAction(callbackIntent, true), PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+                                 hasCallback = true;
+                             }
+                         }
+@@ -4833,9 +4846,9 @@
+                 Intent replyIntent = new Intent(ApplicationLoader.applicationContext, PopupReplyReceiver.class);
+                 replyIntent.putExtra("currentAccount", currentAccount);
+                 if (Build.VERSION.SDK_INT <= 19) {
+-                    mBuilder.addAction(R.drawable.ic_ab_reply2, LocaleController.getString(R.string.Reply), PendingIntent.getBroadcast(ApplicationLoader.applicationContext, 2, replyIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
++                    mBuilder.addAction(R.drawable.ic_ab_reply2, LocaleController.getString(R.string.Reply), PendingIntent.getBroadcast(ApplicationLoader.applicationContext, 2, accountAction(replyIntent, true), PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+                 } else {
+-                    mBuilder.addAction(R.drawable.ic_ab_reply, LocaleController.getString(R.string.Reply), PendingIntent.getBroadcast(ApplicationLoader.applicationContext, 2, replyIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
++                    mBuilder.addAction(R.drawable.ic_ab_reply, LocaleController.getString(R.string.Reply), PendingIntent.getBroadcast(ApplicationLoader.applicationContext, 2, accountAction(replyIntent, true), PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+                 }
+             }
+             showExtraNotifications(mBuilder, detailText, dialog_id, topicId, chatName, vibrationPattern, ledColor, sound, configImportance, isDefault, isInApp, notifyDisabled, chatType);
+@@ -4899,7 +4912,7 @@
+             editor.commit();
+             sound = Settings.System.DEFAULT_RINGTONE_URI;
+             notificationBuilder.setChannelId(validateChannelId(dialogId, topicId, chatName, vibrationPattern, ledColor, sound, importance, isDefault, isInApp, isSilent, chatType));
+-            notificationManager.notify(notificationId, notificationBuilder.build());
++            notificationManager.notify(accountNotificationTag(true), notificationId, notificationBuilder.build());
+         }
+     }
+
+@@ -4912,7 +4925,7 @@
+         notificationBuilder.setOnlyAlertOnce(isSilent);
+         Notification mainNotification = notificationBuilder.build();
+         if (Build.VERSION.SDK_INT <= 19) {
+-            notificationManager.notify(notificationId, mainNotification);
++            notificationManager.notify(accountNotificationTag(true), notificationId, mainNotification);
+             if (BuildVars.LOGS_ENABLED) {
+                 FileLog.d("show summary notification by SDK check");
+             }
+@@ -4978,7 +4991,7 @@
+                     FileLog.w("show dialog notification with id " + id + " " + dialogId +  " user=" + user + " chat=" + chat);
+                 }
+                 try {
+-                    notificationManager.notify(id, notification.build());
++                    notificationManager.notify(accountNotificationTag(false), id, notification.build());
+                 } catch (SecurityException e) {
+                     FileLog.e(e);
+                     resetNotificationSound(notification, dialogId, lastTopicId, chatName, vibrationPattern, ledColor, sound, importance, isDefault, isInApp, isSilent, chatType);
+@@ -5239,7 +5252,7 @@
+                         replyIntent.putExtra("voice_msg_ids", voiceIds);
+                     }
+                 }
+-                PendingIntent replyPendingIntent = PendingIntent.getBroadcast(ApplicationLoader.applicationContext, internalId, replyIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
++                PendingIntent replyPendingIntent = PendingIntent.getBroadcast(ApplicationLoader.applicationContext, internalId, accountAction(replyIntent, false), PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+                 RemoteInput remoteInputWear = new RemoteInput.Builder(EXTRA_VOICE_REPLY).setLabel(LocaleController.getString(R.string.Reply)).build();
+                 String replyToString;
+                 if (DialogObject.isChatDialog(dialogId)) {
+@@ -5629,7 +5642,7 @@
+             msgHeardIntent.putExtra("dialog_id", dialogId);
+             msgHeardIntent.putExtra("max_id", maxId);
+             msgHeardIntent.putExtra("currentAccount", currentAccount);
+-            PendingIntent readPendingIntent = PendingIntent.getBroadcast(ApplicationLoader.applicationContext, internalId, msgHeardIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
++            PendingIntent readPendingIntent = PendingIntent.getBroadcast(ApplicationLoader.applicationContext, internalId, accountAction(msgHeardIntent, false), PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+             NotificationCompat.Action readAction = new NotificationCompat.Action.Builder(R.drawable.msg_markread, LocaleController.getString(R.string.MarkAsRead), readPendingIntent)
+                     .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
+                     .setShowsUserInterface(false)
+@@ -5694,7 +5707,7 @@
+                 if (lastMessageObject != null && lastMessageObject.isStoryReactionPush) {
+                     dismissIntent.putExtra("storyReaction", true);
+                 }
+-                builder.setDeleteIntent(PendingIntent.getBroadcast(ApplicationLoader.applicationContext, internalId, dismissIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
++                builder.setDeleteIntent(PendingIntent.getBroadcast(ApplicationLoader.applicationContext, internalId, accountAction(dismissIntent, false), PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+             } catch (Exception e) {
+                 FileLog.e(e);
+             }
+@@ -5725,7 +5738,7 @@
+                 copyIntent.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
+                 copyIntent.setAction("org.telegram.messenger.ACTION_COPY_CODE");
+                 copyIntent.putExtra("text", copyButtonType.copy_text);
+-                PendingIntent copyPendingIntent = PendingIntent.getBroadcast(ApplicationLoader.applicationContext, internalId, copyIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
++                PendingIntent copyPendingIntent = PendingIntent.getBroadcast(ApplicationLoader.applicationContext, internalId, accountAction(copyIntent, false), PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+                 NotificationCompat.Action copyAction = new NotificationCompat.Action.Builder(R.drawable.msg_copy, copybutton.text, copyPendingIntent)
+                         .setShowsUserInterface(false)
+                         .build();
+@@ -5764,7 +5777,7 @@
+                                     callbackIntent.putExtra("data", buttonTypeCallback.data);
+                                 }
+                                 callbackIntent.putExtra("mid", rowsMid);
+-                                builder.addAction(0, button.text, PendingIntent.getBroadcast(ApplicationLoader.applicationContext, lastButtonId++, callbackIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
++                                builder.addAction(0, button.text, PendingIntent.getBroadcast(ApplicationLoader.applicationContext, lastButtonId++, accountAction(callbackIntent, false), PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+                             }
+                         }
+                     }
+@@ -5817,7 +5830,7 @@
+                 mainNotification = notificationBuilder.build();
+             }
+             try {
+-                notificationManager.notify(notificationId, mainNotification);
++                notificationManager.notify(accountNotificationTag(true), notificationId, mainNotification);
+             } catch (SecurityException e) {
+                 FileLog.e(e);
+                 resetNotificationSound(notificationBuilder, lastDialogId, lastTopicId, chatName, vibrationPattern, ledColor, sound, importance, isDefault, isInApp, isSilent, chatType);
+@@ -5827,7 +5840,7 @@
+                 if (BuildVars.LOGS_ENABLED) {
+                     FileLog.d("cancel summary with id " + notificationId);
+                 }
+-                notificationManager.cancel(notificationId);
++                notificationManager.cancel(accountNotificationTag(true), notificationId);
+             }
+         }
+
+@@ -5840,7 +5853,7 @@
+             if (BuildVars.LOGS_ENABLED) {
+                 FileLog.d("cancel notification id " + id);
+             }
+-            notificationManager.cancel(id);
++            notificationManager.cancel(accountNotificationTag(false), id);
+         }
+
+         ArrayList<String> ids = new ArrayList<>(holders.size());
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/WearReplyReceiver.java b/TMessagesProj/src/main/java/org/telegram/messenger/WearReplyReceiver.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/WearReplyReceiver.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/WearReplyReceiver.java
+@@ -38,9 +38,11 @@
+         long topicId = intent.getLongExtra("topic_id", 0);
+-        int currentAccount = intent.getIntExtra("currentAccount", 0);
++        int currentAccount = intent.getIntExtra("currentAccount", -1);
+         int[] voiceMsgIds = intent.getIntArrayExtra("voice_msg_ids");
+-        if (dialogId == 0 || maxId == 0 || !UserConfig.isValidAccount(currentAccount)) {
++        // 升级清理完成前，旧通知的快捷回复仍可能到达。
++        if (dialogId == 0 || maxId == 0 || !UserConfig.isValidAccount(currentAccount)
++                || !intent.hasCategory(NotificationsController.dialogNotificationTag(currentAccount))) {
+             return;
+         }
+         AccountInstance accountInstance = AccountInstance.getInstance(currentAccount);
+         if (DialogObject.isUserDialog(dialogId)) {
+             TLRPC.User user = accountInstance.getMessagesController().getUser(dialogId);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+@@ -421,6 +421,29 @@
+         ApplicationLoader.postInitApplication();
+         AndroidUtilities.checkDisplaySize(this, getResources().getConfiguration());
+         currentAccount = UserConfig.selectedAccount;
++        final boolean restoringActivity = savedInstanceState != null;
++        final boolean lockedSelection = HiddenAccountHelper.isAccountHidden(currentAccount)
++                && !HiddenAccountHelper.isUnlockedHiddenAccount(currentAccount);
++        if (lockedSelection) {
++            int fallback = HiddenAccountHelper.getFallbackVisibleAccount(-1);
++            // 隐藏账号被锁定后，原可见账号可能已退出。此时用空槽展示欢迎页。
++            for (int a = 0; fallback < 0 && a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
++                if (!UserConfig.getInstance(a).isClientActivated() && !HiddenAccountHelper.isAccountHidden(a)) {
++                    fallback = a;
++                }
++            }
++            if (fallback < 0) {
++                // 全部槽位都已有隐藏账号时不能用任何一个启动登录页。
++                super.onCreate(null);
++                finish();
++                return;
++            }
++            currentAccount = fallback;
++            UserConfig.selectedAccount = fallback;
++            UserConfig.getInstance(0).saveConfig(false);
++            // 丢弃原账号的页面状态，保留重建标记以免重复处理启动请求。
++            savedInstanceState = null;
++        }
+         if (BuildVars.DEBUG_VERSION || BuildVars.DEBUG_PRIVATE_VERSION) {
+             registerDebugThemeReceiver();
+         }
+@@ -575,5 +598,5 @@
+         if (actionBarLayout.getFragmentStack().isEmpty() && (layersActionBarLayout == null || layersActionBarLayout.getFragmentStack().isEmpty())) {
+             if (!UserConfig.getInstance(currentAccount).isClientActivated()) {
+-                actionBarLayout.addFragmentToStack(getClientNotActivatedFragment());
++                actionBarLayout.addFragmentToStack(lockedSelection ? new IntroActivity() : getClientNotActivatedFragment());
+             } else {
+                 MainTabsActivity mainTabsActivity = new MainTabsActivity();
+@@ -659,5 +682,5 @@
+         checkLayout();
+         checkSystemBarColors();
+-        handleIntent(getIntent(), false, savedInstanceState != null, false, null, true, true);
++        handleIntent(getIntent(), false, restoringActivity, false, null, true, true);
+         try {
+             String os1 = Build.DISPLAY;
+@@ -1287,14 +1310,6 @@
+
+     private void switchToAvailableAccountOrLogout() {
+         int account = HiddenAccountHelper.getFallbackVisibleAccount(-1);
+-        if (account < 0) {
+-            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+-                if (UserConfig.getInstance(a).isClientActivated()) {
+-                    account = a;
+-                    break;
+-                }
+-            }
+-        }
+         if (termsOfServiceView != null) {
+             termsOfServiceView.setVisibility(View.GONE);
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
+@@ -14434,13 +14434,7 @@
+         }
+         if (shouldHandle) {
+             if (UserConfig.selectedAccount == currentAccount) {
+-                int account = -1;
+-                for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+-                    if (UserConfig.getInstance(a).isClientActivated()) {
+-                        account = a;
+-                        break;
+-                    }
+-                }
++                int account = it.belloworld.mercurygram.HiddenAccountHelper.getFallbackVisibleAccount(-1);
+                 if (account != -1) {
+                     UserConfig.selectedAccount = account;
+                     UserConfig.getInstance(0).saveConfig(false);

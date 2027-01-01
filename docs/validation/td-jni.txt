@@ -1,0 +1,8 @@
+unidbg AndroidResolver(23) / ARM64 CPU simulation, no client or connection.
+The emulator runtime lacks __write_chk and __pwrite_chk, neither is exercised by these synchronous calls.
+b6dd60dcb20119d2693b06fe9d24134e8b2c6a48d073b68443885ed7fc7d9e77  libtdjsonjava.so
+version -> {"@type":"optionValueString","value":"1.8.66"}
+commit_hash -> {"@type":"optionValueString","value":"022d60202e446ad1287b9fb68e687c8a0760788b"}
+parseTextEntities -> {"@type":"formattedText","text":"\ud83c\udf0d\u7b80\u62a5","entities":[{"@type":"textEntity","offset":2,"length":2,"type":{"@type":"textEntityTypeBold"}}]}
+PASS ARM64 synchronous JsonClient.execute with no session
+BUILD SUCCESSFUL in 3s

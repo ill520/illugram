@@ -1,0 +1,151 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrShareServer.java b/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrShareServer.java
+index e0ec47f..60a32b9 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrShareServer.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrShareServer.java
+@@ -1,3 +1,4 @@
++// Modified by illgram on 2026-12-30.
+ package org.telegram.ui.QrShare;
+ 
+ import android.content.SharedPreferences;
+@@ -28,7 +29,7 @@ import java.util.Arrays;
+  * The server side of the QR screen ({@link QrShareView}). Anyone's theme is shown; the own one is set, and so is that of a
+  * public chat whose info one can change (an admin right). The rest is only for the own QR:
+  * <ul>
+- * <li>the link of the code: the username, a public phone number, or else a contact token, replaced when it expires;</li>
++ * <li>the link is a public username or an expiring contact token;</li>
+  * <li>"Remove message fee": the chip shows while messages from non-contacts cost stars; the free code is a no-paid-messages
+  * token, permanent (cached, shown at once) or, with the timer, a temporary one replaced every 30 seconds. Its link
+  * comes from the server; with a contact token (no username, no import by phone) it is t.me/contact/…?free=…, and only
+@@ -99,8 +100,7 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
+     private final Runnable saveTheme = this::saveTheme;
+ 
+     /**
+-     * Resolves the link of the QR: the public username of a user or a chat. The own QR without a username
+-     * leads to a public phone number, else to a contact token.
++     * A public phone number is not consent to print or encode it in a QR code.
+      */
+     static Link resolveLink(int account, long userId, long chatId) {
+         final MessagesController controller = MessagesController.getInstance(account);
+@@ -120,16 +120,22 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
+         if (username != null) {
+             return new Link(prefix + username, username, true, false, self, userId, self);
+         }
++        // UserObject's display name can fall back to the formatted phone number.
++        final String name = ContactsController.formatName(user);
+         if (!self) {
+-            return new Link(prefix, user != null ? UserObject.getUserName(user) : "", false, false, false, userId, false);
+-        }
+-        if (user != null && user.phone != null && isPhonePublic(account)) {
+-            final String phone = user.phone.startsWith("+") ? user.phone : "+" + user.phone;
+-            return new Link(prefix + phone, phone, false, false, true, userId, true);
++            return new Link(prefix, name, false, false, false, userId, false);
+         }
+         final TLRPC.TL_exportedContactToken cached = controller.getCachedContactToken();
+-        // until a token comes, there is no code
+-        return new Link(cached != null ? cached.url : null, user != null ? UserObject.getUserName(user) : "", false, true, true, userId, true);
++        return new Link(validContact(cached) ? cached.url : null, name, false, true, true, userId, true);
++    }
++
++    private static boolean validContact(TLRPC.TL_exportedContactToken token) {
++        return token != null && token.expires > System.currentTimeMillis() / 1000
++            && isContactLink(token.url);
++    }
++
++    private static boolean isContactLink(String url) {
++        return url != null && url.matches("https://(?:t\\.me|telegram\\.me|telegram\\.dog)/contact/[A-Za-z0-9_-]+={0,2}");
+     }
+ 
+     QrShareServer(int account, QrShareView view, Link link) {
+@@ -161,7 +167,8 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
+         NotificationCenter.getInstance(account).addWeakObserver(this, NotificationCenter.privacyRulesUpdated);
+         if (link.contactToken) {
+             contactToken = MessagesController.getInstance(account).getCachedContactToken();
+-            if (contactToken == null) {
++            if (!validContact(contactToken)) {
++                contactToken = null;
+                 requestContactToken();
+             } else {
+                 view.setLinkExpires(contactToken.expires);
+@@ -260,7 +267,7 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
+     private void requestContactToken() {
+         contactTokenRequestTime = SystemClock.elapsedRealtime();
+         MessagesController.getInstance(account).requestContactToken(token -> {
+-            if (released || token == null) {
++            if (released || !validContact(token)) {
+                 return;
+             }
+             contactToken = token;
+@@ -351,6 +358,13 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
+             if (mode == QrShareView.FEE_PAID || temporary != (mode == QrShareView.FEE_TIMER)) {
+                 return;
+             }
++            if (getFreeLink(res) == null) {
++                mode = QrShareView.FEE_PAID;
++                getPrefs().edit().putBoolean(PREF_NO_PAID_PERMANENT, false).apply();
++                view.setFreeLink(null);
++                view.cancelFree("INVALID_QR_LINK");
++                return;
++            }
+             if (!isTemporary(res)) {
+                 getPrefs().edit().putString(PREF_NO_PAID_TOKEN, res.token).putString(PREF_NO_PAID_URL, res.url).apply();
+             }
+@@ -375,10 +389,16 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
+     /** The server's link of the code; a permanent token cached by an older version may have none: built then. */
+     @Nullable
+     private String getFreeLink(TLRPC.TL_exportedNoPaidMessagesToken token) {
+-        if (!TextUtils.isEmpty(token.url) || link.url == null || link.contactToken) {
+-            return TextUtils.isEmpty(token.url) ? null : token.url;
++        // Older builds may have cached a phone-based URL, even for an account that now has a username.
++        String url = token.url;
++        if (TextUtils.isEmpty(url) && !link.contactToken && link.url != null && !TextUtils.isEmpty(token.token)) {
++            url = link.url + "?free=" + token.token;
+         }
+-        return link.url + "?free=" + token.token;
++        if (url == null) return null;
++        int query = url.indexOf("?free=");
++        if (query < 0 || !url.substring(query + 6).matches("[A-Za-z0-9_-]+={0,2}")) return null;
++        String base = url.substring(0, query);
++        return (link.contactToken ? isContactLink(base) : base.equals(link.url)) ? url : null;
+     }
+ 
+     /* Theme */
+@@ -683,39 +703,4 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
+         });
+     }
+ 
+-    /* Phone */
+-
+-    private static boolean isPhonePublic(int account) {
+-        ArrayList<TLRPC.PrivacyRule> rules = ContactsController.getInstance(account).getPrivacyRules(ContactsController.PRIVACY_RULES_TYPE_PHONE);
+-        if (rules == null) {
+-            return false;
+-        }
+-        int type = 2;
+-        for (TLRPC.PrivacyRule rule : rules) {
+-            if (rule instanceof TLRPC.TL_privacyValueAllowAll) {
+-                type = 0;
+-                break;
+-            } else if (rule instanceof TLRPC.TL_privacyValueDisallowAll) {
+-                type = 2;
+-                break;
+-            } else if (rule instanceof TLRPC.TL_privacyValueAllowContacts) {
+-                type = 1;
+-                break;
+-            }
+-        }
+-        if (type == 2) {
+-            rules = ContactsController.getInstance(account).getPrivacyRules(ContactsController.PRIVACY_RULES_TYPE_ADDED_BY_PHONE);
+-            if (rules == null || rules.isEmpty()) {
+-                return true;
+-            }
+-            for (TLRPC.PrivacyRule rule : rules) {
+-                if (rule instanceof TLRPC.TL_privacyValueAllowAll) {
+-                    return true;
+-                } else if (rule instanceof TLRPC.TL_privacyValueDisallowAll || rule instanceof TLRPC.TL_privacyValueAllowContacts) {
+-                    return false;
+-                }
+-            }
+-        }
+-        return type == 0 || type == 1;
+-    }
+ }

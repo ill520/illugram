@@ -1,0 +1,31 @@
+{
+  "checked_apk": false,
+  "checked_checkout": true,
+  "notice_count": 24,
+  "sha256": {
+    "assets/fluxgram/notices/ATTRIBUTION.md": "140a0fd3e827e222739f9829f1c40ba7b0b59c4a26dad378853422297cf19908",
+    "assets/fluxgram/notices/Apache-2.0.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "assets/fluxgram/notices/Gradle.txt": "76b57a088de86ba69b38f4572e1cdacf6f5ba546de21c47080632c4923452d2b",
+    "assets/fluxgram/notices/MPL-2.0.txt": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5",
+    "assets/fluxgram/notices/NDK.txt": "beb1d0e0a177268fff88fff8f6e2016ff3f0a4712770a1e5fe107865312f4376",
+    "assets/fluxgram/notices/Native.txt": "30c163f81b1a4f34cf11ef622f5675fba16dd1dee4bde2b7f8bdd57e68d8ec82",
+    "assets/fluxgram/notices/Rust-stdlib.txt": "ea3d2b32adca28358f42fe886decbfe3559b51c009db7060519df7079b2fc2e8",
+    "assets/fluxgram/notices/Rust.txt": "3cf87fe7a1f30415771035a2e30f85471735cd16e3b6900c4ad31f0d3ee978c8",
+    "assets/fluxgram/notices/SOURCES.md": "8b2e553e77c99f36179beb6329aef4200a263d29a23ad3fa09cea920b3693b5b",
+    "assets/fluxgram/notices/Supplement.md": "dbebc130b86d02dbf53ee7b987fe733b21693027a03faa88c046d5e627f2d150",
+    "assets/fluxgram/notices/emoji/Noto-AUTHORS.txt": "451de3fcfd07574e43cb5131f7a6cc688372fa8b1d4f52c26d1a3f7ce03aff32",
+    "assets/fluxgram/notices/emoji/Noto-OFL.txt": "79d348cb5161481f603dcda564fb129a9b2c11d7012dcad820af045fed75c020",
+    "assets/fluxgram/notices/emoji/Noto-graphics-LICENSE.txt": "611ceab36dae96644ca84e8ace6873821790192bf6f73b0d0624a21b24b4b332",
+    "assets/fluxgram/notices/emoji/Noto-region-flags-LICENSE.txt": "1f93b559ef41064b9aaf5c68ce66f8343cf75ad81540db0f1f24d9f49380e00f",
+    "assets/fluxgram/notices/emoji/Twemoji-LICENSE-GRAPHICS.txt": "55bfbc1759943f7d19acfc68e35644b7fbe10cd8d39ab3551ce5ecff5dda9979",
+    "assets/fluxgram/notices/jlatexmath/BaKoMa-LICENCE.txt": "38bc44083061022dd535abf9b54d8665ecac80da6f99d07c6c6abfacb57adb25",
+    "assets/fluxgram/notices/jlatexmath/COPYING.txt": "df84246204e3c54cd24aebbc23714235f5fc41d754d53b65444a2afbf070130f",
+    "assets/fluxgram/notices/jlatexmath/FONT-CREDITS.txt": "a7c9f658d0cd2ac09f8fd187a6aa1c96783f36b29081c1b7d674ade50ebd03ce",
+    "assets/fluxgram/notices/jlatexmath/Knuth_License.txt": "114ed78a55eb34a43a6de79ca6b03fcd64e94915ba9dbf5a1bc6db5156c89dd4",
+    "assets/fluxgram/notices/jlatexmath/LICENSE.txt": "131c9faef196b36cb042ab2341e71c6c958e769e3a01ed7f5fb97b17532e2df2",
+    "assets/fluxgram/notices/jlatexmath/OFL.txt": "b23d4d92b12e43d1901fab58835f6bd0c0449ea0c879e63410eef2c9a45ff301",
+    "assets/fluxgram/notices/web/DOMPurify-ATTRIBUTION.txt": "bbd2d50db2a36642396a0378007e5289d3641bac1ffa80997cbcdd1a9f030e5e",
+    "assets/fluxgram/notices/web/DOMPurify-LICENSE.txt": "b188c12988c1abfb31ba5729212b88122d78f528a5ad781d487998a534976cd5",
+    "assets/fluxgram/notices/web/Readability-LICENSE.txt": "a5b1e8181751ce05b85b7bfaa832b785e87086250a5148e679d17ca9bdcfa958"
+  }
+}

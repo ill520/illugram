@@ -1,0 +1,189 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Stories/StoryViewer.java b/TMessagesProj/src/main/java/org/telegram/ui/Stories/StoryViewer.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Stories/StoryViewer.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Stories/StoryViewer.java
+@@ -26,7 +26,6 @@
+ import android.net.Uri;
+ import android.os.Build;
+ import android.text.TextUtils;
+-import android.util.LongSparseArray;
+ import android.util.SparseArray;
+ import android.view.GestureDetector;
+ import android.view.Gravity;
+@@ -238,7 +237,6 @@
+     private boolean isLikesReactions;
+     private float lastStoryContainerHeight;
+
+-    private static final LongSparseArray<CharSequence> replyDrafts = new LongSparseArray<>();
+     public boolean fromBottomSheet;
+     private boolean paused;
+     private long playerSavedPosition;
+@@ -3008,29 +3006,61 @@
+         }
+     }
+
++    // 动态回复按账号、本人、发布者和动态编号隔离。只保留内存快照。
++    private static final class ReplyDrafts {
++        final long owner;
++        final java.util.HashMap<String, CharSequence> entries = new java.util.HashMap<>();
++
++        ReplyDrafts(long owner) {
++            this.owner = owner;
++        }
++    }
++
++    private static final java.util.HashMap<Integer, ReplyDrafts> replyDrafts = new java.util.HashMap<>();
++
++    public static void forgetReplyDrafts(int account) {
++        replyDrafts.remove(account);
++    }
++
++    private ReplyDrafts draftsFor(long dialogId, TL_stories.StoryItem storyItem, boolean create) {
++        if (dialogId == 0 || storyItem == null || storyItem.dialogId != dialogId) {
++            return null;
++        }
++        long owner = UserConfig.getInstance(currentAccount).getClientUserId();
++        ReplyDrafts drafts = replyDrafts.get(currentAccount);
++        if (drafts != null && drafts.owner != owner) {
++            forgetReplyDrafts(currentAccount);
++            drafts = null;
++        }
++        if (owner != 0 && drafts == null && create) {
++            drafts = new ReplyDrafts(owner);
++            replyDrafts.put(currentAccount, drafts);
++        }
++        return drafts;
++    }
++
+     public void saveDraft(long dialogId, TL_stories.StoryItem storyItem, CharSequence text) {
+-        if (dialogId == 0 || storyItem == null) {
++        if (TextUtils.isEmpty(text)) {
++            clearDraft(dialogId, storyItem);
+             return;
+         }
+-        replyDrafts.put(draftHash(dialogId, storyItem), text);
++        ReplyDrafts drafts = draftsFor(dialogId, storyItem, true);
++        if (drafts != null) {
++            drafts.entries.put(dialogId + ":" + storyItem.id, TextUtils.stringOrSpannedString(text));
++        }
+     }
+
+     public CharSequence getDraft(long dialogId, TL_stories.StoryItem storyItem) {
+-        if (dialogId == 0 || storyItem == null) {
+-            return "";
+-        }
+-        return replyDrafts.get(draftHash(dialogId, storyItem), "");
++        ReplyDrafts drafts = draftsFor(dialogId, storyItem, false);
++        CharSequence text = drafts == null ? null : drafts.entries.get(dialogId + ":" + storyItem.id);
++        return text == null ? "" : text;
+     }
+
+     public void clearDraft(long dialogId, TL_stories.StoryItem storyItem) {
+-        if (dialogId == 0 || storyItem == null) {
+-            return;
+-        }
+-        replyDrafts.remove(draftHash(dialogId, storyItem));
+-    }
+-
+-    private long draftHash(long dialogId, TL_stories.StoryItem oldStoryItem) {
+-        return dialogId + (dialogId >> 16) + ((long) oldStoryItem.id << 16);
++        ReplyDrafts drafts = draftsFor(dialogId, storyItem, false);
++        if (drafts != null) {
++            drafts.entries.remove(dialogId + ":" + storyItem.id);
++        }
+     }
+
+     public void onResume() {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Stories/PeerStoriesView.java b/TMessagesProj/src/main/java/org/telegram/ui/Stories/PeerStoriesView.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Stories/PeerStoriesView.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Stories/PeerStoriesView.java
+@@ -3428,8 +3428,13 @@
+             @Override
+             public void onMessageSend(CharSequence message, boolean notify, int scheduleDate, int scheduleRepeatPeriod, long payStars) {
+                 if (isRecording) {
++                    final int sentAccount = currentAccount;
++                    final long sentDialog = dialogId;
++                    final TL_stories.StoryItem sentStory = currentStory.storyItem;
+                     AndroidUtilities.runOnUIThread(() -> {
+-                        afterMessageSend(payStars <= 0);
++                        if (sentAccount == currentAccount && sentDialog == dialogId && sentStory == currentStory.storyItem) {
++                            afterMessageSend(payStars <= 0);
++                        }
+                     }, 200);
+                 } else {
+                     afterMessageSend(payStars <= 0);
+@@ -4146,16 +4151,29 @@
+         });
+     }
+
++    // 换发布者前把输入存回原动态，避免复用输入框时带到另一条同号动态。
++    private void saveReplyBeforeSwitch(long nextDialogId) {
++        if (dialogId == nextDialogId) {
++            return;
++        }
++        if (chatActivityEnterView != null) {
++            if (currentAccount == storyViewer.currentAccount && currentStory.storyItem != null && !messageSent) {
++                storyViewer.saveDraft(dialogId, currentStory.storyItem, chatActivityEnterView.getEditField().getText());
++            }
++            chatActivityEnterView.getEditField().setText("");
++        }
++        currentStory.clear();
++    }
++
+     public void setDay(long dialogId, ArrayList<Integer> day, int selectedPosition) {
++        saveReplyBeforeSwitch(dialogId);
+         this.dialogId = dialogId;
+         this.day = day;
+         bindInternal(selectedPosition);
+     }
+
+     public void setDialogId(long dialogId, int selectedPosition) {
+-        if (this.dialogId != dialogId) {
+-            currentStory.clear();
+-        }
++        saveReplyBeforeSwitch(dialogId);
+         this.dialogId = dialogId;
+         this.day = null;
+         bindInternal(selectedPosition);
+@@ -4436,6 +4454,7 @@
+         if (this.dialogId == dialogId && day == null) {
+             return;
+         }
++        saveReplyBeforeSwitch(dialogId);
+         this.dialogId = dialogId;
+         updateStoryItems();
+         updateSelectedPosition();
+@@ -5139,11 +5158,11 @@
+         }
+         if (!(
+             oldUploadingStory != null && oldUploadingStory.path != null && oldUploadingStory.path.equals(currentStory.getLocalPath()) ||
+-            (oldStoryItem != null && currentStory.storyItem != null && oldStoryItem.id == currentStory.storyItem.id)
++            (oldStoryItem != null && currentStory.storyItem != null && oldStoryItem.dialogId == dialogId && oldStoryItem.id == currentStory.storyItem.id)
+         )) {
+             storyChanged = true;
+             if (chatActivityEnterView != null) {
+-                if (oldStoryItem != null && !TextUtils.isEmpty(chatActivityEnterView.getEditField().getText())) {
++                if (oldStoryItem != null && !messageSent && currentAccount == storyViewer.currentAccount) {
+                     storyViewer.saveDraft(oldStoryItem.dialogId, oldStoryItem, chatActivityEnterView.getEditField().getText());
+                 }
+                 chatActivityEnterView.getEditField().setText(storyViewer.getDraft(dialogId, currentStory.storyItem));
+@@ -6274,6 +6293,9 @@
+     }
+
+     public void setAccount(int currentAccount) {
++        if (this.currentAccount != currentAccount) {
++            saveReplyBeforeSwitch(0);
++        }
+         this.currentAccount = currentAccount;
+         storiesController = MessagesController.getInstance(currentAccount).storiesController;
+         emojiAnimationsOverlay.setAccount(currentAccount);
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
+@@ -14414,6 +14414,7 @@
+         } else {
+             getConnectionsManager().cleanup(type == 2);
+         }
++        org.telegram.ui.Stories.StoryViewer.forgetReplyDrafts(currentAccount);
+         getUserConfig().clearConfig();
+         if (approvalUid > 0) {
+             org.fluxgram.ui.ApprovalStorage.logout(ApplicationLoader.applicationContext, approvalOwner);

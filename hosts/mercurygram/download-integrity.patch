@@ -1,0 +1,32 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/FileLoadOperation.java b/TMessagesProj/src/main/java/org/telegram/messenger/FileLoadOperation.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/FileLoadOperation.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/FileLoadOperation.java
+@@ -1599,7 +1599,28 @@
+     private void onFinishLoadingFile(final boolean increment, int finishCode, boolean preload) {
+         if (state != stateDownloading && state != stateCancelling) {
+             return;
+         }
++        // illgram 于 2026-12-30 修改。空分片或偏移错误不能证明普通文档已下完。
++        // 预载、流媒体和大小仅供估算的资源沿用原逻辑。失败时保留临时文件和分片索引。
++        boolean fullDocument = finishCode == FINISH_CODE_DEFAULT && totalBytesCount > 0
++                && !preload && !isPreloadVideoOperation && preloadPrefixSize == 0 && !isStory
++                && !isStream && stream == null && !ungzip && !encryptFile
++                && currentType == ConnectionsManager.FileTypeFile && location instanceof TLRPC.TL_inputDocumentFileLocation
++                && "".equals(location.thumb_size);
++        boolean missingBytes = downloadedBytes < totalBytesCount;
++        if (fullDocument && !missingBytes && notLoadedBytesRanges != null) {
++            // 整块断点恢复时可能留下 [文件长度, 文件长度) 空区间。
++            for (Range range : notLoadedBytesRanges) {
++                if (Math.max(0L, range.start) < Math.min(totalBytesCount, range.end)) {
++                    missingBytes = true;
++                    break;
++                }
++            }
++        }
++        if (fullDocument && missingBytes) {
++            onFail(false, state == stateCancelling ? 1 : 0);
++            return;
++        }
+         state = stateFinished;
+         notifyStreamListeners();
+         cleanup();

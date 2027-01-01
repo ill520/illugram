@@ -1,0 +1,7 @@
+diff --git a/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java b/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
+--- a/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
++++ b/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
+@@ -37,2 +37,3 @@
+   INAPP_CAMERA(MEDIA, DEVICE, "inappCamera", true, "应用内相机", "In-app camera", "从附件面板直接拍摄", "Take photos from the attachment panel"),
++  B8_SINGLEVOICE(MEDIA, "singlevoice", "语音单条播放", "Play one voice message", "手动点播一条语音，听完即停", "Stop after a voice message you play manually", "ChatActivity.java", "singlevoice"),
+   HIDE_CAMERA_TILE(MEDIA, DEVICE, "mg_hideCameraTile", false, "隐藏相机入口", "Hide camera tile", "附件面板不再显示系统相机", "Hide the system camera in attachments"),

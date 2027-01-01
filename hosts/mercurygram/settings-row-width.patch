@@ -1,0 +1,14 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+@@ -1418,6 +1418,10 @@
+             // 常规双行仍为 60dp。仅扩展行在译文换行时自适应，避免截断。
+             if (boundSetting != null && twoLines) {
++                // 分组底色按首个可见行的宽度绘制。与原生行等宽，避免滚动时右侧漏刷。
++                if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.AT_MOST) {
++                    widthMeasureSpec = MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.EXACTLY);
++                }
+                 super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+                 setMeasuredDimension(getMeasuredWidth(), Math.max(dp(60), getMeasuredHeight() + dp(12)));
+                 return;
+             }

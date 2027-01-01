@@ -1,0 +1,1284 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+package org.telegram.ui;
+
+import static org.junit.Assert.*;
+import android.content.SharedPreferences;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Properties;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
+import org.robolectric.util.ReflectionHelpers;
+import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.SharedConfig;
+import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.voip.CallRouteConsent;
+import org.telegram.messenger.voip.CallRoutePreferences;
+import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.INavigationLayout;
+import org.fluxgram.ui.SettingsHub;
+import org.fluxgram.ui.SettingsRegistry;
+import it.belloworld.mercurygram.ui.MercurygramSettingsActivity;
+import org.telegram.tgnet.AccountRoute;
+import org.telegram.tgnet.ConnectionsManager;
+import org.telegram.tgnet.DevicePrivacy;
+import org.telegram.ui.Components.UItem;
+import org.telegram.utils.proxy.ProxySettings;
+
+/** 运行宿主类，只在 JNI 边界截获参数，不发请求，不保留认证内容。 */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34, manifest = Config.NONE, application = android.app.Application.class,
+        shadows = AccountRouteTest.NativeBoundary.class)
+public class AccountRouteTest {
+    @Implements(value = ConnectionsManager.class, isInAndroidSdk = false)
+    public static class NativeBoundary {
+        static final Map<Integer, String> seen = new HashMap<>();
+        static final Map<Integer, Boolean> randomAtRoute = new HashMap<>();
+        @Implementation
+        protected static void native_setProxySettings(int account, String address, int port,
+                                                       String user, String password, String secret) {
+            seen.put(account, address + ":" + port);
+            // 记录首次下发，避免后续更新掩盖先联网、后设定的错误。
+            randomAtRoute.putIfAbsent(account, DevicePrivacy.isRandom(account));
+        }
+    }
+
+    SharedPreferences prefs;
+    ProxySettings socks;
+    String key;
+
+    @Before public void start() {
+        new it.belloworld.mercurygram.ModulesHostTest().context();
+        // 每个场景使用本次沙箱的磁盘，不能沿用上一场景的静态登录记录。
+        ReflectionHelpers.setStaticField(DevicePrivacy.class, "store", null);
+        for (String field : new String[]{"pending", "pendingTokens", "entryTypes", "editPeriods",
+                "activating", "pairingWait"}) {
+            try {
+                AccountRoute.class.getDeclaredField(field);
+                ((Map<?, ?>) ReflectionHelpers.getStaticField(AccountRoute.class, field)).clear();
+            } catch (NoSuchFieldException oldHost) {
+                // 旧宿主尚无登录标识或激活状态。
+            }
+        }
+        ((java.util.Set<?>) ReflectionHelpers.getStaticField(AccountRoute.class, "waiting")).clear();
+        ((java.util.Set<?>) ReflectionHelpers.getStaticField(DevicePrivacy.class, "initialized")).clear();
+        prefs = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", 0);
+        SharedConfig.mg_useTor = false;
+        SharedConfig.loadProxyList();
+        socks = ProxySettings.builder().setType(ProxySettings.Type.SOCKS5).setAddress("192.0.2.1").setPort(1234).build();
+        SharedConfig.proxyList.add(new SharedConfig.ProxyInfo(socks));
+        key = AccountRoute.id(socks);
+        NativeBoundary.seen.clear();
+        NativeBoundary.randomAtRoute.clear();
+    }
+
+    @Test public void loginCancellationAndIsolation() {
+        AccountRoute.select(50, key, true);
+        AccountRoute.select(51, AccountRoute.DIRECT, true);
+        assertEquals("192.0.2.1:1234", NativeBoundary.seen.get(50));
+        assertEquals(":1080", NativeBoundary.seen.get(51));
+        assertTrue(AccountRoute.inUse(socks));
+        assertFalse(prefs.contains("illgram.accountRoute.50"));
+        AccountRoute.cancel(50);
+        assertEquals("127.0.0.1:1", NativeBoundary.seen.get(50));
+        assertEquals(":1080", NativeBoundary.seen.get(51));
+        assertTrue(AccountRoute.follows(50));
+        assertFalse(AccountRoute.inUse(socks));
+    }
+
+    @Test public void savedProxyRotationLossAndLogout() {
+        AccountRoute.select(199, key, true);
+        AccountRoute.signedIn(199);
+        AccountRoute.cancel(199);
+        assertEquals(key, prefs.getString("illgram.accountRoute.199", null));
+        NativeBoundary.seen.clear();
+        AccountRoute.apply(199);
+        assertEquals("192.0.2.1:1234", NativeBoundary.seen.get(199));
+        assertNotNull(AccountRoute.callProxy(199));
+        SharedConfig.deleteProxy(SharedConfig.proxyList.get(0));
+        assertNotNull(AccountRoute.lookup(key));
+        assertTrue(AccountRoute.applyOverride(199));
+        SharedConfig.proxyList.clear();
+        AccountRoute.apply(199);
+        assertEquals("127.0.0.1:1", NativeBoundary.seen.get(199));
+        assertThrows(java.io.IOException.class, () -> AccountRoute.open(new java.net.URL("https://example.invalid"), 199));
+        AccountRoute.logout(199);
+        assertTrue(AccountRoute.follows(199));
+    }
+
+    @Test public void globalDirectTorAndWeb() {
+        assertTrue(AccountRoute.follows(8));
+        AccountRoute.apply(8);
+        assertEquals(":1080", NativeBoundary.seen.get(8));
+        SharedPreferences.Editor editor = prefs.edit().putBoolean("proxy_enabled", true);
+        socks.toSharedPreferences(editor);
+        editor.apply();
+        AccountRoute.apply(8);
+        assertEquals("192.0.2.1:1234", NativeBoundary.seen.get(8));
+        AccountRoute.select(8, AccountRoute.DIRECT, false);
+        SharedConfig.mg_useTor = true;
+        assertFalse(AccountRoute.applyOverride(8));
+        SharedConfig.mg_useTor = false;
+        assertTrue(AccountRoute.applyOverride(8));
+        assertEquals(":1080", NativeBoundary.seen.get(8));
+        assertFalse(AccountRoute.usable(ProxySettings.builder().setType(ProxySettings.Type.WEB).setAddress("example.invalid").build()));
+    }
+
+    @Test public void environmentRowsAndPendingChoice() {
+        AccountProxyActivity page = new AccountProxyActivity(51, true);
+        ArrayList<UItem> rows = new ArrayList<>();
+        page.fillItems(rows, null);
+        assertEquals(3, rows.size());
+        assertFalse(rows.get(0).checked);
+        page.onClick(rows.get(0), null, 0, 0, 0);
+        rows.clear();
+        page.fillItems(rows, null);
+        assertTrue(rows.get(0).checked);
+        UItem option = rows.stream().filter(row -> socks.equals(row.object)).findFirst().orElseThrow();
+        page.onClick(option, null, rows.indexOf(option), 0, 0);
+        rows.clear();
+        page.fillItems(rows, null);
+        assertTrue(rows.stream().anyMatch(row -> socks.equals(row.object) && row.checked));
+        assertTrue(NativeBoundary.seen.isEmpty());
+        page.onClick(rows.get(0), null, 0, 0, 0);
+        rows.clear();
+        page.fillItems(rows, null);
+        assertEquals(3, rows.size());
+        assertFalse(rows.get(0).checked);
+        assertTrue(AccountRoute.follows(51));
+    }
+
+    @Test public void unselectedSlotStaysBlockedUntilChoice() {
+        AccountRoute.initialize(51);
+        assertEquals("127.0.0.1:1", NativeBoundary.seen.get(51));
+        AccountRoute.select(51, key, true);
+        AccountRoute.initialize(51);
+        assertEquals("192.0.2.1:1234", NativeBoundary.seen.get(51));
+        AccountRoute.cancel(51);
+        assertTrue(AccountRoute.follows(51));
+    }
+
+    // 只把全局配置指向测试沙盒，避免读取配置时启动真实消息控制器。
+    @Implements(value = org.telegram.messenger.MessagesController.class, isInAndroidSdk = false)
+    public static class TestMainSettings {
+        @Implementation
+        protected static SharedPreferences getGlobalMainSettings() {
+            return ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", 0);
+        }
+    }
+
+    @Test @Config(shadows = {TestMainSettings.class, NativeBoundary.class})
+    public void torRestoresUserLoopbackWithoutChangingPool() throws Exception {
+        ProxySettings local = ProxySettings.builder().setAddress("127.0.0.1").setPort(19050).build();
+        SharedConfig.ProxyInfo selected = new SharedConfig.ProxyInfo(local);
+        SharedConfig.proxyList.add(selected);
+        SharedConfig.currentProxy = selected;
+        SharedConfig.saveProxyList();
+        String pool = prefs.getString("proxy_list", null);
+        assertNotNull(pool);
+        SharedPreferences.Editor editor = prefs.edit().putBoolean("proxy_enabled", true);
+        local.toSharedPreferences(editor);
+        editor.apply();
+        it.belloworld.mercurygram.tor.MgTorClient.snapshotCurrentProxy();
+        assertTrue(prefs.getBoolean("mg_tor_savedProxy_present", false));
+        SharedConfig.mg_useTor = true;
+        Class<?> tor = it.belloworld.mercurygram.tor.MgTorClient.class;
+        java.lang.reflect.Method pin = tor.getDeclaredMethod("commitBlockingStubToDisk");
+        pin.setAccessible(true);
+        pin.invoke(null);
+        SharedConfig.publishMgInternalTorProxy(1);
+        SharedConfig.mg_useTor = false;
+        java.lang.reflect.Method restore = tor.getDeclaredMethod("restoreSnapshottedProxy");
+        restore.setAccessible(true);
+        restore.invoke(null);
+        SharedConfig.clearMgInternalTorProxy();
+        assertSame(selected, SharedConfig.currentProxy);
+        assertEquals(local, ProxySettings.fromSharedPreferences(prefs));
+        assertEquals(pool, prefs.getString("proxy_list", null));
+        assertTrue(SharedConfig.proxyList.contains(selected));
+        assertTrue(SharedConfig.proxyList.stream().anyMatch(p -> socks.equals(p.settings)));
+    }
+
+    @Test @Config(shadows = {TestMainSettings.class, NativeBoundary.class})
+    public void torOverridesMtprotoForNewSlotAndCall() throws Exception {
+        ProxySettings mt = ProxySettings.builder().setType(ProxySettings.Type.MTPROTO)
+                .setAddress("proxy.invalid").setPort(443).setSecret("00000000000000000000000000000000").build();
+        SharedPreferences.Editor editor = prefs.edit().putBoolean("proxy_enabled", true);
+        mt.toSharedPreferences(editor);
+        editor.apply();
+        it.belloworld.mercurygram.tor.MgTorClient.snapshotCurrentProxy();
+        SharedConfig.mg_useTor = true;
+        Class<?> tor = it.belloworld.mercurygram.tor.MgTorClient.class;
+        java.lang.reflect.Method publish = tor.getDeclaredMethod("persistProxyPortToDisk", int.class);
+        publish.setAccessible(true);
+        publish.invoke(null, 42001);
+        AccountRoute.apply(51);
+        assertEquals("127.0.0.1:42001", NativeBoundary.seen.get(51));
+        org.telegram.messenger.voip.Instance.Proxy proxy = AccountRoute.callProxy(51);
+        assertNotNull(proxy);
+        assertEquals("127.0.0.1", proxy.host);
+        assertEquals(42001, proxy.port);
+    }
+
+    @Test @Config(shadows = {TestMainSettings.class, NativeBoundary.class})
+    public void lateTorStopKeepsSamePortUserSelection() throws Exception {
+        checkLateTorStop(true);
+    }
+
+    @Test @Config(shadows = {TestMainSettings.class, NativeBoundary.class})
+    public void lateTorStopKeepsExplicitDisable() throws Exception {
+        checkLateTorStop(false);
+    }
+
+    private void checkLateTorStop(boolean selectNew) throws Exception {
+        SharedConfig.ProxyInfo previous = SharedConfig.proxyList.stream()
+                .filter(info -> info.settings.equals(socks)).findFirst().orElseThrow();
+        SharedConfig.ProxyInfo next = new SharedConfig.ProxyInfo(
+                ProxySettings.builder().setAddress("127.0.0.1").setPort(42001).build());
+        SharedConfig.proxyList.add(next);
+        SharedConfig.currentProxy = previous;
+        SharedConfig.saveProxyList();
+        String pool = prefs.getString("proxy_list", null);
+        assertNotNull(pool);
+        SharedPreferences.Editor editor = prefs.edit().putBoolean("proxy_enabled", !selectNew);
+        socks.toSharedPreferences(editor);
+        editor.commit();
+        it.belloworld.mercurygram.tor.MgTorClient.snapshotCurrentProxy();
+        SharedConfig.toggleMgUseTor();
+        Class<?> tor = it.belloworld.mercurygram.tor.MgTorClient.class;
+        java.lang.reflect.Method publish = tor.getDeclaredMethod("persistProxyPortToDisk", int.class);
+        publish.setAccessible(true);
+        publish.invoke(null, 42001);
+        SharedConfig.publishMgInternalTorProxy(42001);
+        SharedConfig.toggleMgUseTor();
+        editor = prefs.edit().putBoolean("proxy_enabled", selectNew);
+        if (selectNew) next.settings.toSharedPreferences(editor);
+        editor.commit();
+        if (selectNew) SharedConfig.currentProxy = next;
+        java.lang.reflect.Method restore = tor.getDeclaredMethod("restoreSnapshottedProxy");
+        restore.setAccessible(true);
+        restore.invoke(null);
+        SharedConfig.clearMgInternalTorProxy();
+        assertEquals(selectNew, prefs.getBoolean("proxy_enabled", !selectNew));
+        if (selectNew) {
+            assertSame(next, SharedConfig.currentProxy);
+            assertEquals(next.settings, ProxySettings.fromSharedPreferences(prefs));
+        }
+        assertFalse(prefs.getBoolean("mg_tor_savedProxy_present", false));
+        assertEquals(pool, prefs.getString("proxy_list", null));
+        assertTrue(SharedConfig.proxyList.contains(previous) && SharedConfig.proxyList.contains(next));
+    }
+
+    private ArrayList<UItem> rows(AccountProxyActivity page) {
+        ArrayList<UItem> rows = new ArrayList<>();
+        page.fillItems(rows, null);
+        return rows;
+    }
+
+    private UItem randomOption(AccountProxyActivity page) {
+        return rows(page).stream().filter(row -> "使用随机手机信息".contentEquals(String.valueOf(row.text))
+                || "Use random phone information".contentEquals(String.valueOf(row.text)))
+                .findFirst().orElseThrow(() -> new AssertionError("缺少随机手机信息开关"));
+    }
+
+    private AccountProxyActivity firstLogin(int slot) throws Exception {
+        // 旧宿主也能编译同一用例；缺少公开入口时精确报出签名。
+        java.lang.reflect.Method factory = AccountProxyActivity.class.getMethod("forLogin", int.class);
+        assertTrue(java.lang.reflect.Modifier.isStatic(factory.getModifiers()));
+        assertEquals(AccountProxyActivity.class, factory.getReturnType());
+        return (AccountProxyActivity) factory.invoke(null, slot);
+    }
+
+    private android.app.Dialog showSettings(AccountProxyActivity page) {
+        android.app.Activity activity = org.robolectric.Robolectric.buildActivity(android.app.Activity.class).setup().get();
+        android.app.Dialog dialog = new android.app.Dialog(activity);
+        // 使用宿主 finishFragment 的弹窗关闭路径，实际调用 dismiss，不替换保存和关闭方法。
+        ReflectionHelpers.setField(page, "parentDialog", dialog);
+        dialog.show();
+        assertTrue(dialog.isShowing());
+        return dialog;
+    }
+
+    private void save(AccountProxyActivity page) {
+        ArrayList<UItem> items = rows(page);
+        int position = items.get(0).checked ? 3 : 2;
+        UItem button = items.get(position);
+        assertEquals(-5, button.id);
+        assertTrue("保存".equals(String.valueOf(button.text)) || "Save".equals(String.valueOf(button.text)));
+        page.onClick(button, null, position, 0, 0);
+    }
+
+    private Path profileFile() {
+        return ApplicationLoader.applicationContext.getNoBackupFilesDir().toPath().resolve("illgram-profiles-v1");
+    }
+
+    private Properties profiles() throws Exception {
+        Properties data = new Properties();
+        try (var input = Files.newInputStream(profileFile())) { data.load(input); }
+        return data;
+    }
+
+    private SharedPreferences progress(int slot) {
+        return ApplicationLoader.applicationContext.getSharedPreferences(slot == 0 ? "logininfo2" : "logininfo2_" + slot, 0);
+    }
+
+    private void prepareEdits() {
+        assertTrue(AccountRoute.saveLogin(0, AccountRoute.DIRECT, true, false));
+        assertTrue(AccountRoute.saveLogin(49, key, true, true));
+        assertTrue(progress(0).edit().putInt("step", 2).commit());
+        assertTrue(progress(49).edit().putInt("step", 3).commit());
+        UserConfig.getInstance(49).retainLoginSlot();
+        NativeBoundary.seen.clear();
+        org.robolectric.shadows.ShadowToast.reset();
+    }
+
+    private void verifyFirstLogin(Properties before) throws Exception {
+        Properties after = profiles();
+        assertEquals(before.getProperty("login.0"), after.getProperty("login.0"));
+        assertEquals(before.getProperty("0"), after.getProperty("0"));
+        assertEquals(2, progress(0).getInt("step", -1));
+        assertEquals(AccountRoute.DIRECT, AccountRoute.choice(0));
+        assertTrue(AccountRoute.loginReady(0));
+        assertFalse(NativeBoundary.seen.containsKey(0));
+    }
+
+    private void endEdits() {
+        UserConfig.getInstance(49).releaseLoginSlot();
+        AccountRoute.abandonLogin(49);
+        AccountRoute.abandonLogin(0);
+    }
+
+    private String token(int slot) throws Exception {
+        String value = (String) AccountRoute.class.getMethod("loginToken", int.class).invoke(null, slot);
+        assertNotNull(value);
+        assertTrue(value.matches("[0-9a-f]{32}"));
+        return value;
+    }
+
+    private void mismatch(int slot, String marker) {
+        assertTrue(progress(slot).edit().putString("illgram_login", marker).putInt("step", 3).commit());
+        assertFalse(AccountRoute.beginLogin(slot, slot != 0));
+        assertFalse(AccountRoute.loginReady(slot));
+    }
+
+    @Test public void ordinaryEditKeepsTokenTimeAndProgress() throws Exception {
+        prepareEdits();
+        try {
+            String value = token(49);
+            assertTrue(progress(49).edit().putString("illgram_login", value).commit());
+            String started = profiles().getProperty("login.49").split("\\|")[0];
+            AccountProxyActivity page = firstLogin(49);
+            android.app.Dialog dialog = showSettings(page);
+            page.onClick(randomOption(page), null, 0, 0, 0);
+            save(page);
+            assertFalse(dialog.isShowing());
+            assertFalse(DevicePrivacy.isRandom(49));
+            assertTrue(AccountRoute.loginReady(49));
+            assertEquals(value, token(49));
+            assertEquals(started, profiles().getProperty("login.49").split("\\|")[0]);
+            assertEquals(Map.of("step", 3, "illgram_login", value), progress(49).getAll());
+        } finally {
+            endEdits();
+        }
+    }
+
+    @Test public void onlyExplicitSaveRepairsMismatchedProgress() throws Exception {
+        prepareEdits();
+        try {
+            String other = token(0);
+            assertTrue(progress(0).edit().putString("illgram_login", other).commit());
+            String original = token(49);
+            Properties before = profiles();
+            mismatch(49, other);
+            AccountProxyActivity cancelled = firstLogin(49);
+            android.app.Dialog dialog = showSettings(cancelled);
+            cancelled.onClick(randomOption(cancelled), null, 0, 0, 0);
+            assertTrue(cancelled.onBackPressed(true));
+            dialog.dismiss();
+            assertFalse(dialog.isShowing());
+            assertFalse(AccountRoute.loginReady(49));
+            assertEquals(before, profiles());
+            assertEquals(Map.of("step", 3, "illgram_login", other), progress(49).getAll());
+
+            AccountProxyActivity page = firstLogin(49);
+            dialog = showSettings(page);
+            save(page);
+            assertFalse(dialog.isShowing());
+            assertTrue(AccountRoute.loginReady(49));
+            assertNotEquals(original, token(49));
+            assertNotEquals(other, token(49));
+            assertTrue(progress(49).getAll().isEmpty());
+            assertTrue(DevicePrivacy.isRandom(49));
+            assertEquals(key, AccountRoute.choice(49));
+            assertEquals(other, token(0));
+            assertEquals(other, progress(0).getString("illgram_login", null));
+            verifyFirstLogin(before);
+        } finally {
+            endEdits();
+        }
+    }
+
+    @Test public void staleRecoveryPageCannotClearNewerProgress() throws Exception {
+        prepareEdits();
+        try {
+            mismatch(49, "a".repeat(32));
+            Properties before = profiles();
+            AccountProxyActivity page = firstLogin(49);
+            android.app.Dialog dialog = showSettings(page);
+            assertTrue(progress(49).edit().putString("illgram_login", "b".repeat(32)).putInt("step", 8).commit());
+            save(page);
+            assertEquals(Map.of("step", 8, "illgram_login", "b".repeat(32)), progress(49).getAll());
+            assertEquals(before, profiles());
+            assertFalse(AccountRoute.loginReady(49));
+            if (dialog.isShowing()) dialog.dismiss();
+        } finally {
+            endEdits();
+        }
+    }
+
+    @Test public void recoveryKeepsUnmarkedLegacyProgress() throws Exception {
+        prepareEdits();
+        try {
+            mismatch(49, "a".repeat(32));
+            AccountProxyActivity page = firstLogin(49);
+            android.app.Dialog dialog = showSettings(page);
+            assertTrue(progress(49).edit().remove("illgram_login").putInt("step", 8).commit());
+            save(page);
+            assertFalse(dialog.isShowing());
+            assertTrue(AccountRoute.loginReady(49));
+            assertEquals(Map.of("step", 8), progress(49).getAll());
+        } finally {
+            endEdits();
+        }
+    }
+
+    @Test public void expiredAddingEditorClosesAndSecondSaveCannotBecomeFirstLogin() throws Exception {
+        prepareEdits();
+        try {
+            Properties before = profiles();
+            String value = before.getProperty("login.49");
+            long expires = System.currentTimeMillis() + 2000;
+            before.setProperty("login.49", (expires - 86400000L) + value.substring(value.indexOf('|')));
+            try (var out = Files.newOutputStream(profileFile())) { before.store(out, null); }
+            ReflectionHelpers.setStaticField(DevicePrivacy.class, "store", null);
+            AccountProxyActivity page = firstLogin(49);
+            assertTrue(AccountRoute.isAddingLogin(49));
+            android.app.Dialog dialog = showSettings(page);
+            UItem button = rows(page).get(3);
+            assertEquals(-5, button.id);
+            // 固定原登录期，让时间跨过边界，不用换记录来模拟过期。
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(3));
+            long left = expires - System.currentTimeMillis();
+            if (left > 0) Thread.sleep(left + 10);
+            assertTrue(System.currentTimeMillis() >= expires);
+            page.onClick(button, null, 3, 0, 0);
+            boolean closed = !dialog.isShowing();
+            page.onClick(button, null, 3, 0, 0);
+            assertFalse(profiles().containsKey("login.49"));
+            assertFalse(profiles().containsKey("49"));
+            assertFalse(progress(49).contains("step"));
+            assertTrue("第一次保存即应退出", closed);
+            String toast = String.valueOf(org.robolectric.shadows.ShadowToast.getTextOfLatestToast());
+            assertTrue(toast, toast.contains("重新添加") || toast.contains("add the account again"));
+            verifyFirstLogin(before);
+        } finally {
+            endEdits();
+        }
+    }
+
+    @Test public void staleEditorCannotOverwriteReplacementInSameSlot() throws Exception {
+        prepareEdits();
+        try {
+            AccountProxyActivity page = firstLogin(49);
+            android.app.Dialog dialog = showSettings(page);
+            AccountRoute.abandonLogin(49);
+            assertTrue(AccountRoute.saveLogin(49, AccountRoute.DIRECT, false, true));
+            assertTrue(progress(49).edit().putInt("step", 8).commit());
+            Properties replacement = profiles();
+            NativeBoundary.seen.clear();
+            save(page);
+            assertFalse(dialog.isShowing());
+            assertNotNull(org.robolectric.shadows.ShadowToast.getTextOfLatestToast());
+            assertEquals(replacement, profiles());
+            assertEquals(8, progress(49).getInt("step", -1));
+            assertEquals(AccountRoute.DIRECT, AccountRoute.choice(49));
+            assertTrue(NativeBoundary.seen.isEmpty());
+            verifyFirstLogin(replacement);
+        } finally {
+            endEdits();
+        }
+    }
+
+    @Test public void brokenStorageWhileEditingWaitsForRepairWithoutChangingLoginPeriod() throws Exception {
+        prepareEdits();
+        byte[] original = Files.readAllBytes(profileFile());
+        try {
+            Properties before = profiles();
+            AccountProxyActivity page = firstLogin(49);
+            android.app.Dialog dialog = showSettings(page);
+            page.onClick(randomOption(page), null, 0, 0, 0);
+            byte[] broken = "49=\\u00".getBytes("UTF-8");
+            Files.write(profileFile(), broken);
+            save(page);
+            assertTrue(dialog.isShowing());
+            assertNotNull(org.robolectric.shadows.ShadowToast.getTextOfLatestToast());
+            assertFalse(AccountRoute.loginReady(49));
+            assertArrayEquals(broken, Files.readAllBytes(profileFile()));
+            assertTrue(NativeBoundary.seen.values().stream().allMatch("127.0.0.1:1"::equals));
+            Files.write(profileFile(), original);
+            save(page);
+            assertFalse(dialog.isShowing());
+            assertTrue(AccountRoute.loginReady(49));
+            assertTrue(AccountRoute.isAddingLogin(49));
+            assertFalse(DevicePrivacy.isRandom(49));
+            assertEquals(3, progress(49).getInt("step", -1));
+            assertEquals(before.getProperty("login.49").split("\\|")[0], profiles().getProperty("login.49").split("\\|")[0]);
+            assertEquals(key, AccountRoute.choice(49));
+            verifyFirstLogin(before);
+        } finally {
+            if (!AccountRoute.loginStorageReady()) Files.write(profileFile(), original);
+            endEdits();
+        }
+    }
+
+    @Test public void firstLoginSavesAndReopensOnOriginalSlot() throws Exception {
+        UserConfig config = UserConfig.getInstance(0);
+        assertTrue(AccountRoute.beginLogin(0, false));
+        assertEquals(Map.of(0, ":1080"), NativeBoundary.seen);
+        assertEquals(Map.of(0, false), NativeBoundary.randomAtRoute);
+        NativeBoundary.seen.clear();
+        NativeBoundary.randomAtRoute.clear();
+        config.retainLoginSlot();
+        try {
+            AccountProxyActivity page = firstLogin(0);
+            android.app.Dialog dialog = showSettings(page);
+            assertFalse(rows(page).get(0).checked);
+            page.onClick(rows(page).get(0), null, 0, 0, 0);
+            page.onClick(randomOption(page), null, 0, 0, 0);
+            page.onClick(rows(page).stream().filter(row -> socks.equals(row.object)).findFirst().orElseThrow(),
+                    null, 0, 0, 0);
+            assertTrue(NativeBoundary.seen.isEmpty());
+            save(page);
+            assertFalse(dialog.isShowing());
+            assertEquals(Boolean.TRUE, NativeBoundary.randomAtRoute.get(0));
+            assertEquals(Map.of(0, "192.0.2.1:1234"), NativeBoundary.seen);
+            assertFalse(prefs.contains("illgram.accountRoute.0"));
+            assertEquals(key, AccountRoute.choice(0));
+            assertTrue(config.hasLoginScreen());
+
+            AccountProxyActivity reopened = firstLogin(0);
+            assertTrue(rows(reopened).get(0).checked);
+            assertTrue(randomOption(reopened).checked);
+            assertTrue(rows(reopened).stream().anyMatch(row -> socks.equals(row.object) && row.checked));
+            NativeBoundary.seen.clear();
+            reopened.onClick(rows(reopened).get(0), null, 0, 0, 0);
+            assertTrue(reopened.onBackPressed(true));
+            assertEquals(key, AccountRoute.choice(0));
+            assertTrue(DevicePrivacy.isRandom(0));
+            assertTrue(NativeBoundary.seen.isEmpty());
+        } finally {
+            AccountRoute.abandonLogin(0);
+            config.releaseLoginSlot();
+        }
+        assertFalse(config.hasLoginScreen());
+        assertFalse(DevicePrivacy.isRandom(0));
+    }
+
+    @Test public void firstLoginFailureKeepsPageAndPinnedRoute() throws Exception {
+        UserConfig config = UserConfig.getInstance(7);
+        config.retainLoginSlot();
+        AccountRoute.select(7, key, true);
+        NativeBoundary.seen.clear();
+        android.content.Context previous = ApplicationLoader.applicationContext;
+        try {
+            AccountProxyActivity page = firstLogin(7);
+            android.app.Dialog dialog = showSettings(page);
+            assertTrue(rows(page).get(0).checked);
+            page.onClick(randomOption(page), null, 0, 0, 0);
+            ReflectionHelpers.setStaticField(DevicePrivacy.class, "store", null);
+            ApplicationLoader.applicationContext = new android.content.ContextWrapper(previous) {
+                @Override public java.io.File getNoBackupFilesDir() { return null; }
+            };
+            org.robolectric.shadows.ShadowToast.reset();
+            save(page);
+            assertTrue(dialog.isShowing());
+            assertNotNull(org.robolectric.shadows.ShadowToast.getTextOfLatestToast());
+            assertEquals(key, AccountRoute.choice(7));
+            assertTrue(NativeBoundary.seen.isEmpty());
+            assertTrue(config.hasLoginScreen());
+            ApplicationLoader.applicationContext = previous;
+            save(page);
+            assertFalse(dialog.isShowing());
+            assertTrue(DevicePrivacy.isRandom(7));
+            assertEquals("192.0.2.1:1234", NativeBoundary.seen.get(7));
+        } finally {
+            ApplicationLoader.applicationContext = previous;
+            AccountRoute.abandonLogin(7);
+            config.releaseLoginSlot();
+            ReflectionHelpers.setStaticField(DevicePrivacy.class, "store", null);
+        }
+        assertFalse(AccountRoute.hasLogin(7));
+        assertFalse(DevicePrivacy.isRandom(7));
+        assertFalse(AccountRoute.inUse(socks));
+    }
+
+    @Test public void firstLoginActivatedSlotOnlyShowsProxySettings() throws Exception {
+        UserConfig config = UserConfig.getInstance(49);
+        org.telegram.tgnet.TLRPC.TL_user user = new org.telegram.tgnet.TLRPC.TL_user();
+        user.id = 49;
+        ReflectionHelpers.setField(config, "currentUser", user);
+        try {
+            AccountProxyActivity page = firstLogin(49);
+            AccountProxyActivity original = new AccountProxyActivity(49, false);
+            assertEquals(original.getTitle(), page.getTitle());
+            assertEquals(rows(original).stream().map(row -> row.id).toList(), rows(page).stream().map(row -> row.id).toList());
+            assertTrue(NativeBoundary.seen.isEmpty());
+        } finally {
+            ReflectionHelpers.setField(config, "currentUser", null);
+        }
+    }
+
+    @Test public void randomOptionIndependentAndReset() {
+        AccountProxyActivity page = new AccountProxyActivity(51, true);
+        page.onClick(rows(page).get(0), null, 0, 0, 0);
+        assertFalse(randomOption(page).checked);
+        page.onClick(randomOption(page), null, 0, 0, 0);
+        UItem proxy = rows(page).stream().filter(row -> socks.equals(row.object)).findFirst().orElseThrow();
+        page.onClick(proxy, null, 0, 0, 0);
+        assertTrue(randomOption(page).checked);
+        assertTrue(rows(page).stream().anyMatch(row -> socks.equals(row.object) && row.checked));
+        page.onClick(randomOption(page), null, 0, 0, 0);
+        assertFalse(randomOption(page).checked);
+        assertTrue(rows(page).stream().anyMatch(row -> socks.equals(row.object) && row.checked));
+        page.onClick(randomOption(page), null, 0, 0, 0);
+        assertFalse(DevicePrivacy.isRandom(51));
+        assertTrue(NativeBoundary.seen.isEmpty());
+        page.onClick(rows(page).get(0), null, 0, 0, 0);
+        assertEquals(3, rows(page).size());
+        page.onClick(rows(page).get(0), null, 0, 0, 0);
+        assertFalse(randomOption(page).checked);
+        assertFalse(rows(page).stream().anyMatch(row -> socks.equals(row.object) && row.checked));
+        assertFalse(rows(new AccountProxyActivity(52, true)).get(0).checked);
+        int randomId = randomOption(page).id;
+        assertTrue(rows(new AccountProxyActivity(51, false)).stream().noneMatch(row -> row.id == randomId));
+    }
+
+    @Test public void randomChoiceBeforeRouteAndDefaultOnReuse() {
+        AccountProxyActivity page = new AccountProxyActivity(51, true);
+        page.onClick(rows(page).get(0), null, 0, 0, 0);
+        page.onClick(randomOption(page), null, 0, 0, 0);
+        page.onClick(rows(page).stream().filter(row -> socks.equals(row.object)).findFirst().orElseThrow(),
+                null, 0, 0, 0);
+        assertTrue(page.prepareLogin());
+        assertEquals(Boolean.TRUE, NativeBoundary.randomAtRoute.get(51));
+        assertTrue(DevicePrivacy.isRandom(51));
+        assertEquals("192.0.2.1:1234", NativeBoundary.seen.get(51));
+        assertFalse(DevicePrivacy.isRandom(52));
+        AccountRoute.abandonLogin(51);
+        NativeBoundary.randomAtRoute.clear();
+        assertTrue(new AccountProxyActivity(51, true).prepareLogin());
+        assertEquals(Boolean.FALSE, NativeBoundary.randomAtRoute.get(51));
+        assertEquals(":1080", NativeBoundary.seen.get(51));
+        assertFalse(DevicePrivacy.isRandom(51));
+        assertTrue(AccountRoute.follows(51));
+        AccountRoute.abandonLogin(51);
+    }
+
+    private void assertSaveFailure(AccountProxyActivity page) {
+        org.robolectric.shadows.ShadowToast.reset();
+        UItem button = rows(page).get(3);
+        assertEquals(-5, button.id);
+        page.onClick(button, null, 3, 0, 0);
+        assertTrue("保存失败仍写入路由的槽位 " + NativeBoundary.seen.keySet(), NativeBoundary.seen.isEmpty());
+        assertFalse(DevicePrivacy.isRandom(62));
+        String message = org.robolectric.shadows.ShadowToast.getTextOfLatestToast();
+        assertNotNull(message);
+        assertTrue("无法保存手机信息设置，请检查存储空间后重试".equals(message)
+                || "Could not save phone settings. Check storage and try again".equals(message));
+    }
+
+    @Test public void storageFailureStopsBeforeNetwork() throws java.io.IOException {
+        AccountProxyActivity page = new AccountProxyActivity(62, true);
+        page.onClick(rows(page).get(0), null, 0, 0, 0);
+        page.onClick(randomOption(page), null, 0, 0, 0);
+        android.content.Context previous = ApplicationLoader.applicationContext;
+        try {
+            // 仅在注入故障前模拟冷启动，隔离其他用例已经打开的存储。
+            ReflectionHelpers.setStaticField(DevicePrivacy.class, "store", null);
+            ApplicationLoader.applicationContext = new android.content.ContextWrapper(previous) {
+                @Override public java.io.File getNoBackupFilesDir() { return null; }
+            };
+            assertSaveFailure(page);
+            // 在测试沙箱内用普通文件占住目录位置，让原子写入真正失败。
+            java.io.File blocked = java.io.File.createTempFile("profiles", ".tmp", previous.getCacheDir());
+            ApplicationLoader.applicationContext = new android.content.ContextWrapper(previous) {
+                @Override public java.io.File getNoBackupFilesDir() { return blocked; }
+            };
+            assertSaveFailure(page);
+            // 只恢复文件系统，原页面和进程内的设备设置保持不变。
+            java.nio.file.Files.move(blocked.toPath(), blocked.toPath().resolveSibling(blocked.getName() + ".old"));
+            java.nio.file.Files.createDirectory(blocked.toPath());
+            assertTrue(page.prepareLogin());
+            assertEquals(Boolean.TRUE, NativeBoundary.randomAtRoute.get(62));
+            assertEquals(":1080", NativeBoundary.seen.get(62));
+            AccountRoute.abandonLogin(62);
+        } finally {
+            ApplicationLoader.applicationContext = previous;
+            ReflectionHelpers.setStaticField(DevicePrivacy.class, "store", null);
+        }
+    }
+
+    @Test public void onlyLastCancelledScreenClearsPendingProfile() {
+        UserConfig config = UserConfig.getInstance(60);
+        assertTrue(AccountRoute.saveLogin(60, key, true, true));
+        config.retainLoginSlot();
+        config.retainLoginSlot();
+        config.releaseLoginSlot();
+        assertTrue(DevicePrivacy.isRandom(60));
+        assertTrue(config.hasLoginScreen());
+        AccountRoute.abandonLogin(60);
+        config.releaseLoginSlot();
+        assertFalse(DevicePrivacy.isRandom(60));
+        assertFalse(config.hasLoginScreen());
+        ReflectionHelpers.setStaticField(DevicePrivacy.class, "store", null);
+        assertFalse(DevicePrivacy.isRandom(60));
+    }
+
+    @Test public void destroyedScreenResumesOnlyAfterAddAccountClick() {
+        UserConfig config = UserConfig.getInstance(61);
+        assertTrue(AccountRoute.saveLogin(61, key, true, true));
+        config.retainLoginSlot();
+        config.releaseLoginSlot();
+        assertFalse(config.hasLoginScreen());
+        NativeBoundary.seen.clear();
+        assertTrue(DevicePrivacy.isRandom(61));
+        assertEquals(key, AccountRoute.choice(61));
+        assertTrue(AccountRoute.isAddingLogin(61));
+        assertFalse(UserConfig.isAccountSlotInUse(61));
+        int slot = UserConfig.nextLoginAccount(true);
+        assertEquals(61, slot);
+        assertTrue(AccountProxyActivity.addAccount(slot) instanceof LoginActivity);
+        assertTrue(NativeBoundary.seen.isEmpty());
+        assertTrue(AccountRoute.beginLogin(slot, true));
+        assertEquals("192.0.2.1:1234", NativeBoundary.seen.get(61));
+        AccountRoute.abandonLogin(slot);
+        assertFalse(DevicePrivacy.isRandom(slot));
+        assertFalse(AccountRoute.hasLogin(slot));
+        assertTrue(AccountProxyActivity.addAccount(slot) instanceof AccountProxyActivity);
+    }
+
+    @Test public void sparseHostSlots() {
+        for (int slot : new int[]{0, 7, 8, 49, 50, 199}) {
+            UserConfig.includeSlot(slot);
+            assertSame(UserConfig.getInstance(slot), UserConfig.getInstance(slot));
+            assertNotSame(UserConfig.getInstance(slot), UserConfig.getInstance(slot + 1));
+        }
+        assertTrue(UserConfig.canAddAccount());
+        assertTrue(UserConfig.MAX_ACCOUNT_COUNT >= 200);
+    }
+
+    @Test public void expiredAdditionCannotBecomeFirstLoginWhenEditorReopens() throws Exception {
+        prepareEdits();
+        try {
+            Properties before = profiles();
+            String value = before.getProperty("login.49");
+            before.setProperty("login.49", (System.currentTimeMillis() - 25 * 3600000L)
+                    + value.substring(value.indexOf('|')));
+            try (var out = Files.newOutputStream(profileFile())) { before.store(out, null); }
+            ReflectionHelpers.setStaticField(DevicePrivacy.class, "store", null);
+            AccountProxyActivity stale = firstLogin(49);
+            android.app.Dialog dialog = showSettings(stale);
+            save(stale);
+            assertFalse(dialog.isShowing());
+            assertFalse(profiles().containsKey("login.49"));
+            assertTrue(UserConfig.getInstance(49).hasLoginScreen());
+            AccountProxyActivity reopened = firstLogin(49);
+            dialog = showSettings(reopened);
+            save(reopened);
+            assertFalse(dialog.isShowing());
+            assertFalse("原添加页重开设置后被写成首登", profiles().containsKey("login.49"));
+            assertFalse(profiles().containsKey("loginToken.49"));
+            assertFalse(AccountRoute.loginReady(49));
+            AccountRoute.abandonLogin(49);
+            verifyFirstLogin(before);
+        } finally {
+            endEdits();
+        }
+    }
+
+    @Test public void profileMismatchCanBeExplicitlyResetToGeneric() throws Exception {
+        prepareEdits();
+        try {
+            Properties before = profiles();
+            String old = before.getProperty("49");
+            before.setProperty("49", "0".equals(old) ? "1" : "0");
+            try (var out = Files.newOutputStream(profileFile())) { before.store(out, null); }
+            ReflectionHelpers.setStaticField(DevicePrivacy.class, "store", null);
+            assertFalse(AccountRoute.beginLogin(49, true));
+            assertFalse(AccountRoute.loginReady(49));
+            assertEquals(before, profiles());
+            AccountProxyActivity page = firstLogin(49);
+            android.app.Dialog dialog = showSettings(page);
+            assertTrue(randomOption(page).checked);
+            page.onClick(randomOption(page), null, 0, 0, 0);
+            assertFalse(randomOption(page).checked);
+            save(page);
+            assertFalse(dialog.isShowing());
+            assertFalse(DevicePrivacy.isRandom(49));
+            assertTrue(AccountRoute.loginReady(49));
+            assertTrue(AccountRoute.isAddingLogin(49));
+            assertEquals("192.0.2.1:1234", NativeBoundary.seen.get(49));
+            assertFalse(profiles().containsKey("49"));
+            assertTrue(profiles().getProperty("login.49").endsWith("|-1"));
+            verifyFirstLogin(before);
+        } finally {
+            endEdits();
+        }
+    }
+
+    @Test public void malformedAddingRecordCanBeExplicitlyReplaced() throws Exception {
+        prepareEdits();
+        try {
+            Properties before = profiles();
+            String previous = token(49);
+            assertTrue(progress(49).edit().putString("illgram_login", previous).commit());
+            before.setProperty("login.49", "bad|1|direct|-1");
+            try (var out = Files.newOutputStream(profileFile())) { before.store(out, null); }
+            ReflectionHelpers.setStaticField(DevicePrivacy.class, "store", null);
+            assertFalse(AccountRoute.beginLogin(49, true));
+            assertFalse(AccountRoute.loginReady(49));
+            assertEquals(before, profiles());
+            AccountProxyActivity page = firstLogin(49);
+            android.app.Dialog dialog = showSettings(page);
+            if (!rows(page).get(0).checked) page.onClick(rows(page).get(0), null, 0, 0, 0);
+            page.onClick(rows(page).stream().filter(row -> socks.equals(row.object)).findFirst().orElseThrow(),
+                    null, 0, 0, 0);
+            save(page);
+            assertFalse(dialog.isShowing());
+            assertTrue(AccountRoute.loginReady(49));
+            assertTrue(AccountRoute.isAddingLogin(49));
+            assertEquals(key, AccountRoute.choice(49));
+            assertNotEquals(previous, token(49));
+            assertTrue(progress(49).getAll().isEmpty());
+            verifyFirstLogin(before);
+        } finally {
+            endEdits();
+        }
+    }
+
+    @Test public void explicitCancelClearsOnlyMalformedEntryWithKnownOwner() throws Exception {
+        prepareEdits();
+        try {
+            Properties before = profiles();
+            before.setProperty("login.49", "");
+            try (var out = Files.newOutputStream(profileFile())) { before.store(out, null); }
+            ReflectionHelpers.setStaticField(DevicePrivacy.class, "store", null);
+            assertFalse(AccountRoute.beginLogin(49, true));
+            assertFalse(AccountRoute.loginReady(49));
+            AccountRoute.abandonLogin(49);
+            assertFalse(profiles().containsKey("login.49"));
+            assertFalse(profiles().containsKey("loginToken.49"));
+            assertFalse(profiles().containsKey("49"));
+            assertTrue(progress(49).getAll().isEmpty());
+            verifyFirstLogin(before);
+        } finally {
+            endEdits();
+        }
+    }
+
+    @Implements(value = org.telegram.utils.proxy.WebProxyTransport.class, isInAndroidSdk = false)
+    public static class UnavailableWeb {
+        static int attempts;
+        @Implementation protected static int start(String address, String secret) {
+            assertEquals("example.invalid", address);
+            attempts++;
+            return 0;
+        }
+        @Implementation protected static void stop() {}
+    }
+
+    @Config(shadows = {NativeBoundary.class, UnavailableWeb.class})
+    @Test public void failedWebProxyShowsProxyErrorAndAllowsRetryOnSamePage() throws Exception {
+        SharedPreferences.Editor editor = prefs.edit().putBoolean("proxy_enabled", true);
+        ProxySettings.builder().setType(ProxySettings.Type.WEB).setAddress("example.invalid")
+                .setSecret("0".repeat(32)).build().toSharedPreferences(editor);
+        assertTrue(editor.commit());
+        UnavailableWeb.attempts = 0;
+        org.robolectric.shadows.ShadowToast.reset();
+        AccountProxyActivity page = new AccountProxyActivity(49, true);
+        android.app.Dialog dialog = showSettings(page);
+        try {
+            page.onClick(rows(page).get(2), null, 2, 0, 0);
+            assertTrue(UnavailableWeb.attempts > 0);
+            assertTrue(dialog.isShowing());
+            String message = String.valueOf(org.robolectric.shadows.ShadowToast.getTextOfLatestToast());
+            assertTrue(message, message.contains("代理") || message.toLowerCase(java.util.Locale.ROOT).contains("proxy"));
+            assertFalse(AccountRoute.hasLogin(49));
+            page.onClick(rows(page).get(0), null, 0, 0, 0);
+            UItem direct = rows(page).stream().filter(row -> "不使用代理".equals(String.valueOf(row.text))
+                    || "No proxy".equals(String.valueOf(row.text))).findFirst().orElseThrow();
+            page.onClick(direct, null, 0, 0, 0);
+            assertTrue(page.prepareLogin());
+            assertEquals(AccountRoute.DIRECT, AccountRoute.choice(49));
+        } finally {
+            dialog.dismiss();
+            AccountRoute.abandonLogin(49);
+        }
+    }
+
+    @Test public void explicitFirstLoginSaveRebuildsMissingEnvironment() throws Exception {
+        UserConfig.selectedAccount = 0;
+        UserConfig config = UserConfig.getInstance(0);
+        String old = "c".repeat(32);
+        assertTrue(progress(0).edit().putString("illgram_login", old).putInt("step", 4).commit());
+        assertTrue(progress(7).edit().putString("illgram_login", "d".repeat(32)).putInt("step", 3).commit());
+        Map<String, ?> other = progress(7).getAll();
+        assertFalse(Files.exists(profileFile()));
+        AccountRoute.initialize(0);
+        assertFalse(AccountRoute.beginLogin(0, false));
+        assertFalse(AccountRoute.loginReady(0));
+        assertEquals(Map.of(0, "127.0.0.1:1"), NativeBoundary.seen);
+        assertEquals(Map.of("illgram_login", old, "step", 4), progress(0).getAll());
+        config.retainLoginSlot();
+        try {
+            AccountProxyActivity page = firstLogin(0);
+            android.app.Dialog dialog = showSettings(page);
+            if (!rows(page).get(0).checked) page.onClick(rows(page).get(0), null, 0, 0, 0);
+            page.onClick(randomOption(page), null, 0, 0, 0);
+            page.onClick(rows(page).stream().filter(row -> socks.equals(row.object)).findFirst().orElseThrow(),
+                    null, 0, 0, 0);
+            assertFalse(AccountRoute.loginReady(0));
+            assertEquals(old, progress(0).getString("illgram_login", null));
+            save(page);
+            assertFalse(dialog.isShowing());
+            assertTrue(AccountRoute.loginReady(0));
+            assertFalse(AccountRoute.isAddingLogin(0));
+            assertEquals(key, AccountRoute.choice(0));
+            assertEquals(Map.of(0, "192.0.2.1:1234"), NativeBoundary.seen);
+            assertTrue(DevicePrivacy.isRandom(0));
+            String replacement = token(0);
+            assertNotEquals(old, replacement);
+            assertEquals(replacement, profiles().getProperty("loginToken.0"));
+            assertTrue(progress(0).getAll().isEmpty());
+            assertEquals(other, progress(7).getAll());
+        } finally {
+            AccountRoute.abandonLogin(0);
+            config.releaseLoginSlot();
+        }
+    }
+
+    private void awaitCallSettings() throws Exception {
+        java.util.concurrent.CountDownLatch saved = new java.util.concurrent.CountDownLatch(1);
+        org.telegram.messenger.Utilities.globalQueue.postRunnable(saved::countDown);
+        assertTrue(saved.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+    }
+
+    @Test public void callWarningSwitchRestoresOnRouteRoundTrip() throws Exception {
+        android.os.Handler handler = ApplicationLoader.applicationHandler;
+        ApplicationLoader.applicationHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        int slot = 49;
+        UserConfig config = UserConfig.getInstance(slot);
+        org.telegram.tgnet.TLRPC.TL_user user = new org.telegram.tgnet.TLRPC.TL_user();
+        user.id = 9049;
+        ReflectionHelpers.setField(config, "currentUser", user);
+        try {
+            assertTrue(AccountRoute.trySelect(slot, key, false));
+            AccountProxyActivity page = new AccountProxyActivity(slot, false);
+            java.util.function.Supplier<UItem> warning = () -> rows(page).stream()
+                    .filter(row -> row.id == -27042).findFirst().orElseThrow();
+            UItem first = warning.get();
+            assertTrue(first.checked);
+            page.onClick(first, null, 0, 0, 0);
+            awaitCallSettings();
+            assertFalse(warning.get().checked);
+            assertFalse(rows(new AccountProxyActivity(slot, false)).stream()
+                    .filter(row -> row.id == -27042).findFirst().orElseThrow().checked);
+            page.onClick(warning.get(), null, 0, 0, 0);
+            awaitCallSettings();
+            assertTrue(warning.get().checked);
+            UItem beforeChange = warning.get();
+            page.onClick(beforeChange, null, 0, 0, 0);
+            awaitCallSettings();
+            assertFalse(warning.get().checked);
+            assertTrue(AccountRoute.trySelect(slot, AccountRoute.DIRECT, false));
+            ArrayList<UItem> direct = rows(page);
+            UItem disabled = direct.stream().filter(row -> row.id == -27042).findFirst().orElseThrow();
+            assertFalse(disabled.enabled);
+            assertEquals(org.fluxgram.ui.UiText.pick("代理连接成功后才能改。",
+                    "Connect to a proxy first to change this setting."), direct.get(direct.indexOf(disabled) + 1).text);
+            assertTrue(AccountRoute.trySelect(slot, key, false));
+            assertTrue(warning.get().checked);
+            page.onClick(beforeChange, null, 0, 0, 0);
+            assertTrue(warning.get().checked);
+            SharedPreferences.Editor firstProxy = prefs.edit().putBoolean("proxy_enabled", true);
+            socks.toSharedPreferences(firstProxy);
+            firstProxy.apply();
+            assertTrue(AccountRoute.trySelect(slot, AccountRoute.FOLLOW, false));
+            page.onClick(warning.get(), null, 0, 0, 0);
+            awaitCallSettings();
+            assertFalse(warning.get().checked);
+            AccountRoute.apply(slot);
+            assertFalse(warning.get().checked);
+            // 全局线路来回切换，中间不打开设置，也不发起通话。
+            for (ProxySettings proxy : new ProxySettings[]{
+                    ProxySettings.builder().setAddress("192.0.2.2").setPort(1235).build(), socks}) {
+                SharedPreferences.Editor editor = prefs.edit();
+                proxy.toSharedPreferences(editor);
+                editor.apply();
+                AccountRoute.apply(slot);
+            }
+            assertTrue(warning.get().checked);
+            assertTrue(rows(new AccountProxyActivity(slot, true)).stream().noneMatch(row -> row.id == -27042));
+        } finally {
+            ReflectionHelpers.setField(config, "currentUser", null);
+            AccountRoute.logout(slot);
+            ApplicationLoader.applicationHandler = handler;
+        }
+    }
+
+    public static class CallWindow extends LaunchActivity {
+        private android.content.res.Resources windowResources;
+        @Override public android.content.res.Resources getResources() {
+            if (windowResources == null) {
+                var source = ApplicationLoader.applicationContext.getResources();
+                windowResources = new android.content.res.Resources(source.getAssets(), source.getDisplayMetrics(), source.getConfiguration()) {
+                    @Override public boolean getBoolean(int id) { return id != 0 && super.getBoolean(id); }
+                    // 宿主弹窗需要 BitmapDrawable 才能读取上下边缘阴影的画笔。
+                    @Override public android.graphics.drawable.Drawable getDrawable(int id, Theme theme) {
+                        return id == 0 ? new android.graphics.drawable.BitmapDrawable(this,
+                                android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888))
+                                : super.getDrawable(id, theme);
+                    }
+                    @Override public android.graphics.drawable.Drawable getDrawable(int id) { return getDrawable(id, null); }
+                };
+            }
+            return windowResources;
+        }
+    }
+
+    private Runnable restoreCallWindow;
+
+    @org.junit.After public void closeCallWindow() {
+        if (restoreCallWindow != null) restoreCallWindow.run();
+    }
+
+    private CallWindow callWindow() throws Exception {
+        android.content.Context application = ApplicationLoader.applicationContext;
+        android.os.Handler handler = ApplicationLoader.applicationHandler;
+        int selected = UserConfig.selectedAccount;
+        int themeTag = org.telegram.messenger.R.id.theme_bind;
+        android.graphics.Point display = org.telegram.messenger.AndroidUtilities.displaySize;
+        LaunchActivity original = LaunchActivity.instance;
+        boolean resumed = LaunchActivity.isResumed, paused = ApplicationLoader.mainInterfacePaused;
+        boolean locked = SharedConfig.appLocked, waiting = SharedConfig.isWaitingForPasscodeEnter;
+        var previous = org.telegram.ui.Components.ForegroundDetector.getInstance();
+        var detector = new org.telegram.ui.Components.ForegroundDetector(RuntimeEnvironment.getApplication());
+        UserConfig config = UserConfig.getInstance(0);
+        var owner = config.getCurrentUser();
+        restoreCallWindow = () -> {
+            ReflectionHelpers.setField(config, "currentUser", owner);
+            UserConfig.selectedAccount = selected;
+            LaunchActivity.instance = original;
+            LaunchActivity.isResumed = resumed;
+            ApplicationLoader.mainInterfacePaused = paused;
+            ApplicationLoader.applicationContext = application;
+            ApplicationLoader.applicationHandler = handler;
+            SharedConfig.appLocked = locked;
+            SharedConfig.isWaitingForPasscodeEnter = waiting;
+            org.telegram.messenger.R.id.theme_bind = themeTag;
+            org.telegram.messenger.AndroidUtilities.displaySize = display;
+            RuntimeEnvironment.getApplication().unregisterActivityLifecycleCallbacks(detector);
+            ReflectionHelpers.setStaticField(org.telegram.ui.Components.ForegroundDetector.class, "Instance", previous);
+            AccountRoute.logout(0);
+        };
+        org.telegram.messenger.R.id.theme_bind = 0x7f010001;
+        org.telegram.messenger.AndroidUtilities.displaySize = new android.graphics.Point(1080, 1920);
+        ApplicationLoader.applicationHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        org.telegram.tgnet.TLRPC.TL_user user = new org.telegram.tgnet.TLRPC.TL_user();
+        user.id = 9001;
+        UserConfig.selectedAccount = 0;
+        ReflectionHelpers.setField(UserConfig.getInstance(0), "currentUser", user);
+        CallWindow window = org.robolectric.Robolectric.buildActivity(CallWindow.class).get();
+        LaunchActivity.instance = window;
+        LaunchActivity.isResumed = true;
+        ApplicationLoader.mainInterfacePaused = false;
+        SharedConfig.appLocked = SharedConfig.isWaitingForPasscodeEnter = false;
+        assertTrue(AccountRoute.trySelect(0, key, false));
+        CallRoutePreferences.start();
+        awaitCallSettings();
+        return window;
+    }
+
+    // 离线资源包不含主题引用的归档动画，保留实际复选框、确认框、手势和退场动画。
+    @Implements(value = org.telegram.ui.Components.RLottieDrawable.class, isInAndroidSdk = false, callThroughByDefault = false)
+    public static class ArchiveAnimations {
+        @Implementation protected void __constructor__(int id, int w, int h, boolean decode, int[] colors) {}
+    }
+
+    @Test @Config(shadows = {SettingsNetwork.class, ArchiveAnimations.class, WindowInsets.class})
+    public void inviteFiveDismissalsKeepPrivateCall() throws Exception {
+        CallWindow window = callWindow();
+        // 首次创建主题时，渐变图标从应用上下文取图并按其实际尺寸创建位图。
+        android.content.res.Resources icons = window.getResources();
+        ApplicationLoader.applicationContext = new android.content.ContextWrapper(ApplicationLoader.applicationContext) {
+            @Override public android.content.res.Resources getResources() { return icons; }
+            @Override public android.content.Context getApplicationContext() { return this; }
+        };
+        org.telegram.ui.ActionBar.Theme.createCommonResources(window);
+        for (String action : new String[]{"continue", "cancel", "back", "outside", "background"}) {
+            assertSame(window, LaunchActivity.instance);
+            assertTrue(LaunchActivity.isResumed);
+            assertFalse(ApplicationLoader.mainInterfacePaused);
+            CallRouteConsent gate = new CallRouteConsent();
+            int[] count = {0,0};
+            Runnable yes = () -> count[0]++;
+            Runnable no = () -> count[1]++;
+            assertFalse(gate.allow(0, false, yes, no));
+            assertNull("私聊仍在等待前台", ReflectionHelpers.getField(gate, "waiting"));
+            AlertDialog initial = ReflectionHelpers.getField(gate, "pending");
+            assertNotNull(initial);
+            assertTrue(initial.isShowing());
+            assertNotNull(initial.getWindow());
+            assertEquals(0, count[1]);
+            assertTrue(initial.getButton(AlertDialog.BUTTON_NEGATIVE).performClick());
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+            assertFalse(initial.isShowing());
+            assertEquals(1, count[0]);
+            assertFalse(gate.allow(0, true, yes, no));
+            assertNull("加人仍在等待前台", ReflectionHelpers.getField(gate, "waiting"));
+            AlertDialog dialog = ReflectionHelpers.getField(gate, "pending");
+            assertNotNull(dialog);
+            assertTrue(dialog.isShowing());
+            assertNotNull(dialog.getWindow());
+            switch (action) {
+                case "continue": dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); break;
+                case "cancel": dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); break;
+                case "back": dialog.onBackPressed(); break;
+                case "outside":
+                    // 新版安卓在松手时才关闭弹窗，按下和松手都要发。
+                    for (int phase : new int[]{android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP}) {
+                        android.view.MotionEvent event = android.view.MotionEvent.obtain(1, 1, phase, -1000, -1000, 0);
+                        try { dialog.onTouchEvent(event); } finally { event.recycle(); }
+                    }
+                    break;
+                case "background":
+                    dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+                    ApplicationLoader.mainInterfacePaused = true;
+                    break;
+            }
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+            ApplicationLoader.mainInterfacePaused = false;
+            assertFalse(action, dialog.isShowing());
+            boolean joined = action.equals("continue");
+            assertEquals(action, joined ? 2 : 1, count[0]);
+            assertEquals(action, joined ? 0 : 1, count[1]);
+            assertTrue(action, gate.allow(0, joined, yes, no));
+            gate.close();
+        }
+    }
+
+    @Implements(value = ConnectionsManager.class, isInAndroidSdk = false)
+    public static class SettingsNetwork extends NativeBoundary {
+        @Implementation protected void __constructor__(int account) {}
+        @Implementation protected static ConnectionsManager getInstance(int slot) { return new ConnectionsManager(slot); }
+        @Implementation protected boolean isTestBackend() { return false; }
+        // 初始化语言控制器会异步刷新语言包，联编宿主没有真实 Telegram 连接。
+        @Implementation protected int sendRequest(org.telegram.tgnet.TLObject request,
+                org.telegram.tgnet.RequestDelegate reply, int flags) {
+            assertTrue(request instanceof org.telegram.tgnet.TLRPC.TL_langpack_getLanguages);
+            org.telegram.tgnet.TLRPC.TL_error offline = new org.telegram.tgnet.TLRPC.TL_error();
+            offline.code = -1;
+            offline.text = "NETWORK_UNAVAILABLE";
+            reply.run(null, offline);
+            return 1;
+        }
+    }
+
+    // 联编资源缺少 AndroidX 的分发标签，离线无系统边距变化。页面栈和归属校验仍由宿主执行。
+    @Implements(value = androidx.core.view.ViewCompat.class, isInAndroidSdk = false)
+    public static class WindowInsets {
+        @Implementation protected static void setOnApplyWindowInsetsListener(android.view.View view,
+                androidx.core.view.OnApplyWindowInsetsListener listener) {
+            view.setOnApplyWindowInsetsListener((v, insets) -> insets);
+        }
+    }
+
+    @Test @Config(shadows = {SettingsNetwork.class, WindowInsets.class})
+    public void deviceCallSettingClickAndRead() throws Exception {
+        CallWindow window = callWindow();
+        AccountProxyActivity origin = new AccountProxyActivity(0, false);
+        MercurygramSettingsActivity page = new MercurygramSettingsActivity(origin);
+        INavigationLayout navigation = INavigationLayout.newLayout(window, false);
+        navigation.setFragmentStack(new ArrayList<>(java.util.List.of(origin, page)));
+        ReflectionHelpers.setField(page, "parentLayout", navigation);
+        ReflectionHelpers.setField(page, "isPaused", false);
+        java.lang.reflect.Method read = MercurygramSettingsActivity.class.getDeclaredMethod("read", SettingsRegistry.class);
+        java.lang.reflect.Method click = MercurygramSettingsActivity.class.getDeclaredMethod("onClick", UItem.class,
+                android.view.View.class, int.class, float.class, float.class);
+        read.setAccessible(true);
+        click.setAccessible(true);
+        SettingsRegistry setting = SettingsRegistry.CALL_ROUTE_WARNING;
+        for (boolean before : new boolean[]{true, false}) {
+            SettingsHub.State state = (SettingsHub.State) read.invoke(page, setting);
+            assertEquals(before, state.checked.booleanValue());
+            UItem row = UItem.asCheck("test").setChecked(before);
+            row.object = setting;
+            click.invoke(page, row, null, 0, 0f, 0f);
+            if (setting.unfinished() && before) {
+                // 未完工的选项先说明，选「先不用」不改动，选「仍然使用」才切换。
+                awaitCallSettings();
+                assertTrue(((SettingsHub.State) read.invoke(page, setting)).checked);
+                assertTrue(((AlertDialog) page.getVisibleDialog()).getButton(AlertDialog.BUTTON_NEGATIVE).performClick());
+                awaitCallSettings();
+                assertNull(page.getVisibleDialog());
+                assertTrue(((SettingsHub.State) read.invoke(page, setting)).checked);
+                click.invoke(page, row, null, 0, 0f, 0f);
+                awaitCallSettings();
+                assertTrue(((AlertDialog) page.getVisibleDialog()).getButton(AlertDialog.BUTTON_POSITIVE).performClick());
+                awaitCallSettings();
+            }
+            awaitCallSettings();
+            assertEquals(!before, ((SettingsHub.State) read.invoke(page, setting)).checked.booleanValue());
+        }
+    }
+
+    @Test public void damagedActiveProfileOffersTwoRepairButtons() throws Exception {
+        UserConfig config = UserConfig.getInstance(49);
+        assertNull(config.getCurrentUser());
+        assertTrue(DevicePrivacy.setRandomBeforeLogin(49, true));
+        org.telegram.tgnet.TLRPC.TL_user user = new org.telegram.tgnet.TLRPC.TL_user();
+        user.id = 149;
+        ReflectionHelpers.setField(config, "currentUser", user);
+        try {
+            AccountProxyActivity healthy = new AccountProxyActivity(49, false);
+            long normal = rows(healthy).stream().filter(row -> row.id == -7 || row.id == -8).count();
+            assertEquals(0, normal);
+            Properties data = profiles();
+            data.setProperty("49", "-5");
+            try (var out = Files.newOutputStream(profileFile())) { data.store(out, null); }
+            ReflectionHelpers.setStaticField(DevicePrivacy.class, "store", null);
+            AccountProxyActivity page = new AccountProxyActivity(49, false);
+            java.util.List<UItem> buttons = rows(page).stream().filter(row -> row.id == -7 || row.id == -8)
+                    .collect(java.util.stream.Collectors.toList());
+            assertEquals(2, buttons.size());
+            page.onClick(buttons.get(1), null, 0, 0, 0);
+            assertTrue(DevicePrivacy.isRandom(49));
+            assertFalse(DevicePrivacy.profileDamaged(49));
+            assertEquals(0, rows(page).stream().filter(row -> row.id == -7 || row.id == -8).count());
+            assertSame(user, config.getCurrentUser());
+        } finally {
+            ReflectionHelpers.setField(config, "currentUser", null);
+            AccountRoute.logout(49);
+        }
+    }
+}

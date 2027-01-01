@@ -1,0 +1,9 @@
+PASS Android 10 ARM64 emulator boot completed, airplane mode, no active routes for IPv4/IPv6 checks, Wi-Fi and data off
+Performing Streamed Install
+Success
+PASS device base APK matches a42c2b64b04be77b347be0420f89b12cbe5c00a1572edf0801726a945623ce26
+    primaryCpuAbi=arm64-v8a
+    versionCode=7421008 minSdk=24 targetSdk=36
+    versionName=13.4.6.0.3
+priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false
+org.fluxgram.client.beta/org.telegram.messenger.DefaultIcon

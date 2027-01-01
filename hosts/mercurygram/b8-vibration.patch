@@ -1,0 +1,20 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+@@ -5251,9 +5251,13 @@
+                     } else if (startedTrackingSlidingView) {
+                         if (Math.abs(dx) >= AndroidUtilities.dp(50)) {
+                             if (!wasTrackingVibrate) {
+-                                try {
+-                                    performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+-                                } catch (Exception ignore) {}
++                                // illgram 2026-12-30. Adapted from NextAlone/Nagram 1b847be656c35aec4c0d62387be7eeaa8b1c755d,
++                                // ChatActivity.java:5548-5556. Copyright Nikolai Kudashov, 2013-2018. GPL-2.0-or-later.
++                                if (!IllgramFeatures.on("vibration")) {
++                                    try {
++                                        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
++                                    } catch (Exception ignore) {}
++                                }
+                                 wasTrackingVibrate = true;
+                             }
+                         } else {

@@ -1,0 +1,64 @@
+AOSP Android 10 API 29 arm64-v8a, dedicated blank AVD, one emulated CPU (TCG).
+No accounts or Telegram login. Debug build with placeholder app configuration.
+The system had already restarted during boot before installing either product.
+The observations below do not establish the cause of the launch failure.
+
+First launch
+PASS Android 10 ARM64 emulator boot completed, airplane mode, no active routes for IPv4/IPv6 checks, Wi-Fi and data off
+PASS device base APK matches a42c2b64b04be77b347be0420f89b12cbe5c00a1572edf0801726a945623ce26
+Starting: Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] cmp=org.fluxgram.client.beta/org.telegram.messenger.DefaultIcon }
+Status: timeout
+LaunchState: UNKNOWN (-1)
+Activity: org.fluxgram.client.beta/org.telegram.messenger.DefaultIcon
+WaitTime: 17415
+Complete
+After 15 more seconds the focused app was the requested activity alias.
+mCurrentFocus=null
+The process existed (pid 2975). Screenshot only showed system bars and an empty white app area.
+The post-launch settings check failed while system services were restarting.
+No welcome page or usable host UI verified on the first attempt.
+
+Android logs (selected observations, device clock, independent of the activity timestamps)
+12-27 13:48:39.638   807  2933 F libc    : Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault address omitted in tid 2933 (NDK MediaCodec_), pid 807 (system_server)
+12-27 13:48:42.151  2937  2937 F DEBUG   : pid: 807, tid: 2933, name: NDK MediaCodec_  >>> system_server <<<
+12-27 13:48:42.499  2937  2937 F DEBUG   :       #00 /system/lib64/libsfplugin_ccodec.so (android::CCodecBufferChannel::start(android::sp<android::AMessage> const&, android::sp<android::AMessage> const&)+1392)
+init: Service 'zygote' (pid 793) received signal 9
+init: Untracked pid 2975 received signal 9
+
+Retry on the same disposable AVD
+- While the host app was not running, zygote (pid 3060) was killed by signal 9.
+- Launch checks were deferred when the settings service was unavailable.
+- Changed the temporary debug.stagefright.ccodec preference from 4 to 0 only on this AVD.
+  No image, source code, or installed APK was changed.
+- Package optimization was in progress (dex2oat logged 385.735s wall time, 256.283s CPU).
+- Before retry, Android logged a separate system storage error:
+  14:06:37 SIGABRT /system/bin/sdcard, "failed to sdcardfs_setup".
+  The device cannot be treated as a stable baseline for launch performance or attribution.
+PASS Android 10 ARM64 emulator boot completed, airplane mode, no active routes for IPv4/IPv6 checks, Wi-Fi and data off
+PASS device base APK matches a42c2b64b04be77b347be0420f89b12cbe5c00a1572edf0801726a945623ce26
+Starting: Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] cmp=org.fluxgram.client.beta/org.telegram.messenger.DefaultIcon }
+Status: timeout
+LaunchState: UNKNOWN (-1)
+Activity: org.fluxgram.client.beta/org.telegram.messenger.DefaultIcon
+WaitTime: 24724
+Complete
+After a further 50-second delay the screen was blank apart from the system UI.
+PID 4776 was present, mCurrentFocus=null, mFocusedApp was the requested DefaultIcon.
+A second snapshot was still blank. See device-start-blank.png.
+Recent logs for PID 4776 showed an ANRDetector thread, a blocking GC and a heap dump.
+An active debug detector is not by itself an Android framework ANR verdict.
+
+Last passive observations
+- PID 4776 and system_server PID 3839 were still present. The emulator codec preference read 0.
+- ActivityManager: mResumedActivity was org.fluxgram.client.beta/org.telegram.messenger.DefaultIcon.
+- WindowManager: the matching window was "Splash Screen org.fluxgram.client.beta".
+- The latest image still showed only system bars and a blank white area.
+- PID 4776 logged "WaitForGcToComplete blocked ClassLinker on HeapTrim for 10.463s",
+  then later "sensorservice died". System service availability was lost again.
+- 14:12:37.838 3839 3893 W Watchdog: *** WATCHDOG KILLING SYSTEM PROCESS: Blocked in monitor com.android.server.input.InputManagerService on foreground thread (android.fg) [excerpt]
+- Post-run settings check unavailable. Offline status verified before each launch only.
+init: Service 'zygote' (pid 3824) received signal 9
+init: Untracked pid 4776 received signal 9
+Result: NOT ACCEPTED. The installed host did not reach a confirmed, usable first page.
+No app-specific fatal exception was identified in the limited crash logs collected.
+The unstable system prevents ruling out application defects. Recheck on a stable ARM64 device.

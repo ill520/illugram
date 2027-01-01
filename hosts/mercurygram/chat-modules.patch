@@ -1,0 +1,158 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+@@ -1141,6 +1141,68 @@
+         if (textSelectionHelper != null && textSelectionHelper.isInSelectionMode()) textSelectionHelper.clear();
+     }
+
++    // 2027-01-01，illgram 将 Forkgram 快速编辑的权限检查接到原生左滑，保留普通回复回退。
++    // 来源：23rd，forkgram/TelegramAndroid de1bbc7edd57db640effcada4636452760a37577，ChatActivity.java 第 42621–42647 行。
++    // Copyright Nikolai Kudashov, 2013-2018. GPL-2.0-or-later.
++    private boolean canIllgramSwipeEdit(MessageObject message) {
++        return IllgramFeatures.on("swipeedit") && message != null && message.messageOwner != null
++                && message.currentAccount == currentAccount && currentAccount == UserConfig.selectedAccount
++                && !SharedConfig.appLocked && !SharedConfig.isWaitingForPasscodeEnter && getUserConfig().getClientUserId() > 0
++                && message.type == MessageObject.TYPE_TEXT && !message.deleted && !message.mgDeletedGhost
++                && message.getDialogId() == dialog_id && dialog_id != mergeDialogId && message.getId() > 0
++                && message.isOut() && message.isSent() && !message.isEditing()
++                && (message.messageOwner.from_id == null
++                    ? currentChat == null && dialog_id > 0 && message.messageOwner.peer_id instanceof TLRPC.TL_peerUser
++                        && message.messageOwner.peer_id.user_id == dialog_id
++                    : message.messageOwner.from_id instanceof TLRPC.TL_peerUser && message.isOutOwner()
++                        && message.messageOwner.from_id.user_id == getUserConfig().getClientUserId())
++                && message.messageOwner.send_state == MessageObject.MESSAGE_SEND_STATE_SENT
++                && !message.scheduled && !message.isSponsored() && !message.isSecret() && !message.isEphemeral()
++                && !message.isForwarded() && message.getGroupId() == 0 && message.isMediaEmpty()
++                && message.messageOwner.rich_message == null && !TextUtils.isEmpty(message.messageOwner.message)
++                && message.messageOwner.suggested_post == null && message.messageOwner.paid_message_stars == 0
++                && chatMode == MODE_DEFAULT && !isInsideContainer && currentEncryptedChat == null && !isThreadChat()
++                && !isPaused() && !isFinishing() && getParentActivity() != null && !isInPreviewMode()
++                && getChatMessageCellDelegate().canPerformActions() && !actionBar.isSearchFieldVisible() && !hasTextSelection()
++                && chatActivityEnterView != null && mentionContainer != null && chatActivityEnterView.getVisibility() == View.VISIBLE
++                && !chatActivityEnterView.hasText() && !chatActivityEnterView.hasAudioToSend()
++                && !chatActivityEnterView.isRichDraftActive() && !chatActivityEnterView.isTopViewVisible() && foundWebPage == null
++                && !chatActivityEnterView.isRecordingAudioVideo() && !chatActivityEnterView.isEditingMessage()
++                && editingMessageObject == null && replyingMessageObject == null && replyingQuote == null
++                && messageSuggestionParams == null && forwardingPreviewView == null
++                && (messagePreviewParams == null || messagePreviewParams.forwardMessages == null
++                    || messagePreviewParams.forwardMessages.messages.isEmpty())
++                && (currentChat == null || ChatObject.canSendMessages(currentChat) && !ChatObject.isNotInChat(currentChat)
++                    && (!ChatObject.isChannel(currentChat) || currentChat.megagroup))
++                && !getMessagesController().isFrozen() && getMessagesController().getSendPaidMessagesStars(dialog_id) == 0
++                && message.canEditMessage(currentChat);
++    }
++
++    private MessageObject illgramSwipeTarget;
++    private int illgramSwipeAccount, illgramSwipeId;
++    private long illgramSwipeOwner, illgramSwipeDialog;
++
++    private boolean beginIllgramSwipeEdit(MessageObject message) {
++        illgramSwipeTarget = null;
++        if (!canIllgramSwipeEdit(message)) return false;
++        illgramSwipeAccount = currentAccount;
++        illgramSwipeOwner = getUserConfig().getClientUserId();
++        illgramSwipeDialog = dialog_id;
++        illgramSwipeId = message.getId();
++        illgramSwipeTarget = message;
++        return true;
++    }
++
++    private boolean tryIllgramSwipeEdit(MessageObject message) {
++        MessageObject target = illgramSwipeTarget;
++        illgramSwipeTarget = null;
++        if (target == null || target != message || illgramSwipeAccount != currentAccount || illgramSwipeDialog != dialog_id
++                || illgramSwipeOwner != getUserConfig().getClientUserId() || !canIllgramSwipeEdit(message)
++                || illgramSwipeId != message.getId()) return false;
++        startEditingMessageObject(message);
++        return true;
++    }
++
+     private MessageObject getSlidingMessageObject() {
+         if (slidingView instanceof ChatMessageCell) return ((ChatMessageCell) slidingView).getMessageObject();
+         if (slidingView instanceof ChatActionCell) return ((ChatActionCell) slidingView).getMessageObject();
+@@ -4821,6 +4883,9 @@
+             private float trackAnimationProgress;
+             private float endTrackingX;
+             private boolean wasTrackingVibrate;
++            private boolean illgramShowEdit;
++            private Drawable illgramEditIcon;
++            private int illgramEditIconColor;
+
+             private float springMultiplier = 2000f;
+
+@@ -5181,6 +5246,15 @@
+
+                 int alpha = (int) (iconProgress * 0xFF);
+                 Drawable replyIconDrawable = getThemedDrawable(Theme.key_drawable_replyIcon);
++                if (illgramShowEdit) {
++                    int color = getThemedColor(Theme.key_chat_serviceIcon);
++                    if (illgramEditIcon == null || illgramEditIconColor != color) {
++                        if (illgramEditIcon == null) illgramEditIcon = getResources().getDrawable(R.drawable.msg_edit).mutate();
++                        Theme.setDrawableColor(illgramEditIcon, color);
++                        illgramEditIconColor = color;
++                    }
++                    replyIconDrawable = illgramEditIcon;
++                }
+                 replyIconDrawable.setAlpha(alpha);
+                 replyIconDrawable.setBounds((int) (x - replyIconDrawable.getIntrinsicWidth() / 2 * scale), (int) (y - replyIconDrawable.getIntrinsicHeight() / 2 * scale), (int) (x + replyIconDrawable.getIntrinsicWidth() / 2 * scale), (int) (y + replyIconDrawable.getIntrinsicHeight() / 2 * scale));
+                 replyIconDrawable.draw(canvas);
+@@ -5290,6 +5364,7 @@
+                             slidingView = null;
+                             return;
+                         }
++                        illgramShowEdit = beginIllgramSwipeEdit(message);
+                         startedTrackingPointerId = e.getPointerId(0);
+                         maybeStartTrackingSlidingView = true;
+                         startedTrackingX = (int) e.getX();
+@@ -5365,11 +5440,13 @@
+                             final DialogsActivity fragment = new DialogsActivity(args);
+                             fragment.setDelegate(ChatActivity.this);
+                             presentFragment(fragment);
+-                        } else {
++                        } else if (!tryIllgramSwipeEdit(message)) {
++                            illgramShowEdit = false;
+                             showFieldPanelForReply(getSlidingMessageObject());
+                         }
+                     }
+                     endTrackingX = slidingViewGetOffsetX();
++                    illgramSwipeTarget = null;
+                     if (endTrackingX == 0) {
+                         slidingView = null;
+                     }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java
+@@ -3384,6 +3384,7 @@
+                 showItemOptions();
+             });
+             optionsItem.setOnLongClickListener(v -> {
++                if (openIllgramSavedMessages()) return true;
+                 getContactsController().loadGlobalPrivacySetting();
+                 showItemOptions();
+                 return true;
+@@ -13633,6 +13634,25 @@
+         }
+     }
+
++    // 2027-01-01，illgram 将 Forkgram 的收藏夹快捷入口移至原有“更多”长按操作。
++    // 来源：23rd，forkgram/TelegramAndroid 58673c635b8d505e661f6cd9ad902027377ed5ce，DialogsActivity.java 第 3159–3164、3390–3393 行。
++    // Copyright Nikolai Kudashov, 2013-2018. GPL-2.0-or-later.
++    private boolean openIllgramSavedMessages() {
++        if (!IllgramFeatures.on("quicksaved") || !isMainDialogList() || initialDialogsType != DIALOGS_TYPE_DEFAULT
++                || onlySelect || folderId != 0 || communityId != 0 || searching || searchIsShowed
++                || actionBar == null || actionBar.isActionModeShowed() || isInPreviewMode()
++                || isPaused() || isFinishing() || getParentActivity() == null || getVisibleDialog() != null
++                || currentAccount != UserConfig.selectedAccount || SharedConfig.appLocked || SharedConfig.isWaitingForPasscodeEnter
++                || rightSlidingDialogContainer != null && rightSlidingDialogContainer.hasFragment()) {
++            return false;
++        }
++        long owner = getUserConfig().getClientUserId();
++        if (owner <= 0) return false;
++        Bundle args = new Bundle();
++        args.putLong("user_id", owner);
++        return presentFragment(new ChatActivity(args));
++    }
++
+     private void showItemOptions() {
+         ItemOptions io = ItemOptions.makeOptions(this, optionsItem);
+         io.setColors(getThemedColor(Theme.key_actionBarDefaultTitle), getThemedColor(Theme.key_actionBarDefaultTitle));

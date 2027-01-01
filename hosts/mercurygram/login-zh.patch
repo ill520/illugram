@@ -1,0 +1,341 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/LocaleController.java b/TMessagesProj/src/main/java/org/telegram/messenger/LocaleController.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/LocaleController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/LocaleController.java
+@@ -4806,20 +4806,7 @@
+         if (key == null) return null;
+         Locale system = android.content.res.Resources.getSystem().getConfiguration().locale;
+         if ("zh".equals(system.getLanguage())) {
+-            Localization pack = illgramChinese;
+-            if (pack == null) {
+-                synchronized (this) {
+-                    pack = illgramChinese;
+-                    if (pack == null) {
+-                        pack = new Localization.Builder()
+-                                .addResLocalization(ApplicationLoader.applicationContext,
+-                                        LocalizationUtils.getLocalizationAsset(Locale.SIMPLIFIED_CHINESE))
+-                                .build();
+-                        illgramChinese = pack;
+-                    }
+-                }
+-            }
+-            return pack.getByResName(key);
++            return chinesePack().getByResName(key);
+         }
+         if ("en".equals(system.getLanguage())) {
+             checkLocalizationInternal();
+@@ -4830,7 +4817,44 @@
+         return null;
+     }
+
++    private Localization chinesePack() {
++        Localization pack = illgramChinese;
++        if (pack == null) {
++            synchronized (this) {
++                pack = illgramChinese;
++                if (pack == null) {
++                    pack = new Localization.Builder()
++                            .addResLocalization(ApplicationLoader.applicationContext,
++                                    LocalizationUtils.getLocalizationAsset(Locale.SIMPLIFIED_CHINESE))
++                            .build();
++                    illgramChinese = pack;
++                }
++            }
++        }
++        return pack;
++    }
++
++    // 首次离线启动时 Telegram 可能自动退回英文。保留用户手选语言和云端词条。
++    private boolean useLoginChinese() {
++        return languageOverride == null && systemDefaultLocale != null
++                && "zh".equals(systemDefaultLocale.getLanguage())
++                && currentLocale != null && "en".equals(currentLocale.getLanguage());
++    }
++
++    public static String getLoginCountryName(String code) {
++        if (code != null && code.length() == 2 && !"FT".equalsIgnoreCase(code)
++                && getInstance().useLoginChinese()) {
++            return new Locale("", code).getDisplayCountry(Locale.SIMPLIFIED_CHINESE);
++        }
++        return getCountryName(code);
++    }
++
+     private String getLocalizedString(String key) {
++        // 带分隔符的天数等复数文案按名称直接查询。
++        if (useLoginChinese()) {
++            String local = chinesePack().getByResName(key);
++            if (local != null) return local;
++        }
+         checkLocalizationInternal();
+         return localizationInternal.getByResName(key);
+     }
+@@ -4859,6 +4883,10 @@
+             }
+         }
+
++        if (useLoginChinese()) {
++            value = chinesePack().getByResNameOrResId(context, key, stringRes);
++            if (value != null) return value;
++        }
+         checkLocalizationInternal();
+         value = localizationInternal.getByResNameOrResId(context, key, stringRes);
+         if (value != null) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java
+@@ -2807,7 +2807,7 @@
+                     countryWithCode.code = args[0];
+                     countryWithCode.shortname = args[1];
+                     if (!TextUtils.equals(countryWithCode.code, "FT")) {
+-                        final String localizedName = LocaleController.getCountryName(countryWithCode.shortname);
++                        final String localizedName = LocaleController.getLoginCountryName(countryWithCode.shortname);
+                         if (!TextUtils.isEmpty(localizedName) && !TextUtils.equals(countryWithCode.shortname, localizedName)) {
+                             countryWithCode.defaultName = countryWithCode.name;
+                             countryWithCode.name = localizedName;
+@@ -10506,7 +10506,7 @@
+
+             this.params = params;
+             final String countryCode = params == null ? null : params.getString("country");
+-            final String countryName = LocaleController.getCountryName(countryCode);
++            final String countryName = LocaleController.getLoginCountryName(countryCode);
+
+             final String product = params == null ? null : params.getString("product");
+             final String phone = params == null ? null : params.getString("phoneFormated");
+diff --git a/TMessagesProj/src/main/res/values-zh/strings.xml b/TMessagesProj/src/main/res/values-zh/strings.xml
+--- a/TMessagesProj/src/main/res/values-zh/strings.xml
++++ b/TMessagesProj/src/main/res/values-zh/strings.xml
+@@ -14,4 +14,235 @@
+     <string name="StartMessaging">开始聊天</string>
+     <string name="AccDescrSwitchToDayTheme">切换到浅色模式</string>
+     <string name="AccDescrSwitchToNightTheme">切换到深色模式</string>
++    <string name="AccDescrGoBack">返回</string>
++    <string name="Accept">接受</string>
++    <string name="AccountAlreadyLoggedIn">此账号已在本应用登录。</string>
++    <string name="AccountSwitch">切换账号</string>
++    <string name="AddEmailSubtitle">请输入有效的邮箱地址，保护你的账号。</string>
++    <string name="AddEmailTitle">添加邮箱</string>
++    <string name="AllowFillNumber">请允许应用接听电话，以便自动确认你的手机号。</string>
++    <string name="AllowReadCall">请允许应用接听电话，以便自动填写验证码。</string>
++    <string name="AllowReadCallAndLog">请允许应用接听电话并读取通话记录，以便自动填写验证码。</string>
++    <string name="AllowReadCallLog">请允许应用读取通话记录，以便自动填写验证码。</string>
++    <string name="AreYouSureRegistration">确定要取消注册吗？</string>
++    <string name="BackEnteringCode">&lt; 返回输入验证码</string>
++    <string name="BackEnteringPhrase">&lt; 返回输入短语</string>
++    <string name="BackEnteringWord">&lt; 返回输入单词</string>
++    <string name="BannedPhoneNumber">此手机号已被封禁。</string>
++    <string name="BotHelp">帮助</string>
++    <string name="CallAvailableIn">%1$d:%2$02d 后可请求语音来电</string>
++    <string name="CallAvailableIn2">Telegram 将在 %1$d:%2$02d 后致电</string>
++    <string name="Calling">正在拨打你的电话…</string>
++    <string name="Cancel">取消</string>
++    <string name="CancelAccountReset">取消重置账号</string>
++    <string name="CancelAccountResetInfo2">有人使用 **%1$s** 申请删除你的 Telegram 账号并重置两步验证密码。\n\n如果这不是你的操作，请输入刚收到的短信验证码。你也可以*更换手机号*来取消这次申请。</string>
++    <string name="CancelLinkExpired">链接无效或已过期。</string>
++    <string name="CancelLinkSuccess">已取消删除账号 %1$s 的申请。现在可以关闭此窗口。</string>
++    <string name="CancelLinkSuccessTitle">操作成功</string>
++    <string name="CancelRegistration">取消注册</string>
++    <string name="ChangePhoneHelp">我们将向新手机号发送短信验证码。</string>
++    <string name="ChangePhoneNewNumber">新手机号</string>
++    <string name="ChangePhoneNumberOccupied">%1$s 已绑定其他 Telegram 账号。请先删除该账号，再将当前账号迁移到这个号码。</string>
++    <string name="ChangePhoneNumberSuccessWithPhone">手机号已更换为 %1$s。</string>
++    <string name="CheckPhoneNumberYes">是</string>
++    <string name="CheckYourEmail">请查收邮件</string>
++    <string name="CheckYourEmailSubtitle">请输入发到邮箱 %1$s 的验证码。</string>
++    <string name="CheckYourNewEmail">请查看新邮箱</string>
++    <string name="CheckYourNewEmailSubtitle">请输入发到新邮箱 %1$s 的验证码。</string>
++    <string name="ChooseCountry">选择国家或地区</string>
++    <string name="Close">关闭</string>
++    <string name="CodeExpired">验证码已过期，请重新登录。</string>
++    <string name="ConfirmCorrectNumber">手机号正确吗？</string>
++    <string name="Continue">继续</string>
++    <string name="Country">国家或地区</string>
++    <string name="Days_one">%1$d 天</string>
++    <string name="Days_other">%1$d 天</string>
++    <string name="DebugMenuDisableLogs">关闭日志</string>
++    <string name="DebugMenuEnableLogs">开启日志</string>
++    <string name="DebugMenuLoginToast_one">再点 %d 次即可打开调试菜单。</string>
++    <string name="DebugMenuLoginToast_other">再点 %d 次即可打开调试菜单。</string>
++    <string name="DebugSendLogs">发送日志</string>
++    <string name="DebugTestBackend">测试服务器</string>
++    <string name="Decline">拒绝</string>
++    <string name="DidNotGetTheCode">没收到验证码？</string>
++    <string name="DidNotGetTheCodeEditNumberButton">修改号码</string>
++    <string name="DidNotGetTheCodeFragment">通过 Fragment 获取验证码</string>
++    <string name="DidNotGetTheCodeHelpButton">帮助</string>
++    <string name="DidNotGetTheCodeInfo">如果没收到短信或来电，请检查**移动数据设置**和手机号。\n\n**%1$s**\n\n你可以换个号码再试，或联系 Telegram 客服。点按**帮助**发送技术信息，方便我们排查问题。</string>
++    <string name="DidNotGetTheCodePhone">在本机获取验证码</string>
++    <string name="DidNotGetTheCodeSms">发送短信验证码</string>
++    <string name="Done">完成</string>
++    <string name="Edit">编辑</string>
++    <string name="EditNumber">修改号码</string>
++    <string name="EditNumberInfo">要修改手机号吗？\n\n**%1$s**\n\n如果号码正确，请等待验证码。</string>
++    <string name="EmailAddressInvalid">邮箱地址无效。</string>
++    <string name="EmailNotAllowed">不支持此邮箱域名。</string>
++    <string name="EmailTokenInvalid">邮箱验证凭证无效。</string>
++    <string name="EnterCode">输入验证码</string>
++    <string name="EnterNewEmail">输入新邮箱</string>
++    <string name="EnterPassword">输入密码</string>
++    <string name="ErrorOccurred">出错了，请重试。</string>
++    <string name="FirstName">名字（必填）</string>
++    <string name="FirstNameSmall">名字</string>
++    <string name="FloodWait">尝试次数过多，请稍后再试。</string>
++    <string name="FloodWaitTime">尝试次数过多，请在 %1$s 后重试。</string>
++    <string name="ForgotPassword">忘记密码？</string>
++    <string name="FpnvConsentCarrier">运营商</string>
++    <string name="FpnvConsentContinue">继续</string>
++    <string name="FpnvConsentPhoneNumber">手机号</string>
++    <string name="FpnvConsentSimSlot">卡槽</string>
++    <string name="FpnvConsentSimSlotValue">卡槽 %1$d</string>
++    <string name="FpnvConsentText">Telegram 可通过运营商核实这张手机卡的号码，无需验证码即可登录。</string>
++    <string name="FpnvConsentTitle">使用手机卡登录</string>
++    <string name="FreshChangePhoneForbidden">为保护账号安全，刚登录的设备无法更换手机号。请使用之前登录的设备，或几小时后重试。</string>
++    <string name="FreshChangePhoneForbiddenTitle">暂时无法更换号码</string>
++    <string name="Hours_one">%1$d 小时</string>
++    <string name="Hours_other">%1$d 小时</string>
++    <string name="InvalidCode">验证码无效</string>
++    <string name="InvalidFirstName">名字无效</string>
++    <string name="InvalidLastName">此姓氏无法使用</string>
++    <string name="InvalidPhoneNumber">手机号无效，请核对后重试。</string>
++    <string name="LastName">姓氏（选填）</string>
++    <string name="LastNameSmall">姓氏</string>
++    <string name="LoginAccessibilityCountryCode">国家或地区代码</string>
++    <string name="LoginCantAccessThisEmail">无法使用此邮箱？</string>
++    <string name="LoginEmailResetButton">重置登录邮箱</string>
++    <string name="LoginEmailResetInDoublePattern">%1$s %2$s</string>
++    <string name="LoginEmailResetInSinglePattern">%1$s</string>
++    <string name="LoginEmailResetInTime">将在 %1$s 后重置邮箱。\n*立即通过短信重置*</string>
++    <string name="LoginEmailResetMessage">如果你已在其他设备登录 Telegram，可在那台设备上更换登录邮箱。如果无法访问邮箱 %1$s，也可以在 **%2$s** 后通过**短信**验证码重置。</string>
++    <string name="LoginEmailResetPleaseWait">正在重置邮箱，请稍候…</string>
++    <string name="LoginEmailResetPremiumRequiredMessage">你所在地区的短信费用较高，需要 **Telegram Premium** 会员才能立即通过短信验证码重置邮箱。\n\n你可以请好友为账号 **%1$s** 赠送会员。</string>
++    <string name="LoginEmailResetPremiumRequiredTitle">需要 Telegram Premium 会员</string>
++    <string name="LoginEmailResetTitle">重置邮箱</string>
++    <string name="LoginOrSingInWithGoogle">或</string>
++    <string name="LoginPassword">密码</string>
++    <string name="LoginPasswordTextShort">已开启两步验证，请输入额外设置的密码。</string>
++    <string name="Minutes_one">%1$d 分钟</string>
++    <string name="Minutes_other">%1$d 分钟</string>
++    <string name="MissedCallDescriptionSubtitle">请留意接下来几秒内来自以下号码的短暂来电</string>
++    <string name="MissedCallDescriptionSubtitle2">请输入来电号码的末几位数字</string>
++    <string name="MissedCallDescriptionTitle">补全来电号码</string>
++    <string name="NewPassword">新密码</string>
++    <string name="NoMailInstalled">请发邮件至 sms@telegram.org，说明你遇到的问题。</string>
++    <string name="NoResult">没有结果</string>
++    <string name="OK">确定</string>
++    <string name="OpenFragment">打开 Fragment</string>
++    <string name="PasswordHintPlaceholder">密码提示</string>
++    <string name="PasswordHintTextLogin">为密码设置一个提示。</string>
++    <string name="Paste">粘贴</string>
++    <string name="PhoneNumber">手机号</string>
++    <string name="PhoneNumberFlood">你最近多次删除并重新创建账号，请过几天再注册。</string>
++    <string name="PleaseEnterNewFirstPasswordHint">输入新密码</string>
++    <string name="PleaseEnterNewFirstPasswordLogin">现在可以设置新密码，以后登录账号时需要输入这个密码。</string>
++    <string name="PleaseEnterNewSecondPasswordHint">再次输入新密码</string>
++    <string name="RegisterText2">请输入姓名并添加头像。</string>
++    <string name="RegistrationProfileInfo">个人资料</string>
++    <string name="RequestAnotherSMS">重新发送短信</string>
++    <string name="RequestCallButton">来电播报验证码</string>
++    <string name="RequestMissedCall">通过来电获取验证码</string>
++    <string name="RequestSmsButton">通过短信获取验证码</string>
++    <string name="ResendCode">重新发送验证码</string>
++    <string name="ResendSmsAvailableIn">%1$d:%2$02d 后可重新获取短信</string>
++    <string name="ResetAccount">重置账号</string>
++    <string name="ResetAccountCancelledAlert">正在使用此账号的人已取消你最近的重置申请。请在 7 天后重试。</string>
++    <string name="ResetAccountInfo">账号 **%1$s** 仍在使用且设有密码。为保护账号安全，我们将在一周后删除此账号。\n\n你可以随时取消。</string>
++    <string name="ResetAccountStatus">距离可以重置账号还有</string>
++    <string name="ResetMyAccountWarning">警告</string>
++    <string name="ResetMyAccountWarningReset">重置账号</string>
++    <string name="ResetMyAccountWarningText">此操作无法撤销。\n\n重置账号会删除你的所有消息和聊天记录。</string>
++    <string name="RestoreEmailNoAccess">无法使用 %1$s？</string>
++    <string name="RestoreEmailSent">找回密码的验证码已发到你提供的邮箱\n\n%1$s</string>
++    <string name="RestoreEmailSentInfo">请查看邮箱，输入邮件中的 6 位验证码。</string>
++    <string name="RestoreEmailSentTitle">找回密码的验证码</string>
++    <string name="RestoreEmailTroubleText">如果无法恢复邮箱访问权限，你只能尝试回忆密码或重置账号。</string>
++    <string name="RestorePasswordNoEmailText">设置密码时未填写备用邮箱，你只能尝试回忆密码或重置账号。</string>
++    <string name="RestorePasswordNoEmailTitle">提示</string>
++    <string name="ReturnEnteringPhrase">返回输入短语 &gt;</string>
++    <string name="ReturnEnteringSMS">返回输入验证码 &gt;</string>
++    <string name="ReturnEnteringWord">返回输入单词 &gt;</string>
++    <string name="ReturnPhoneCall">返回电话验证 &gt;</string>
++    <string name="SMSFee1Text">你所在地区的运营商向 Telegram 收取高额短信费。</string>
++    <string name="SMSFee1TextCountry">你所在地区（%s）的运营商向 Telegram 收取高额短信费。</string>
++    <string name="SMSFee1Title">短信费用较高</string>
++    <string name="SMSFee2Text">Telegram 需要发送短信验证码来确认你的手机号。</string>
++    <string name="SMSFee2Title">需要验证手机号</string>
++    <string name="SMSFee3Text">订阅一周 Telegram Premium，帮助分担短信费用。</string>
++    <string name="SMSFee3TextDays_one">订阅 %d 天 Telegram Premium，帮助分担短信费用。</string>
++    <string name="SMSFee3TextDays_other">订阅 %d 天 Telegram Premium，帮助分担短信费用。</string>
++    <string name="SMSFee3Title">通过 **Telegram Premium &gt;** 支持我们</string>
++    <string name="SMSFeePurchaseText">订阅一周 Telegram Premium</string>
++    <string name="SMSFeePurchaseTextDays_one">订阅 %d 天 Telegram Premium</string>
++    <string name="SMSFeePurchaseTextDays_other">订阅 %d 天 Telegram Premium</string>
++    <string name="SMSFeePurchaseTitle">支付 %s 订阅</string>
++    <string name="SMSFeeTitle">短信费用</string>
++    <string name="SMSPhrase">验证短语</string>
++    <string name="SMSPhraseBeginningError">短语开头有误</string>
++    <string name="SMSPhraseBeginningText">我们已向 **%1$s** 发送短信，验证短语以“**%2$s**”开头。</string>
++    <string name="SMSPhraseError">短语有误，请重试</string>
++    <string name="SMSPhraseHint">输入短信中的短语</string>
++    <string name="SMSPhrasePasteHint">你可以复制短语并粘贴到这里。</string>
++    <string name="SMSPhraseText">我们已向 **%1$s** 发送包含验证短语的短信。</string>
++    <string name="SMSPhraseTitle">输入短信中的短语</string>
++    <string name="SMSWord">验证单词</string>
++    <string name="SMSWordBeginningError">单词开头有误</string>
++    <string name="SMSWordBeginningText">我们已向 **%1$s** 发送短信，验证单词以“**%2$s**”开头。</string>
++    <string name="SMSWordError">单词有误，请重试</string>
++    <string name="SMSWordHint">输入短信中的单词</string>
++    <string name="SMSWordPasteHint">你可以复制单词并粘贴到这里。</string>
++    <string name="SMSWordText">我们已向 **%1$s** 发送包含验证单词的短信。</string>
++    <string name="SMSWordTitle">输入短信中的单词</string>
++    <string name="SafetyNetErrorOccurred">内部出错，请稍后重试。</string>
++    <string name="Search">搜索</string>
++    <string name="Seconds_one">%1$d 秒</string>
++    <string name="Seconds_other">%1$d 秒</string>
++    <string name="SendingSms">正在发送短信…</string>
++    <string name="SentAppCodeTitle">查看 Telegram 消息</string>
++    <string name="SentAppCodeWithPhone">验证码已发到你在其他设备登录的 **Telegram** 账号 %1$s。</string>
++    <string name="SentCallCode">正在拨打你的电话 **%1$s**。\n\n请勿接听，Telegram 会自动完成验证。</string>
++    <string name="SentCallOnly">正在拨打你的电话 **%1$s**，请接听并记下验证码。</string>
++    <string name="SentFragmentCode">请前往 Fragment 的匿名号码页面，获取 %1$s 的验证码。</string>
++    <string name="SentSmsCode">验证码已通过短信发送至 **%1$s**。</string>
++    <string name="SentSmsCodeTitle">输入验证码</string>
++    <string name="SetNewPassword">设置新密码</string>
++    <string name="SettingsDebug">调试</string>
++    <string name="SettingsHelp">帮助</string>
++    <string name="ShortNumberInfo">你输入的号码不符合**%1$s**的长度要求，位数过少。\n\n**%2$s**\n\n请输入完整号码，包括国家或地区代码。</string>
++    <string name="SignInWithGoogle">使用 Google 登录</string>
++    <string name="SignUp">注册</string>
++    <string name="SmsAvailableIn">%1$d:%2$02d 后可获取短信</string>
++    <string name="SmsAvailableIn2">%1$d:%2$02d 后可重新\n获取短信</string>
++    <string name="StartText">请确认国家或地区代码，并输入手机号。</string>
++    <string name="StartTextPasskey">请输入手机号\n或**使用通行密钥登录 &gt;**</string>
++    <string name="Stop">停止</string>
++    <string name="SyncContacts">同步联系人</string>
++    <string name="SyncContactsOff">此设备上的联系人不会添加到这个账号。</string>
++    <string name="SyncContactsOn">此设备上的联系人将添加到这个账号。</string>
++    <string name="TermsOfService">服务条款</string>
++    <string name="TermsOfServiceLogin">注册即表示你同意\n*服务条款*。</string>
++    <string name="TosDecline">如果不同意服务条款，你将无法注册 Telegram。\n\n我们不会将你的数据用于定向广告或其他商业用途。Telegram 仅保存提供云端服务所需的信息。你可以在“隐私与安全”设置中调整数据的使用方式，例如删除已同步的联系人。\n\n如果你无法接受这些要求，我们就无法为你提供服务。</string>
++    <string name="TwoStepVerificationTitle">两步验证</string>
++    <string name="Unavailable">暂不可用</string>
++    <string name="UnknownError">未知错误</string>
++    <string name="UnknownErrorCode">未知错误（%s）</string>
++    <string name="UpdateApp">更新应用</string>
++    <string name="UpdateAppAlert">当前版本过旧，无法处理此请求，请更新应用。</string>
++    <string name="VerificationCode">验证码</string>
++    <string name="VerificationCodeSubtitle">请查看邮箱 %1$s（包括垃圾邮件），输入刚收到的验证码。</string>
++    <string name="Warning">警告</string>
++    <string name="WrongCode">验证码有误，请重试。</string>
++    <string name="WrongCodeTitle">验证码错误</string>
++    <string name="WrongCountry">国家或地区代码无效</string>
++    <string name="WrongNumberFormat">号码格式有误</string>
++    <string name="YourCode">手机验证</string>
++    <string name="YourEmail">你的邮箱</string>
++    <string name="YourEmailSkip">跳过</string>
++    <string name="YourName">你的姓名</string>
++    <string name="YourNewEmail">你的新邮箱</string>
++    <string name="YourNumber">你的手机号</string>
++    <string name="YourPasswordChangedSuccessText">两步验证密码已更改。</string>
++    <string name="YourPasswordHeader">你的密码</string>
++    <string name="YourPasswordReset">两步验证密码已停用。</string>
++    <string name="YourPasswordSuccess">设置成功！</string>
++    <string name="YourPhone">你的手机</string>
+ </resources>

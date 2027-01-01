@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include <cassert>
+#include <atomic>
+#include <chrono>
+#include <climits>
+#include <cstring>
+#include <fcntl.h>
+#include <functional>
+#include <iostream>
+#include <memory>
+#include <mutex>
+#include <pthread.h>
+#include <queue>
+#include <set>
+#include <thread>
+#include <vector>
+@SIZE@
+#define RETRY @RETRY@
+#define ANDROID
+#define LOGS_ENABLED false
+#define DEBUG_E(...) ((void)0)
+#define DEBUG_D(...) ((void)0)
+#define DEBUG_W(...) ((void)0)
+#define JNI_OK 0
+struct FileLog { static void e(const char *) {} };
+struct EventObject {
+    EventObject(void *, int) { ++live; }
+    ~EventObject() { --live; }
+    static inline int live;
+};
+enum { EventObjectTypeEvent, EventObjectTypePipe, EFD_NONBLOCK, EPOLLIN, EPOLLET, EPOLL_CTL_ADD };
+struct epoll_event { int events; struct { void *ptr; } data; };
+static std::string fault;
+static std::set<int> openFds;
+static int nextFd, starts, writes;
+static int makeFd() { openFds.insert(nextFd); return nextFd++; }
+static int epoll_create(int) { return fault == "epoll" ? -1 : makeFd(); }
+static int eventfd(int, int) { return fault == "pipe" || fault == "flags" ? -1 : makeFd(); }
+static int testPipe(int *fds) {
+    if (fault == "pipe") return -1;
+    fds[0] = makeFd(); fds[1] = makeFd();
+    return 0;
+}
+static int testFcntl(int, int cmd, ...) { return cmd == F_SETFL && fault == "flags" ? -1 : 0; }
+static int epoll_ctl(int, int, int, epoll_event *ev) {
+    return fault == "add" || (fault == "fallback" && ev->events == (EPOLLIN | EPOLLET)) ? -1 : 0;
+}
+static int testClose(int fd) { assert(openFds.erase(fd)); return 0; }
+static int eventfd_write(int fd, int) { assert(openFds.count(fd)); ++writes; return 0; }
+static int testWrite(int fd, const char *, int) { return eventfd_write(fd, 1); }
+static int testCreate(pthread_t *t, const pthread_attr_t *a, void *(*fn)(void *), void *arg) {
+    ++starts;
+    return fault == "pthread" ? EAGAIN : pthread_create(t, a, fn, arg);
+}
+#define close testClose
+#define pipe testPipe
+#define fcntl testFcntl
+#define write testWrite
+#define pthread_create testCreate
+struct NativeByteBuffer {
+    static inline size_t allocated;
+    std::unique_ptr<uint8_t[]> storage;
+    uint32_t size = 0;
+    NativeByteBuffer(bool) {}
+    NativeByteBuffer(uint32_t n): storage(new uint8_t[n]), size(n) { allocated += n; }
+    NativeByteBuffer(uint8_t *p, uint32_t n): size(n) { assert(p); allocated += n; }
+    ~NativeByteBuffer() { allocated -= size; }
+};
+static bool done = true;
+struct VM { int AttachCurrentThread(void **, void *) { return fault == "attach" ? -1 : 0; } };
+static VM vm, *javaVm = &vm;
+static void *jniEnv[200];
+static void mt_set_init_connection_flags(int) {}
+struct Connection {
+    void suspendConnection() {}
+};
+struct Datacenter {
+    Connection *getPushConnection(bool) { return nullptr; }
+    Datacenter *createPushConnection() { return this; }
+    void setSessionId(int) {}
+};
+struct ConnectionsManager {
+    @FIELDS@
+    NativeByteBuffer *sizeCalculator = nullptr;
+    int instanceNum, currentUserId = 1, currentDatacenterId = 0, pushSessionId = 0;
+    bool engineMode = false, pushConnectionEnabled = true;
+    int pings = 0;
+    Datacenter dc;
+    Datacenter *getDatacenterWithId(int) { return &dc; }
+    void sendPing(Datacenter *, bool) { ++pings; }
+    void updateDcSettings(int, bool, bool) {}
+    ConnectionsManager(int32_t);
+    ~ConnectionsManager();
+    void wakeup();
+    void setPushConnectionEnabled(bool);
+    void engineApplyPause() {}
+    void scheduleTask(std::function<void()>);
+    void checkPendingTasks();
+    static void *ThreadProc(void *);
+    void select() { checkPendingTasks(); }
+#if RETRY
+    bool startNetwork();
+    bool openEvents();
+    void closeEvents();
+    NativeByteBuffer *getNetworkBuffer();
+    void releaseNetworkBuffer();
+#endif
+    void init() {
+        bool needLoadConfig = false;
+        @INIT@
+    }
+};
+@METHODS@
+int main(int argc, char **argv) {
+    fault = argv[1];
+    if (fault == "cold") {
+        int count = atoi(argv[2]);
+        std::vector<std::unique_ptr<ConnectionsManager>> slots;
+        for (int i = 0; i < count; ++i) slots.emplace_back(new ConnectionsManager(i));
+        std::cout << count << " " << NativeByteBuffer::allocated << " " << openFds.size() << std::endl;
+        return 0;
+    }
+    {
+        ConnectionsManager m(199);
+        bool push = fault == "push";
+        if (push) fault = "pthread";
+        m.init();
+        if (push) {
+            m.setPushConnectionEnabled(false);
+            m.setPushConnectionEnabled(true);
+            if (m.pings) return 1;
+        }
+#if RETRY
+        if (fault == "buffer") {
+            auto *p = m.getNetworkBuffer();
+            assert(p && p == m.getNetworkBuffer() && NativeByteBuffer::allocated == READ_BUFFER_SIZE);
+            m.releaseNetworkBuffer();
+            assert(!NativeByteBuffer::allocated);
+            return 0;
+        }
+        std::vector<int> tasks;
+        m.scheduleTask([&] { tasks.push_back(1); });
+        assert(!writes);
+        if (fault != "parallel" && fault != "fallback") {
+            assert(!m.startNetwork());
+            for (int i = 0; i < 200; ++i) {
+                {
+                    std::lock_guard<std::mutex> lock(m.networkStartMutex);
+                    if (openFds.empty()) break;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            {
+                std::lock_guard<std::mutex> lock(m.networkStartMutex);
+                assert(openFds.empty() && !EventObject::live && tasks.empty());
+            }
+            fault.clear();
+            {
+                ConnectionsManager other(7);
+                other.init();
+                other.startNetwork();
+                assert(!pthread_join(other.networkThread, nullptr));
+                assert(other.pings == 1 && tasks.empty());
+            }
+        }
+        m.scheduleTask([&] { tasks.push_back(2); });
+        int previous = starts;
+        std::thread workers[6];
+        for (auto &worker : workers) worker = std::thread([&] { m.startNetwork(); });
+        for (auto &worker : workers) worker.join();
+        assert(!pthread_join(m.networkThread, nullptr));
+        assert(starts == previous + 1 && m.startNetwork() && m.pings == 1);
+        assert(tasks == std::vector<int>({1, 2}));
+        assert(openFds.size() == (fault == "fallback" ? 3 : 2));
+        m.scheduleTask([&] { tasks.push_back(3); });
+        m.checkPendingTasks();
+        assert(writes == 1 && tasks == std::vector<int>({1, 2, 3}));
+#else
+        if (fault == "pthread") {
+            assert(starts == 1);
+            m.scheduleTask([] {});
+            std::cout << "创建线程失败后，等待中的任务数 " << m.pendingTasks.size() << std::endl;
+            return !m.pendingTasks.empty();
+        }
+        assert(!pthread_join(m.networkThread, nullptr));
+        if (fault == "attach") return m.pings != 0;
+        if (fault == "fallback") return openFds.size() != 3;
+        return m.pings != 1;
+#endif
+    }
+    return EventObject::live || !openFds.empty();
+}

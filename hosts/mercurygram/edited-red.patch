@@ -1,0 +1,67 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
+index ccdb283d59824fa3869583df32075f19ebe52d29..e8f68e53c1f5c908ad88a164c045d12feac46543 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java
+@@ -1684,6 +1684,20 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+             paint.setColor(Color.argb(paint.getAlpha(), 255, 0, 0));
+         }
+     };
++    private static final class EditedColor extends CharacterStyle {
++        private final int rgb;
++
++        EditedColor(int rgb) {
++            this.rgb = rgb;
++        }
++
++        @Override
++        public void updateDrawState(TextPaint paint) {
++            paint.setColor((paint.getAlpha() << 24) | rgb);
++        }
++    }
++    private static final EditedColor EDITED_LIGHT = new EditedColor(0xdb626b);
++    private static final EditedColor EDITED_DARK = new EditedColor(0xff9999);
+     boolean drawTime = true;
+     boolean forceNotDrawTime;
+     private Paint drillHolePaint;
+@@ -15892,6 +15906,7 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+             }
+         }
+         timeString = timeString(currentMessageObject, messageObject, edited, currentMessagesGroup != null ? currentMessagesGroup.getMaxEditDate() : messageObject.messageOwner.edit_date);
++        String editedTime = timeString;
+         String recallPrefix = null;
+         if (currentMessageObject.mgDeletedGhost && currentMessageObject.illgramRecallTime > 0) {
+             recallPrefix = UiText.pick(" （已撤回 ", " (deleted ");
+@@ -15914,6 +15929,19 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
+             currentTimeString = timeString;
+         }
+         // 署名此时尚未拼入，避免给作者名里的同名文字上色。
++        if (edited) {
++            String label = getString(R.string.EditedMessage);
++            int offset = TextUtils.isEmpty(label) ? -1 : editedTime.indexOf(label);
++            int timeStart = offset < 0 ? -1 : currentTimeString.toString().indexOf(editedTime);
++            if (timeStart >= 0) {
++                int start = timeStart + offset;
++                int bubble = getThemedColor(currentMessageObject.isOutOwner() ? Theme.key_chat_outBubble : Theme.key_chat_inBubble);
++                boolean dark = shouldDrawTimeOnMedia() || AndroidUtilities.computePerceivedBrightness(bubble) < .5f;
++                SpannableString styled = new SpannableString(currentTimeString);
++                styled.setSpan(dark ? EDITED_DARK : EDITED_LIGHT, start, start + label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
++                currentTimeString = styled;
++            }
++        }
+         if (recallPrefix != null) {
+             int start = currentTimeString.toString().lastIndexOf(recallPrefix);
+             if (start >= 0) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageTransitionParams.java b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageTransitionParams.java
+index c06184f02e6b09be7af747faaa6a6f3d9e29b17b..b41df2c27702b3b9625b5a87a4db2217c7ca8245 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageTransitionParams.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageTransitionParams.java
+@@ -543,7 +543,8 @@ public class ChatMessageTransitionParams {
+             int i = text.toString().indexOf(editedStr);
+             if (i >= 0) {
+                 if (i == 0) {
+-                    animateEditedLayout = new StaticLayout(editedStr, Theme.chat_timePaint, cell.timeTextWidth + dp(100), Layout.Alignment.ALIGN_NORMAL, 1.0f, 0.0f, false);
++                    // 使用时间行中已排好的标签，避免淡入过程中丢失字色。
++                    animateEditedLayout = new StaticLayout(text.subSequence(0, editedStr.length()), Theme.chat_timePaint, cell.timeTextWidth + dp(100), Layout.Alignment.ALIGN_NORMAL, 1.0f, 0.0f, false);
+                     SpannableStringBuilder spannableStringBuilder = new SpannableStringBuilder();
+                     spannableStringBuilder.append(editedStr);
+                     spannableStringBuilder.append(text.subSequence(editedStr.length(), text.length()));

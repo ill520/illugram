@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// 测试不建 Android 窗口。菜单项、气泡位置和提示绘制由合成控件记录。
+class MenuProbe {
+    static class View {
+        static final int VISIBLE = 0, GONE = 8;
+        int visibility, y = 25;
+        int getVisibility() { return visibility; }
+        float getAlpha() { return 1; }
+        float getY() { return y; }
+        int getHeight() { return 20; }
+    }
+    static class ChatMessageCell extends View {
+        MessageObject message;
+        MessageObject getMessageObject() { return message; }
+    }
+    static class ChatActionCell extends View { MessageObject getMessageObject() { return null; } }
+    static class IllgramFolds { static class Row extends View { MessageObject message; } }
+    static class ChatList extends ArrayList<View> {
+        int getChildCount() { return size(); }
+        View getChildAt(int index) { return get(index); }
+        int getMeasuredHeight() { return 200; }
+    }
+    static class ActionBarMenuItem extends View {
+        interface ActionBarSubMenuItemDelegate { void onShowSubMenu(); void onHideSubMenu(); }
+        ActionBarSubMenuItemDelegate delegate;
+        int item;
+        boolean shown;
+        void lazilyAddSubItem(int id, int icon, String label) {
+            assert item == 0 && label.equals("现在发送已读");
+            item = id;
+        }
+        void hideSubItem(int id) { setSubItemShown(id,false); }
+        void setSubItemShown(int id, boolean value) { assert id == item; shown = value; }
+        void setVisibility(int value) { visibility = value; }
+        void setContentDescription(String text) {}
+        void setSubMenuDelegate(ActionBarSubMenuItemDelegate value) { delegate = value; }
+    }
+    static class Bar { ActionBarMenuItem addItem(int id, int icon) { return new ActionBarMenuItem(); } }
+    static class R {
+        static class drawable { static int msg_markread, ic_ab_other; }
+        static class string { static int AccDescrMoreOptions; }
+    }
+    static class LocaleController { static String getString(int id) { return ""; } }
+    static class UserObject { static boolean isReplyUser(Object user) { return false; } }
+    static class SharedConfig { static boolean appLocked, isWaitingForPasscodeEnter; }
+    static class MgVault {
+        static boolean isVaultDialog(int account, long dialog) { return false; }
+        static boolean isUnlocked(int account) { return false; }
+    }
+    static class HiddenAccountHelper {
+        static boolean isAccountHidden(int account) { return false; }
+        static boolean isUnlockedHiddenAccount(int account) { return false; }
+    }
+    static class BulletinFactory {
+        static BulletinFactory of(MenuProbe p) { return p.bulletin; }
+        int success, errors;
+        String last;
+        boolean good;
+        BulletinFactory createErrorBulletin(String label) { last = label; good = false; return this; }
+        BulletinFactory createSuccessBulletin(String label) { last = label; good = true; return this; }
+        void show() { if (good) success++; else errors++; }
+    }
+    final BulletinFactory bulletin = new BulletinFactory();
+    final ChatList chatListView = new ChatList();
+    final Bar menu = new Bar();
+    final ActionBarMenuItem headerItem = new ActionBarMenuItem();
+    final int chat_menu_options = -2, MODE_DEFAULT = 0;
+    final int chatListViewPaddingTop = 20, chatListViewPaddingVisibleOffset = 0, blurredViewBottomOffset = 10;
+    int chatMode, currentAccount;
+    long dialog_id, threadMessageId;
+    boolean isInsideContainer, isFinished, isTopic, firstLoading, paused;
+    Object currentEncryptedChat, currentUser, currentChat, threadMessageObject;
+    boolean isReport() { return false; }
+    boolean isPaused() { return paused; }
+    boolean isInPreviewMode() { return false; }
+    boolean isLastFragment() { return true; }
+    boolean isDestroyed() { return false; }
+    boolean isInBubbleMode() { return false; }
+    boolean isFinishing() { return false; }
+    MenuProbe getParentActivity() { return this; }
+    Object getVisibleDialog() { return null; }
+    UserConfig getUserConfig() { return UserConfig.getInstance(currentAccount); }
+    MessagesController getMessagesController() { return MessagesController.getInstance(currentAccount); }
+
+    @METHODS@
+
+    MenuProbe(long dialog, int thread, boolean topic) {
+        dialog_id = dialog;
+        threadMessageId = thread;
+        isTopic = topic;
+        if (thread > 0) threadMessageObject = new Object();
+        @INIT@
+        @THREAD@
+        else { @ADD@ }
+    }
+    ActionBarMenuItem open() {
+        if (illgramThreadReadMenu != null) {
+            if (illgramThreadReadMenu.getVisibility() == View.VISIBLE) illgramThreadReadMenu.delegate.onShowSubMenu();
+            return illgramThreadReadMenu;
+        }
+        @OPEN@
+        return headerItem;
+    }
+    void onItemClick(int id) { @CLICK@ }
+    void tap() {
+        ActionBarMenuItem entry = open();
+        assert entry.shown;
+        onItemClick(entry.item);
+    }
+    ChatMessageCell add(int account, long dialog, int id) {
+        TLRPC.Message msg = new TLRPC.Message();
+        msg.id = id;
+        msg.peer_id = new TLRPC.Peer();
+        msg.peer_id.dialog = dialog;
+        ChatMessageCell cell = new ChatMessageCell();
+        cell.message = new MessageObject(account,msg,false,false);
+        chatListView.add(cell);
+        return cell;
+    }
+    TLObject single() {
+        assert MessagesController.slots[1].requests.isEmpty();
+        List<TLObject> requests = getMessagesController().requests;
+        assert requests.size() == 1;
+        return requests.remove(0);
+    }
+    static void visible() {
+        MenuProbe page = new MenuProbe(10,0,false);
+        page.add(0,10,25);
+        page.add(0,10,18);
+        page.add(1,10,30);
+        page.add(0,11,31);
+        page.add(0,10,32).message.mgDeletedGhost = true;
+        page.add(0,10,33).y = 190;
+        page.add(0,10,34).y = 0;
+        page.add(0,10,35).visibility = View.GONE;
+        page.add(0,10,Integer.MAX_VALUE);
+        ActionBarMenuItem menu = page.open();
+        assert menu.shown;
+        page.add(0,10,42);
+        page.onItemClick(menu.item);
+        page.onItemClick(menu.item);
+        TLObject req = page.single();
+        assert req instanceof TLRPC.TL_messages_readHistory && req.peer.value == 10 && req.max_id == 25;
+        assert page.bulletin.success == 1 && page.bulletin.errors == 0;
+    }
+    static void discussion(boolean topic) {
+        MenuProbe page = new MenuProbe(-12,3,topic);
+        assert (page.illgramThreadReadMenu == null) == topic;
+        MessageObject target = page.add(0,-12,40).message;
+        if (topic) target.topic = 3;
+        else {
+            target.top = 3;
+            page.add(0,-12,37).message.reply = 3;
+        }
+        MessageObject other = page.add(0,-12,50).message;
+        other.topic = other.top = other.reply = 6;
+        page.tap();
+        TLObject req = page.single();
+        assert req instanceof TLRPC.TL_messages_readDiscussion;
+        assert req.peer.value == -12 && req.msg_id == 3 && req.read_max_id == 40;
+        assert page.bulletin.success == 1;
+        if (!topic) {
+            page.chatListView.clear();
+            page.add(0,-12,54).message.reply = 3;
+            page.tap();
+            assert page.single().read_max_id == 54;
+        }
+    }
+    static void stale() {
+        MenuProbe page = new MenuProbe(-12,3,true);
+        page.add(0,-12,22).message.topic = 3;
+        int id = page.open().item;
+        UserConfig.selectedAccount = 1;
+        page.onItemClick(id);
+        UserConfig.selectedAccount = 0;
+        page.open();
+        page.threadMessageId = 6;
+        page.onItemClick(id);
+        page.threadMessageId = 3;
+        page.open();
+        page.dialog_id = -13;
+        page.onItemClick(id);
+        page.dialog_id = -12;
+        page.open();
+        page.getUserConfig().clientUserId++;
+        page.onItemClick(id);
+        page.getUserConfig().clientUserId--;
+        assert page.getMessagesController().requests.isEmpty() && MessagesController.slots[1].requests.isEmpty();
+        assert page.bulletin.success == 0;
+    }
+    static void failure() {
+        MenuProbe page = new MenuProbe(10,0,false);
+        page.add(0,10,44).message.mgDeletedGhost = true;
+        page.tap();
+        assert page.getMessagesController().requests.isEmpty() && page.bulletin.errors == 1;
+        page.add(0,10,27);
+        page.getMessagesController().reject = true;
+        page.tap();
+        assert page.single().max_id == 27;
+        assert page.bulletin.errors == 2 && page.bulletin.success == 0;
+        assert page.bulletin.last.contains("发送失败");
+        page.getMessagesController().reject = false;
+        Utilities.stageQueue.delayed = true;
+        page.tap();
+        page.paused = true;
+        Utilities.stageQueue.drain();
+        assert page.single().max_id == 27 && page.bulletin.success == 0;
+    }
+    public static void main(String[] args) {
+        UserConfig.selectedAccount = 0;
+        assert !new MenuProbe(10,0,false).open().shown;
+        assert new MenuProbe(-12,3,false).open().getVisibility() == View.GONE;
+        MessagesController.toggle(0,1);
+        assert !new MenuProbe(10000000000L,0,false).open().shown;
+        visible();
+        discussion(true);
+        discussion(false);
+        stale();
+        failure();
+        MessagesController.toggle(0,-1);
+        assert new MenuProbe(10,0,false).open().shown;
+        System.out.println("菜单方法回归通过。可见范围、话题、评论、切号、失败提示和开关边界均已核对。");
+    }
+}

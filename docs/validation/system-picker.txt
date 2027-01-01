@@ -1,0 +1,48 @@
+Fluxgram 0.4.0-offline • Android system file picker
+Android 7.1.1, API 25 x86, AOSP DocumentsUI, 540x960 at 240 dpi.
+APK SHA-256 9b21b7e421ea36b61cc2d2c769c10c2afee425744b458a6a3018a9a010238541
+
+Normal launch via adb shell am start -W -n org.fluxgram.preview/.MainActivity.
+The instrumentation process had exited. The system picker opened the same
+document twice. Selection used adb shell input tap on nodes located with
+uiautomator dump. This test did not inject an activity result.
+
+adb push examples/sample.json /sdcard/Download/sample.json
+Local and device bytes compared using SHA-256 over the local file and
+adb exec-out cat /sdcard/Download/sample.json.
+Input length 2141 bytes
+Host                892270e612cfad7956448211158ad2fb53004b6715798c5fbb6b70c76305b3bd
+Before opening      892270e612cfad7956448211158ad2fb53004b6715798c5fbb6b70c76305b3bd
+After first close   892270e612cfad7956448211158ad2fb53004b6715798c5fbb6b70c76305b3bd
+After second close  892270e612cfad7956448211158ad2fb53004b6715798c5fbb6b70c76305b3bd
+
+Selected UI observations, in order, with tap coordinates in pixels.
+270 233 org.fluxgram.preview 示例数据   ·   导入 Telegram Desktop 的 JSON 文件
+Tap 270 233 org.fluxgram.preview 示例数据   ·   导入 Telegram Desktop 的 JSON 文件
+155 77 com.android.documentsui Recent
+387 149 com.android.documentsui Show internal storage  android:id/title
+Tap 387 149 com.android.documentsui Show internal storage
+Tap 42 78 com.android.documentsui Show roots
+240 330 com.android.documentsui Android SDK built for x86  android:id/title
+Tap 240 330 com.android.documentsui Android SDK built for x86
+Tap 146 262 com.android.documentsui Download
+160 412 com.android.documentsui sample.json  android:id/title
+Tap 160 412 com.android.documentsui sample.json
+270 233 org.fluxgram.preview 本机导出 · 2 个聊天   ·   关闭导入记录
+210 302 org.fluxgram.preview 移动端协作 · 示例
+198 434 org.fluxgram.preview 周末骑行 · 示例
+Tap 270 233 org.fluxgram.preview 本机导出 · 2 个聊天   ·   关闭导入记录
+270 233 org.fluxgram.preview 示例数据   ·   导入 Telegram Desktop 的 JSON 文件
+191 372 org.fluxgram.preview 待审批
+Tap 270 233 org.fluxgram.preview 示例数据   ·   导入 Telegram Desktop 的 JSON 文件
+160 412 com.android.documentsui sample.json  android:id/title
+Tap 160 412 com.android.documentsui sample.json
+270 233 org.fluxgram.preview 本机导出 · 2 个聊天   ·   关闭导入记录
+210 302 org.fluxgram.preview 移动端协作 · 示例
+198 434 org.fluxgram.preview 周末骑行 · 示例
+Tap 270 233 org.fluxgram.preview 本机导出 · 2 个聊天   ·   关闭导入记录
+270 233 org.fluxgram.preview 示例数据   ·   导入 Telegram Desktop 的 JSON 文件
+191 372 org.fluxgram.preview 待审批
+
+PASS Two real system selections, two visible chats each time, two returns
+to the demo inbox with its pending review visible. JSON unchanged.

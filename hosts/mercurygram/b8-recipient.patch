@@ -1,0 +1,86 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java
+@@ -11061,6 +11061,7 @@
+
+     public void onResume() {
+         isPaused = false;
++        refreshIllgramRecipientHint();
+         // [VOICE-FIELD-KEEP] a paused voice restored in this chat brings its field text back (the draft may land a bit later)
+         if (org.telegram.ui.VoiceLive.VoiceLive.isFieldMode()) {
+             for (long d : new long[]{150, 500, 1200}) {
+@@ -11255,8 +11256,50 @@
+         return replyingMessageObject;
+     }
+
++    // illgram 2026-12-30. Adapted from NextAlone/Nagram 1b847be656c35aec4c0d62387be7eeaa8b1c755d,
++    // Components/ChatActivityEnterView.java:11358-11368. Copyright Nikolai Kudashov, 2013-2018. GPL-2.0-or-later.
++    private boolean illgramRecipientShown;
++
++    public void refreshIllgramRecipientHint() {
++        if (sendPlainEnabled && (illgramRecipientShown || org.telegram.ui.IllgramFeatures.on("recipient"))) {
++            updateFieldHint(false);
++        }
++    }
++
++    private String illgramRecipientHint(TLRPC.User user) {
++        if (!org.telegram.ui.IllgramFeatures.on("recipient") || parentFragment == null || isStories
++                || parentFragment.getChatMode() != ChatActivity.MODE_DEFAULT || parentFragment.isTopic
++                || parentFragment.isThreadChat() || parentFragment.isSecretChat() || parentFragment.isInPreviewMode()
++                || parentFragment.getCurrentAccount() != currentAccount || parentFragment.getDialogId() != dialog_id
++                || SharedConfig.appLocked || SharedConfig.isWaitingForPasscodeEnter
++                || !it.belloworld.mercurygram.HiddenAccountHelper.isVisibleActivatedAccount(currentAccount)
++                || it.belloworld.mercurygram.vault.MgVault.isVaultDialog(currentAccount, dialog_id)) return null;
++
++        String name;
++        if (DialogObject.isChatDialog(dialog_id)) {
++            TLRPC.Chat chat = parentFragment.getCurrentChat();
++            if (chat == null || chat.id != -dialog_id || chat.restricted || ChatObject.isNotInChat(chat)
++                    || !ChatObject.canSendPlain(chat) || ChatObject.isForum(chat) || ChatObject.isMonoForum(chat)
++                    || ChatObject.isChannelAndNotMegaGroup(chat)) return null;
++            name = chat.title;
++        } else {
++            if (user == null || user.id != dialog_id || user.bot || user.restricted || UserObject.isDeleted(user)
++                    || UserObject.isUserSelf(user) || UserObject.isReplyUser(user) || UserObject.isAnonymous(user)
++                    || UserObject.isService(user.id)) return null;
++            // Never use getUserName's phone-number fallback or reveal a name masked in the title.
++            name = ContactsController.formatName(user.first_name, user.last_name);
++        }
++        if (TextUtils.isEmpty(name) || parentFragment.getAvatarContainer() == null
++                || parentFragment.getAvatarContainer().getTitleTextView() == null) return null;
++        name = AndroidUtilities.removeRTL(AndroidUtilities.removeDiacritics(name)).trim();
++        if (name.isEmpty() || name.indexOf('\n') >= 0 || name.indexOf('\r') >= 0
++                || !TextUtils.equals(name, parentFragment.getAvatarContainer().getTitleTextView().getText())) return null;
++        return org.fluxgram.ui.UiText.pick("发给 ", "Message to ") + name;
++    }
++
+     public final ColoredImageSpan[] spans = new ColoredImageSpan[1];
+     public void updateFieldHint(boolean animated) {
++        illgramRecipientShown = false;
+         if (messageEditText == null) {
+             return;
+         }
+@@ -11358,7 +11401,9 @@
+                         messageEditText.setHintText(getString("ChannelBroadcast", R.string.ChannelBroadcast), animated);
+                     }
+                 } else {
+-                    messageEditText.setHintText(getString(R.string.TypeMessage));
++                    String recipient = illgramRecipientHint(user);
++                    illgramRecipientShown = recipient != null;
++                    messageEditText.setHintText(illgramRecipientShown ? recipient : getString(R.string.TypeMessage));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+@@ -23348,6 +23348,9 @@
+                     }
+                 }
+                 updateTitle(true);
++                if (chatActivityEnterView != null && (updateMask & (MessagesController.UPDATE_MASK_NAME | MessagesController.UPDATE_MASK_CHAT_NAME)) != 0) {
++                    chatActivityEnterView.refreshIllgramRecipientHint();
++                }
+             }
+             boolean updateSubtitle = false;
+             if (!isThreadChat() && ((updateMask & MessagesController.UPDATE_MASK_CHAT_MEMBERS) != 0 || (updateMask & MessagesController.UPDATE_MASK_STATUS) != 0)) {

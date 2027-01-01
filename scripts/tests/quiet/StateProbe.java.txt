@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import java.util.*;
+import java.io.*;
+import java.util.concurrent.atomic.AtomicLong;
+
+class Utilities {
+    interface Callback<T> { void run(T result); }
+    static Utilities globalQueue = new Utilities();
+    void postRunnable(Runnable task) { task.run(); }
+}
+
+class AndroidUtilities {
+    static List<Runnable> delayed = new ArrayList<>();
+    static void runOnUIThread(Runnable task) { task.run(); }
+    static void runOnUIThread(Runnable task, long delay) { delayed.add(task); }
+}
+class UiText { static String pick(String zh, String en) { return zh; } }
+class ApplicationLoader { static Object applicationContext = new Object(); }
+class Toast {
+    static int count, LENGTH_LONG;
+    static Toast makeText(Object context, String message, int duration) { return new Toast(); }
+    void show() { count++; }
+}
+class SharedPreferences {
+    Properties data = new Properties();
+    File file;
+    boolean broken, full;
+    SharedPreferences(int slot) {
+        file = new File("slot" + slot);
+        if (file.exists()) try (InputStream in = new FileInputStream(file)) {
+            data.load(in);
+        } catch (IOException e) { throw new AssertionError(e); }
+    }
+    int getInt(String key, int fallback) {
+        if (broken) throw new IllegalStateException();
+        return Integer.parseInt(data.getProperty(key, "" + fallback));
+    }
+    SharedPreferences edit() { return this; }
+    SharedPreferences remove(String key) { data.remove(key); return this; }
+    SharedPreferences putInt(String key, int val) { data.setProperty(key, "" + val); return this; }
+    void apply() { commit(); }
+    boolean commit() {
+        if (full) return false;
+        try (OutputStream out = new FileOutputStream(file)) {
+            data.store(out, "test");
+            return true;
+        } catch (IOException e) { throw new AssertionError(e); }
+    }
+}
+class UserConfig {
+    static final int MAX_ACCOUNT_COUNT = 2;
+    static int selectedAccount = 1;
+    static UserConfig[] slots = {new UserConfig(0), new UserConfig(1)};
+    static UserConfig getInstance(int slot) { return slots[slot]; }
+    long id;
+    boolean loaded = true;
+    boolean missing;
+    SharedPreferences prefs;
+    UserConfig(int slot) { id = 120 + slot; prefs = new SharedPreferences(slot); }
+    SharedPreferences getPreferences() {
+        if (missing) throw new IllegalStateException("模拟偏好暂不可用");
+        return prefs;
+    }
+    boolean isConfigLoaded() { return loaded; }
+    long getClientUserId() { return id; }
+}
+class LongSparseArray<V> extends HashMap<Long,V> {}
+class DialogObject {
+    static boolean isEncryptedDialog(long did) { return did == 900; }
+    static int getEncryptedChatId(long did) { return 5; }
+}
+class ChatObject {
+    static long getSendAsPeerId(TLRPC.Chat chat, Object full) { return 120; }
+}
+class TLRPC {
+    static class Dialog { long id; int top_message, read_inbox_max_id, unread_count; boolean unread_mark; }
+    static class TL_forumTopic extends Dialog {}
+    static class User { long id; Status status; }
+    static class Status { int expires; }
+    static class Chat { boolean megagroup = true; }
+    static class Peer { long channel_id, id; }
+    static class TL_inputPeerChannel extends Peer {}
+    static class EncryptedChat { byte[] auth_key = new byte[2]; int id = 5; long access_hash; }
+    static class TL_encryptedChat extends EncryptedChat {}
+    static class TL_inputEncryptedChat { int chat_id; long access_hash; }
+    static class TL_messages_setEncryptedTyping { TL_inputEncryptedChat peer; boolean typing; }
+    static class TL_messages_setTyping { Peer peer; int flags, top_msg_id; Object action; }
+    static class TL_sendMessageTypingAction {}
+    static class TL_sendMessageRecordAudioAction {}
+    static class TL_sendMessageCancelAction {}
+    static class TL_sendMessageUploadDocumentAction {}
+    static class TL_sendMessageUploadPhotoAction {}
+    static class TL_sendMessageUploadVideoAction {}
+    static class TL_sendMessageGamePlayAction {}
+    static class TL_sendMessageRecordRoundAction {}
+    static class TL_sendMessageUploadRoundAction {}
+    static class TL_sendMessageUploadAudioAction {}
+    static class TL_sendMessageChooseStickerAction {}
+    static class TL_sendMessageEmojiInteractionSeen { String emoticon; }
+}
+class ConnectionsManager {
+    static final int RequestFlagFailOnServerErrors = 1;
+    interface Callback { void run(Object value, Object error); }
+    List<Object> sent = new ArrayList<>();
+    int sendRequest(Object req, Callback cb, int... flags) {
+        sent.add(req);
+        if (cb != null) cb.run(true, null);
+        return sent.size();
+    }
+    int getCurrentTime() { return 20; }
+    void bindRequestToGuid(int id, int guid) {}
+}
+class StateProbe {
+    final int currentAccount;
+    final ConnectionsManager net = new ConnectionsManager();
+    final LongSparseArray<Boolean> onlinePrivacy = new LongSparseArray<>();
+    @SuppressWarnings("unchecked")
+    LongSparseArray<LongSparseArray<Boolean>>[] sendingTypings = new LongSparseArray[12];
+    StateProbe(int account) { currentAccount = account; }
+    ConnectionsManager getConnectionsManager() { return net; }
+    UserConfig getUserConfig() { return UserConfig.getInstance(currentAccount); }
+    TLRPC.User getUser(long did) { return null; }
+    TLRPC.Chat getChat(long did) { return new TLRPC.Chat(); }
+    Object getChatFull(long did) { return null; }
+    TLRPC.Peer getInputPeer(long did) {
+        TLRPC.Peer p = did < 0 ? new TLRPC.TL_inputPeerChannel() : new TLRPC.Peer();
+        p.id = did; return p;
+    }
+    TLRPC.EncryptedChat getEncryptedChat(int id) { return new TLRPC.TL_encryptedChat(); }
+
+    @METHODS@
+
+    static boolean toggle(int account, boolean enabled) {
+        Boolean[] result = new Boolean[1];
+        QuietRead.setEnabled(account, enabled, ok -> result[0] = ok);
+        return result[0];
+    }
+
+    public static void main(String[] args) {
+        StateProbe a = new StateProbe(0), b = new StateProbe(1);
+        if (args[0].equals("write")) {
+            assert a.sendTyping(10, 0, 0, 0);
+            assert a.sendTyping(900, 0, 0, 0);
+            a.net.sent.clear();
+            assert toggle(0, true);
+            assert a.net.sent.size() == 2;
+            assert a.net.sent.stream().anyMatch(r -> r instanceof TLRPC.TL_messages_setEncryptedTyping t && !t.typing);
+            a.net.sent.clear();
+            for (int action = 0; action <= 10; action++) {
+                a.sendTyping(10, 0, action, 0);
+                a.sendTyping(-12, 7, action, 0);
+                a.sendTyping(900, 0, action, 0);
+            }
+            long disclosed = a.net.sent.stream().filter(r -> r instanceof TLRPC.TL_messages_setTyping regular
+                ? !(regular.action instanceof TLRPC.TL_sendMessageCancelAction)
+                : ((TLRPC.TL_messages_setEncryptedTyping) r).typing).count();
+            assert disclosed == 0 : "开启后仍发送输入状态 " + disclosed;
+            assert a.net.sent.size() == 2;
+            assert a.net.sent.stream().allMatch(r -> r instanceof TLRPC.TL_messages_setTyping t
+                    && t.action instanceof TLRPC.TL_sendMessageCancelAction);
+            assert a.sendTyping(10, 0, 11, "emoji", 0);
+            assert b.sendTyping(10, 0, 0, 0) && b.net.sent.size() == 1;
+        }
+        // 水位
+        assert QuietRead.state(0) == 1 && QuietRead.state(1) == 0;
+        if (args[0].equals("write")) {
+            QuietRead.record(0, 10, 0, 82);
+            QuietRead.record(0, 10, 0, 78);
+            QuietRead.record(0, -12, 7, 97);
+            QuietRead.record(0, 10, 0, Integer.MAX_VALUE);
+            System.out.println("输入开关、普通与密聊取消、互动表情、双账号、写入通过");
+            return;
+        }
+        TLRPC.Dialog d = new TLRPC.Dialog();
+        d.id = 10; d.top_message = 82; d.unread_count = 4;
+        QuietRead.reconcile(1, d);
+        assert d.unread_count == 4;
+        QuietRead.reconcile(0, d);
+        assert d.unread_count == 0 && d.read_inbox_max_id == 82;
+        d.top_message = 83; d.unread_count = 1; d.read_inbox_max_id = 55;
+        QuietRead.reconcile(0, d);
+        assert d.unread_count == 1 && d.read_inbox_max_id < 83;
+        d.top_message = 101; d.unread_count = 3;
+        QuietRead.reconcile(0, d);
+        assert d.unread_count == 3;
+        TLRPC.TL_forumTopic t = new TLRPC.TL_forumTopic();
+        t.top_message = 97; t.unread_count = 2;
+        QuietRead.reconcileTopic(0, -12, 6, t);
+        assert t.unread_count == 2;
+        QuietRead.reconcileTopic(0, -12, 7, t);
+        assert t.unread_count == 0 && t.read_inbox_max_id == 97;
+        t.unread_count = 1; t.top_message++;
+        QuietRead.reconcileTopic(0, -12, 7, t);
+        assert t.unread_count == 1;
+        QuietRead.acknowledge(0, 10, 0, 81);
+        d.top_message = 82; d.unread_count = 3; d.read_inbox_max_id = 50;
+        QuietRead.reconcile(0, d);
+        assert d.unread_count == 0;
+        QuietRead.acknowledge(0, 10, 0, 82);
+        d.unread_count = 3; d.read_inbox_max_id = 50;
+        QuietRead.reconcile(0, d);
+        assert d.unread_count == 3;
+        long before = QuietRead.generation(0);
+        assert toggle(0, false);
+        assert QuietRead.confirmed(0) && QuietRead.state(0) == 0;
+        assert a.net.sent.isEmpty() && QuietRead.generation(0) != before;
+        assert a.sendTyping(-12, 7, 0, 0) && a.sendTyping(-12, 7, 1, 0);
+        assert a.net.sent.size() == 2;
+        assert a.net.sent.stream().noneMatch(r -> ((TLRPC.TL_messages_setTyping) r).action
+                instanceof TLRPC.TL_sendMessageCancelAction);
+        a.net.sent.clear();
+        assert toggle(0, true) && a.net.sent.size() == 1;
+        TLRPC.TL_messages_setTyping cancel = (TLRPC.TL_messages_setTyping) a.net.sent.get(0);
+        assert cancel.top_msg_id == 7 && cancel.flags == 1 && cancel.peer.id == -12;
+        assert cancel.action instanceof TLRPC.TL_sendMessageCancelAction;
+        assert toggle(0, true) && a.net.sent.size() == 1;
+        UserConfig config = a.getUserConfig();
+        config.loaded = false;
+        assert QuietRead.blocked(0);
+        config.loaded = true; config.missing = true;
+        assert QuietRead.state(0) == -1;
+        config.missing = false;
+        assert QuietRead.state(0) == 1;
+        config.prefs.broken = true;
+        assert QuietRead.blocked(0) && Toast.count > 0;
+        config.prefs.broken = false;
+        config.prefs.full = true;
+        assert !toggle(0, false) && QuietRead.blocked(0);
+        config.prefs.full = false;
+        assert toggle(0, true);
+        before = QuietRead.generation(0);
+        config.id++;
+        assert !QuietRead.blocked(0) && before != QuietRead.generation(0);
+        System.out.println("独立进程恢复、列表与话题重拉、新消息、切换、读写失败和换号通过");
+    }
+}

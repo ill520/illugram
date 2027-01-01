@@ -1,0 +1,7 @@
+diff --git a/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java b/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
+--- a/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
++++ b/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
+@@ -51,2 +51,3 @@
+   EMOJI_PACK(APPEARANCE, DEVICE, "表情符号", "Emoji", "选择系统表情或导入表情包", "Use system emoji or import a pack"),
++  B8_THUMBS(APPEARANCE, "thumbs", "隐藏列表缩略图", "Hide chat thumbnails", "仅在首页聊天列表隐藏图片和视频预览", "Hide media previews only in the main chat list", "DialogCell.java", "thumbs"),
+   B8_SIZE(APPEARANCE, "size", "贴纸大小", "Sticker size", "调整聊天里贴纸的显示大小", "Resize stickers in chats", "IllgramAppearance.java", "appearance"),

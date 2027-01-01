@@ -1,0 +1,9 @@
+PASS src 022d60202e446ad1287b9fb68e687c8a0760788b 1662 tracked files
+PASS boringssl 3dc4b63808921e914a3fb1fa61869abc3938781b 8716 tracked files
+tdlib-022d60202e446ad1287b9fb68e687c8a0760788b.tar.gz: OK
+tdlib-022d60202e446ad1287b9fb68e687c8a0760788b.commit: OK
+boringssl-3dc4b63808921e914a3fb1fa61869abc3938781b.tar.gz: OK
+boringssl-3dc4b63808921e914a3fb1fa61869abc3938781b.commit: OK
+PASS tdlib-022d60202e446ad1287b9fb68e687c8a0760788b 022d60202e446ad1287b9fb68e687c8a0760788b 1662 tracked files
+PASS boringssl-3dc4b63808921e914a3fb1fa61869abc3938781b 3dc4b63808921e914a3fb1fa61869abc3938781b 8716 tracked files
+PASS upstream Java wrapper and license copies

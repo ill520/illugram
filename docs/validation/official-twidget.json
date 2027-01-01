@@ -1,0 +1,56 @@
+{
+  "arm64-v8a": {
+    "library": "libtwidget.so",
+    "sha256": "b6c7cd07ae5f124f8296108b44ac9af5d289cc2c5fbfe002fcf7d7bdbacb5fd1",
+    "PT_LOAD": [
+      {
+        "index": 1,
+        "offset": 0,
+        "vaddr": 0,
+        "align": 16384,
+        "ok": true
+      },
+      {
+        "index": 2,
+        "offset": 11219760,
+        "vaddr": 11236144,
+        "align": 16384,
+        "ok": true
+      },
+      {
+        "index": 3,
+        "offset": 11518448,
+        "vaddr": 11551216,
+        "align": 16384,
+        "ok": true
+      }
+    ]
+  },
+  "x86_64": {
+    "library": "libtwidget.so",
+    "sha256": "f7ef0e20704b67cf87b717f93a857922769f73a1a8c006e9653233090696b863",
+    "PT_LOAD": [
+      {
+        "index": 1,
+        "offset": 0,
+        "vaddr": 0,
+        "align": 16384,
+        "ok": true
+      },
+      {
+        "index": 2,
+        "offset": 12645776,
+        "vaddr": 12662160,
+        "align": 16384,
+        "ok": true
+      },
+      {
+        "index": 3,
+        "offset": 12945344,
+        "vaddr": 12978112,
+        "align": 16384,
+        "ok": true
+      }
+    ]
+  }
+}

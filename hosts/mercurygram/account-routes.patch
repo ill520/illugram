@@ -1,0 +1,3192 @@
+diff --git a/TMessagesProj/jni/TgNetWrapper.cpp b/TMessagesProj/jni/TgNetWrapper.cpp
+index 84dff16..454a26a 100644
+--- a/TMessagesProj/jni/TgNetWrapper.cpp
++++ b/TMessagesProj/jni/TgNetWrapper.cpp
+@@ -81,7 +81,7 @@ static JNINativeMethod NativeByteBufferMethods[] = {
+
+ // Reject invalid Java input before allocating buffers, retaining references or looking up a manager.
+ static bool checkAccountSlot(JNIEnv *env, jint slot) {
+-    if (slot >= 0 && slot < MAX_ACCOUNT_COUNT) return true;
++    if (slot >= 0 && slot < INT32_MAX) return true;
+     jclass error = env->FindClass("java/lang/IllegalArgumentException");
+     if (error != nullptr) {
+         env->ThrowNew(error, "Account slot outside the supported range");
+@@ -433,7 +433,7 @@ class Delegate : public ConnectiosManagerDelegate {
+     }
+
+     void onProxyError(int32_t instanceNum) {
+-        jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onProxyError);
++        jniEnv[instanceNum]->CallStaticVoidMethod(jclass_ConnectionsManager, jclass_ConnectionsManager_onProxyError, instanceNum);
+     }
+
+     void getHostByName(std::string domain, int32_t instanceNum, ConnectionSocket *socket) {
+@@ -537,7 +537,7 @@ void init(JNIEnv *env, jclass c, jint instanceNum, jint version, jint layer, jin
+
+     // illgram: install the per-slot callback before init starts its network thread.
+     auto &manager = ConnectionsManager::getInstance(instanceNum);
+-    static Delegate delegates[MAX_ACCOUNT_COUNT];
++    static AccountTable<Delegate> delegates;
+     manager.setDelegate(&delegates[instanceNum]);
+     manager.init((uint32_t) version, layer, apiId, std::string(deviceModelStr), std::string(systemVersionStr), std::string(appVersionStr), std::string(langCodeStr), std::string(systemLangCodeStr), std::string(configPathStr), std::string(logPathStr), std::string(regIdStr), std::string(cFingerprintStr), std::string(installerIdStr), std::string(packageIdStr), timezoneOffset, userId, userPremium, true, enablePushConnection, hasNetwork, networkType, performanceClass);
+
+@@ -739,7 +739,7 @@ extern "C" int registerNativeTgNetFunctions(JavaVM *vm, JNIEnv *env) {
+     if (jclass_ConnectionsManager_onRequestNewServerIpAndPort == 0) {
+         return JNI_FALSE;
+     }
+-    jclass_ConnectionsManager_onProxyError = env->GetStaticMethodID(jclass_ConnectionsManager, "onProxyError", "()V");
++    jclass_ConnectionsManager_onProxyError = env->GetStaticMethodID(jclass_ConnectionsManager, "onProxyError", "(I)V");
+     if (jclass_ConnectionsManager_onProxyError == 0) {
+         return JNI_FALSE;
+     }
+diff --git a/TMessagesProj/jni/tgnet/ConnectionsManager.cpp b/TMessagesProj/jni/tgnet/ConnectionsManager.cpp
+index fa36825..c6fa22f 100644
+--- a/TMessagesProj/jni/tgnet/ConnectionsManager.cpp
++++ b/TMessagesProj/jni/tgnet/ConnectionsManager.cpp
+@@ -41,7 +41,7 @@
+ #ifdef ANDROID
+ #include <jni.h>
+ JavaVM *javaVm = nullptr;
+-JNIEnv *jniEnv[MAX_ACCOUNT_COUNT];
++AccountTable<JNIEnv *> jniEnv;
+ jclass jclass_ByteBuffer = nullptr;
+ jmethodID jclass_ByteBuffer_allocateDirect = nullptr;
+ #endif
+@@ -139,26 +139,19 @@ ConnectionsManager::~ConnectionsManager() {
+     pthread_mutex_destroy(&mutex);
+ }
+
+-// illgram: keep the original zero-initialized, thread-safe local statics.
+-// Each slot acquires its event descriptors and network buffer on first use.
+-template <size_t Slot>
+-static ConnectionsManager &accountManager() {
+-    static ConnectionsManager manager(Slot);
+-    return manager;
+-}
+-
+-template <size_t... Slots>
+-static ConnectionsManager &accountManagerAt(int32_t slot, std::index_sequence<Slots...>) {
+-    static constexpr auto getters = std::array{&accountManager<Slots>...};
+-    return getters[slot]();
+-}
+-
+ ConnectionsManager& ConnectionsManager::getInstance(int32_t instanceNum) {
+-    // JNI only accepts real account slots. Never alias an invalid ID to a live account.
+-    if (instanceNum < 0 || instanceNum >= MAX_ACCOUNT_COUNT) {
+-        std::abort();
+-    }
+-    return accountManagerAt(instanceNum, std::make_index_sequence<MAX_ACCOUNT_COUNT>{});
++    if (instanceNum < 0 || instanceNum == INT32_MAX) std::abort();
++    // 网络线程与进程同寿命。保留原静态对象的零初始化，地址不随扩容变化。
++    static std::mutex guard;
++    static std::map<int32_t, ConnectionsManager *> managers;
++    std::lock_guard<std::mutex> lock(guard);
++    auto &manager = managers[instanceNum];
++    if (!manager) {
++        struct Storage { alignas(ConnectionsManager) unsigned char bytes[sizeof(ConnectionsManager)]{}; };
++        auto *storage = new Storage();
++        manager = new (storage->bytes) ConnectionsManager(instanceNum);
++    }
++    return *manager;
+ }
+
+ int ConnectionsManager::callEvents(int64_t now) {
+@@ -4147,6 +4140,10 @@ void ConnectionsManager::init(uint32_t version, int32_t layer, int32_t apiId, st
+         FileLog::getInstance().init(logPath);
+     }
+
++    {
++        std::lock_guard<std::mutex> lock(proxyStartMutex);
++        proxyStarted = true;
++    }
+     initEngine();
+     loadConfig();
+
+@@ -4174,6 +4171,18 @@ void ConnectionsManager::init(uint32_t version, int32_t layer, int32_t apiId, st
+ }
+
+ void ConnectionsManager::setProxySettings(std::string address, uint16_t port, std::string username, std::string password, std::string secret) {
++    // 首次路由不能排在推送连接或引擎建会话之后。
++    {
++        std::lock_guard<std::mutex> lock(proxyStartMutex);
++        if (!proxyStarted) {
++            proxyAddress = address;
++            proxyPort = port;
++            proxyUser = username;
++            proxyPassword = password;
++            proxySecret = decodeSecret(secret);
++            return;
++        }
++    }
+     scheduleTask([&, address, port, username, password, secret] {
+         std::string newSecret = decodeSecret(secret);
+         bool secretChanged = proxySecret != newSecret;
+diff --git a/TMessagesProj/jni/tgnet/ConnectionsManager.h b/TMessagesProj/jni/tgnet/ConnectionsManager.h
+index 5823f40..11c390c 100644
+--- a/TMessagesProj/jni/tgnet/ConnectionsManager.h
++++ b/TMessagesProj/jni/tgnet/ConnectionsManager.h
+@@ -14,6 +14,7 @@
+ #include <functional>
+ #include <sys/epoll.h>
+ #include <map>
++#include <mutex>
+ #include <atomic>
+ #include <unordered_set>
+ #include "Defines.h"
+@@ -190,6 +191,8 @@ private:
+     bool engineResolveCaptcha(int32_t requestToken, int32_t generation, std::string &token);
+     void checkProxyInternal(ProxyCheckInfo *proxyCheckInfo);
+
++    std::mutex proxyStartMutex;
++    bool proxyStarted = false;
+     int32_t instanceNum = 0;
+     // v6 reserves a slot for MG reducedTempKeyLadderIdx in tgnet.dat.
+     // Intermediate climbs (idx 1, idx 2 before cap) are NOT persisted — only
+@@ -351,7 +354,17 @@ private:
+
+ #ifdef ANDROID
+ extern JavaVM *javaVm;
+-extern JNIEnv *jniEnv[MAX_ACCOUNT_COUNT];
++// 节点地址在插入其他账号时保持稳定，环境指针仅由对应网络线程使用。
++template<typename T> class AccountTable {
++    std::mutex guard;
++    std::map<int32_t, T> entries;
++public:
++    T &operator[](int32_t slot) {
++        std::lock_guard<std::mutex> lock(guard);
++        return entries[slot];
++    }
++};
++extern AccountTable<JNIEnv *> jniEnv;
+ extern jclass jclass_ByteBuffer;
+ extern jmethodID jclass_ByteBuffer_allocateDirect;
+ #endif
+diff --git a/TMessagesProj/jni/tgnet/Defines.h b/TMessagesProj/jni/tgnet/Defines.h
+index 2915d72..c8a3a22 100644
+--- a/TMessagesProj/jni/tgnet/Defines.h
++++ b/TMessagesProj/jni/tgnet/Defines.h
+@@ -28,7 +28,6 @@
+ #define DOWNLOAD_CONNECTIONS_COUNT 8
+ #define UPLOAD_CONNECTIONS_COUNT 8
+ #define CONNECTION_BACKGROUND_KEEP_TIME 10000
+-#define MAX_ACCOUNT_COUNT 50
+ #define USE_DELEGATE_HOST_RESOLVE
+
+ #define USE_IPV4_ONLY 0
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/folders/MgFolderSync.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/folders/MgFolderSync.java
+index fc9a0f9..39c5554 100644
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/folders/MgFolderSync.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/folders/MgFolderSync.java
+@@ -65,15 +65,17 @@ public class MgFolderSync implements NotificationCenter.NotificationCenterDelega
+      */
+     private static final long CHANNEL_MARKED_BASE = -1000000000000L;
+
+-    private static final MgFolderSync[] instances = new MgFolderSync[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<MgFolderSync> instances = new org.telegram.messenger.AccountSlots<>(null);
++
++    @UiThread
++    public static void attachAccount(int slot) {
++        if (instances.get(slot) == null) instances.put(slot, new MgFolderSync(slot));
++    }
+
+-    /** Registers observers for every slot; work is gated on the account being logged in. */
+     public static void startAll() {
+         AndroidUtilities.runOnUIThread(() -> {
+             for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+-                if (instances[a] == null) {
+-                    instances[a] = new MgFolderSync(a);
+-                }
++                if (UserConfig.isAccountSlotInUse(a)) attachAccount(a);
+             }
+         });
+     }
+@@ -89,8 +91,8 @@ public class MgFolderSync implements NotificationCenter.NotificationCenterDelega
+         final UserConfig userConfig = UserConfig.getInstance(account);
+         userConfig.mg.folderSyncUpdated = 0;
+         userConfig.saveConfig(false);
+-        if (instances[account] != null) {
+-            instances[account].resetState();
++        if (instances.get(account) != null) {
++            instances.get(account).resetState();
+         }
+     }
+
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/vault/MgVault.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/vault/MgVault.java
+index 5dc18ef..3aa33e1 100644
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/vault/MgVault.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/vault/MgVault.java
+@@ -54,8 +54,8 @@ public final class MgVault {
+     // bound keeps a misbehaving server from paging us forever.
+     private static final int MAX_DIALOG_PAGES = 100;
+
+-    private static final byte[][] keys = new byte[UserConfig.MAX_ACCOUNT_COUNT][];
+-    private static final boolean[] keysLoaded = new boolean[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<byte[]> keys = new org.telegram.messenger.AccountSlots<>(null);
++    private static final org.telegram.messenger.AccountSlots<Boolean> keysLoaded = new org.telegram.messenger.AccountSlots<>(false);
+     // Ciphertexts this device is sending right now: the only texts that pass
+     // interceptSend() unencrypted, on their way to the request.
+     private static final Set<String> outgoing = ConcurrentHashMap.newKeySet();
+@@ -101,19 +101,19 @@ public final class MgVault {
+     }
+
+     private static synchronized byte[] key(int account) {
+-        if (!keysLoaded[account]) {
+-            keysLoaded[account] = true;
+-            keys[account] = unwrap(UserConfig.getInstance(account).mg.vaultKey);
++        if (!keysLoaded.get(account)) {
++            keysLoaded.put(account, true);
++            keys.put(account, unwrap(UserConfig.getInstance(account).mg.vaultKey));
+         }
+-        return keys[account];
++        return keys.get(account);
+     }
+
+     private static synchronized void remember(int account, long channel, byte[] key) {
+         UserConfig config = UserConfig.getInstance(account);
+         config.mg.vaultChannelId = channel;
+         config.mg.vaultKey = key != null ? wrap(key) : "";
+-        keys[account] = key;
+-        keysLoaded[account] = true;
++        keys.put(account, key);
++        keysLoaded.put(account, true);
+         config.saveConfig(false);
+     }
+
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/AccountInstance.java b/TMessagesProj/src/main/java/org/telegram/messenger/AccountInstance.java
+index d554c06..956f258 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/AccountInstance.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/AccountInstance.java
+@@ -8,14 +8,14 @@ import org.telegram.ui.Components.Paint.PersistColorPalette;
+ public class AccountInstance {
+
+     private int currentAccount;
+-    private static volatile AccountInstance[] Instance = new AccountInstance[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<AccountInstance> Instance = new org.telegram.messenger.AccountSlots<>(null);
+     public static AccountInstance getInstance(int num) {
+-        AccountInstance localInstance = Instance[num];
++        AccountInstance localInstance = Instance.get(num);
+         if (localInstance == null) {
+             synchronized (AccountInstance.class) {
+-                localInstance = Instance[num];
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new AccountInstance(num);
++                    Instance.put(num, localInstance = new AccountInstance(num));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/AccountSlots.java b/TMessagesProj/src/main/java/org/telegram/messenger/AccountSlots.java
+new file mode 100644
+index 0000000..8397b2e
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/AccountSlots.java
+@@ -0,0 +1,55 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++package org.telegram.messenger;
++
++import java.util.TreeSet;
++import java.util.concurrent.ConcurrentHashMap;
++import java.util.regex.Matcher;
++import java.util.regex.Pattern;
++
++/** 槽号沿用宿主编号。读空位不创建控制器，扩容时已有对象与锁保持不变。 */
++public final class AccountSlots<T> {
++    private final ConcurrentHashMap<Integer, T> values = new ConcurrentHashMap<>();
++    private final ConcurrentHashMap<Integer, Object> locks = new ConcurrentHashMap<>();
++    private final T empty;
++
++    public AccountSlots(T empty) {
++        this.empty = empty;
++    }
++
++    public T get(int slot) {
++        T value = values.get(slot);
++        return value == null ? empty : value;
++    }
++
++    public T put(int slot, T value) {
++        if (value == null) values.remove(slot);
++        else values.put(slot, value);
++        return value;
++    }
++
++    Iterable<T> allocated() {
++        return values.values();
++    }
++
++    public Object lock(int slot) {
++        Object lock = locks.get(slot);
++        if (lock != null) return lock;
++        Object fresh = new Object();
++        Object existing = locks.putIfAbsent(slot, fresh);
++        return existing == null ? fresh : existing;
++    }
++
++    // 零号保存当前选择。Android 原子替换偏好文件时可能只剩备份。
++    static TreeSet<Integer> discover(String[] names) {
++        TreeSet<Integer> slots = new TreeSet<>();
++        slots.add(0);
++        Pattern pattern = Pattern.compile("userconfig([1-9][0-9]{0,9})\\.xml(?:\\.bak)?");
++        for (String name : names) {
++            Matcher match = pattern.matcher(name);
++            if (!match.matches()) continue;
++            long value = Long.parseLong(match.group(1));
++            if (value < Integer.MAX_VALUE) slots.add((int) value);
++        }
++        return slots;
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java b/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java
+index aa66c7f..58d47cf 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java
+@@ -253,6 +253,15 @@ public class ApplicationLoader extends Application implements org.telegram.ui.Il
+             e.printStackTrace();
+         }
+
++        // 只取配置文件名，不探测每一个空位。备份与原文件只加载一次。
++        java.io.File prefs = new java.io.File(applicationContext.getApplicationInfo().dataDir, "shared_prefs");
++        String[] files = prefs.list();
++        if (files == null && prefs.exists()) {
++            applicationInited = false;
++            throw new IllegalStateException("无法读取账号目录，请解锁设备后再试 / Unlock the device and retry");
++        }
++        java.util.TreeSet<Integer> savedSlots = AccountSlots.discover(files == null ? new String[0] : files);
++        UserConfig.includeSlot(savedSlots.last());
+         SharedConfig.loadConfig();
+         SharedPrefsHelper.init(applicationContext);
+         // Clear stale Orbot proxy entries from the pre-embedded-Tor era so
+@@ -265,8 +274,12 @@ public class ApplicationLoader extends Application implements org.telegram.ui.Il
+         // persisted ephemeral SOCKS port (now dead, possibly rebound by
+         // another app) until MgTorController.init() further down runs.
+         it.belloworld.mercurygram.tor.MgTorClient.preInit();
+-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) { //TODO improve account
++        for (int a : savedSlots) {
+             UserConfig.getInstance(a).loadConfig();
++        }
++        savedSlots.add(UserConfig.selectedAccount);
++        UserConfig.includeSlot(UserConfig.selectedAccount);
++        for (int a : savedSlots) {
+             if (!UserConfig.isAccountSlotInUse(a)) continue;
+             MessagesController.getInstance(a);
+             if (a == 0) {
+@@ -293,7 +306,7 @@ public class ApplicationLoader extends Application implements org.telegram.ui.Il
+         }
+
+         MediaController.getInstance();
+-        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) { //TODO improve account
++        for (int a : savedSlots) {
+             if (!UserConfig.isAccountSlotInUse(a)) continue;
+             ContactsController.getInstance(a).checkAppAccount();
+             DownloadController.getInstance(a);
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/BirthdayController.java b/TMessagesProj/src/main/java/org/telegram/messenger/BirthdayController.java
+index 4441e84..eeedc58 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/BirthdayController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/BirthdayController.java
+@@ -18,21 +18,15 @@ import java.util.Set;
+
+ public class BirthdayController {
+
+-    private static volatile BirthdayController[] Instance = new BirthdayController[UserConfig.MAX_ACCOUNT_COUNT];
+-    private static final Object[] lockObjects = new Object[UserConfig.MAX_ACCOUNT_COUNT];
+-    static {
+-        for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; i++) {
+-            lockObjects[i] = new Object();
+-        }
+-    }
++    private static final org.telegram.messenger.AccountSlots<BirthdayController> Instance = new org.telegram.messenger.AccountSlots<>(null);
+
+     public static BirthdayController getInstance(int num) {
+-        BirthdayController localInstance = Instance[num];
++        BirthdayController localInstance = Instance.get(num);
+         if (localInstance == null) {
+-            synchronized (lockObjects[num]) {
+-                localInstance = Instance[num];
++            synchronized (Instance.lock(num)) {
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new BirthdayController(num);
++                    Instance.put(num, localInstance = new BirthdayController(num));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/BotForumHelper.java b/TMessagesProj/src/main/java/org/telegram/messenger/BotForumHelper.java
+index 3db63f1..d8a831e 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/BotForumHelper.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/BotForumHelper.java
+@@ -654,14 +654,14 @@ public class BotForumHelper extends BaseController {
+         preferences = ApplicationLoader.applicationContext.getSharedPreferences("bot_drafts" + currentAccount, Activity.MODE_PRIVATE);
+     }
+
+-    private static volatile BotForumHelper[] Instance = new BotForumHelper[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<BotForumHelper> Instance = new org.telegram.messenger.AccountSlots<>(null);
+     public static BotForumHelper getInstance(final int num) {
+-        BotForumHelper localInstance = Instance[num];
++        BotForumHelper localInstance = Instance.get(num);
+         if (localInstance == null) {
+             synchronized (BotForumHelper.class) {
+-                localInstance = Instance[num];
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new BotForumHelper(num);
++                    Instance.put(num, localInstance = new BotForumHelper(num));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/BotGuardHelper.java b/TMessagesProj/src/main/java/org/telegram/messenger/BotGuardHelper.java
+index d29b93f..a7680a1 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/BotGuardHelper.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/BotGuardHelper.java
+@@ -102,14 +102,14 @@ public class BotGuardHelper extends BaseController {
+
+
+
+-    private static volatile BotGuardHelper[] Instance = new BotGuardHelper[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<BotGuardHelper> Instance = new org.telegram.messenger.AccountSlots<>(null);
+     public static BotGuardHelper getInstance(final int num) {
+-        BotGuardHelper localInstance = Instance[num];
++        BotGuardHelper localInstance = Instance.get(num);
+         if (localInstance == null) {
+             synchronized (BotForumHelper.class) {
+-                localInstance = Instance[num];
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new BotGuardHelper(num);
++                    Instance.put(num, localInstance = new BotGuardHelper(num));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/ChatThemeController.java b/TMessagesProj/src/main/java/org/telegram/messenger/ChatThemeController.java
+index 3dfe47f..057c559 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/ChatThemeController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/ChatThemeController.java
+@@ -235,16 +235,16 @@ public class ChatThemeController extends BaseController {
+     }
+
+
+-    private static final ChatThemeController[] instances = new ChatThemeController[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<ChatThemeController> instances = new org.telegram.messenger.AccountSlots<>(null);
+
+     public static ChatThemeController getInstance(int accountNum) {
+-        ChatThemeController local = instances[accountNum];
++        ChatThemeController local = instances.get(accountNum);
+         if (local == null) {
+             synchronized (ChatThemeController.class) {
+-                local = instances[accountNum];
++                local = instances.get(accountNum);
+                 if (local == null) {
+                     local = new ChatThemeController(accountNum);
+-                    instances[accountNum] = local;
++                    instances.put(accountNum, local);
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/ContactsController.java b/TMessagesProj/src/main/java/org/telegram/messenger/ContactsController.java
+index 2ea2fe9..148ceee 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/ContactsController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/ContactsController.java
+@@ -253,11 +253,11 @@ public class ContactsController extends BaseController {
+-    private static volatile ContactsController[] Instance = new ContactsController[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<ContactsController> Instance = new org.telegram.messenger.AccountSlots<>(null);
+     public static ContactsController getInstance(int num) {
+-        ContactsController localInstance = Instance[num];
++        ContactsController localInstance = Instance.get(num);
+         if (localInstance == null) {
+             synchronized (ContactsController.class) {
+-                localInstance = Instance[num];
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new ContactsController(num);
++                    Instance.put(num, localInstance = new ContactsController(num));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/DownloadController.java b/TMessagesProj/src/main/java/org/telegram/messenger/DownloadController.java
+index 55de2fd..dfa37e2 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/DownloadController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/DownloadController.java
+@@ -243,12 +243,12 @@ public class DownloadController extends BaseController implements NotificationCe
+-    private static volatile DownloadController[] Instance = new DownloadController[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<DownloadController> Instance = new org.telegram.messenger.AccountSlots<>(null);
+
+     public static DownloadController getInstance(int num) {
+-        DownloadController localInstance = Instance[num];
++        DownloadController localInstance = Instance.get(num);
+         if (localInstance == null) {
+             synchronized (DownloadController.class) {
+-                localInstance = Instance[num];
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new DownloadController(num);
++                    Instance.put(num, localInstance = new DownloadController(num));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/FactCheckController.java b/TMessagesProj/src/main/java/org/telegram/messenger/FactCheckController.java
+index 9abae3b..b05b99b 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/FactCheckController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/FactCheckController.java
+@@ -57,21 +57,15 @@ import java.util.HashMap;
+
+ public class FactCheckController {
+
+-    private static volatile FactCheckController[] Instance = new FactCheckController[UserConfig.MAX_ACCOUNT_COUNT];
+-    private static final Object[] lockObjects = new Object[UserConfig.MAX_ACCOUNT_COUNT];
+-    static {
+-        for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; i++) {
+-            lockObjects[i] = new Object();
+-        }
+-    }
++    private static final org.telegram.messenger.AccountSlots<FactCheckController> Instance = new org.telegram.messenger.AccountSlots<>(null);
+
+     public static FactCheckController getInstance(int num) {
+-        FactCheckController localInstance = Instance[num];
++        FactCheckController localInstance = Instance.get(num);
+         if (localInstance == null) {
+-            synchronized (lockObjects[num]) {
+-                localInstance = Instance[num];
++            synchronized (Instance.lock(num)) {
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new FactCheckController(num);
++                    Instance.put(num, localInstance = new FactCheckController(num));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java b/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java
+index ad8d00a..263d4c6 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/FileLoader.java
+@@ -228,15 +228,15 @@ public class FileLoader extends BaseController {
+     private int lastReferenceId;
+     private final ConcurrentHashMap<Integer, Object> parentObjectReferences = new ConcurrentHashMap<>();
+
+-    private static final FileLoader[] Instance = new FileLoader[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<FileLoader> Instance = new org.telegram.messenger.AccountSlots<>(null);
+
+     public static FileLoader getInstance(int num) {
+-        FileLoader localInstance = Instance[num];
++        FileLoader localInstance = Instance.get(num);
+         if (localInstance == null) {
+             synchronized (FileLoader.class) {
+-                localInstance = Instance[num];
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new FileLoader(num);
++                    Instance.put(num, localInstance = new FileLoader(num));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/FileRefController.java b/TMessagesProj/src/main/java/org/telegram/messenger/FileRefController.java
+index 69039d0..e92e1ca 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/FileRefController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/FileRefController.java
+@@ -56,15 +56,15 @@ public class FileRefController extends BaseController {
+     private ArrayList<Waiter> recentStickersWaiter = new ArrayList<>();
+     private ArrayList<Waiter> favStickersWaiter = new ArrayList<>();
+
+-    private static volatile FileRefController[] Instance = new FileRefController[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<FileRefController> Instance = new org.telegram.messenger.AccountSlots<>(null);
+
+     public static FileRefController getInstance(int num) {
+-        FileRefController localInstance = Instance[num];
++        FileRefController localInstance = Instance.get(num);
+         if (localInstance == null) {
+             synchronized (FileRefController.class) {
+-                localInstance = Instance[num];
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new FileRefController(num);
++                    Instance.put(num, localInstance = new FileRefController(num));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/GiftAuctionController.java b/TMessagesProj/src/main/java/org/telegram/messenger/GiftAuctionController.java
+index da72da1..28c4979 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/GiftAuctionController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/GiftAuctionController.java
+@@ -762,15 +762,15 @@ public class GiftAuctionController extends BaseController {
+         super(num);
+     }
+
+-    private static volatile GiftAuctionController[] Instance = new GiftAuctionController[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<GiftAuctionController> Instance = new org.telegram.messenger.AccountSlots<>(null);
+
+     public static GiftAuctionController getInstance(int num) {
+-        GiftAuctionController localInstance = Instance[num];
++        GiftAuctionController localInstance = Instance.get(num);
+         if (localInstance == null) {
+             synchronized (GiftAuctionController.class) {
+-                localInstance = Instance[num];
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new GiftAuctionController(num);
++                    Instance.put(num, localInstance = new GiftAuctionController(num));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/HashtagSearchController.java b/TMessagesProj/src/main/java/org/telegram/messenger/HashtagSearchController.java
+index fa1e1ac..f8183a6 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/HashtagSearchController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/HashtagSearchController.java
+@@ -16,22 +16,15 @@ import java.util.HashMap;
+ import java.util.Objects;
+
+ public class HashtagSearchController {
+-    private static volatile HashtagSearchController[] Instance = new HashtagSearchController[UserConfig.MAX_ACCOUNT_COUNT];
+-    private static final Object[] lockObjects = new Object[UserConfig.MAX_ACCOUNT_COUNT];
+-
+-    static {
+-        for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; i++) {
+-            lockObjects[i] = new Object();
+-        }
+-    }
++    private static final org.telegram.messenger.AccountSlots<HashtagSearchController> Instance = new org.telegram.messenger.AccountSlots<>(null);
+
+     public static HashtagSearchController getInstance(int num) {
+-        HashtagSearchController localInstance = Instance[num];
++        HashtagSearchController localInstance = Instance.get(num);
+         if (localInstance == null) {
+-            synchronized (lockObjects[num]) {
+-                localInstance = Instance[num];
++            synchronized (Instance.lock(num)) {
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new HashtagSearchController(num);
++                    Instance.put(num, localInstance = new HashtagSearchController(num));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/ImageLoader.java b/TMessagesProj/src/main/java/org/telegram/messenger/ImageLoader.java
+index 34a18fb..5e022a4 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/ImageLoader.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/ImageLoader.java
+@@ -289,7 +289,7 @@ public class ImageLoader {
+                         canRetry = false;
+                         return false;
+                     }
+-                    URLConnection connection = downloadUrl.openConnection();
++                    URLConnection connection = org.telegram.tgnet.AccountRoute.open(downloadUrl, currentAccount);
+                     if (!(connection instanceof HttpURLConnection)) {
+                         canRetry = false;
+                         return false;
+@@ -468,7 +468,7 @@ public class ImageLoader {
+             try {
+                 String location = cacheImage.imageLocation.path;
+                 URL downloadUrl = new URL(location.replace("athumb://", "https://"));
+-                httpConnection = (HttpURLConnection) downloadUrl.openConnection();
++                httpConnection = (HttpURLConnection) org.telegram.tgnet.AccountRoute.open(downloadUrl, cacheImage.currentAccount);
+                 //httpConnection.addRequestProperty("User-Agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 10_0 like Mac OS X) AppleWebKit/602.1.38 (KHTML, like Gecko) Version/10.0 Mobile/14A5297c Safari/602.1");
+                 httpConnection.setConnectTimeout(5000);
+                 httpConnection.setReadTimeout(5000);
+@@ -630,7 +630,7 @@ public class ImageLoader {
+                     }
+
+                     URL downloadUrl = new URL(overrideUrl != null ? overrideUrl : location);
+-                    httpConnection = (HttpURLConnection) downloadUrl.openConnection();
++                    httpConnection = (HttpURLConnection) org.telegram.tgnet.AccountRoute.open(downloadUrl, cacheImage.currentAccount);
+                     httpConnection.addRequestProperty("User-Agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 10_0 like Mac OS X) AppleWebKit/602.1.38 (KHTML, like Gecko) Version/10.0 Mobile/14A5297c Safari/602.1");
+                     httpConnection.setConnectTimeout(5000);
+                     httpConnection.setReadTimeout(5000);
+@@ -2132,6 +2132,138 @@ public class ImageLoader {
+         return localInstance;
+     }
+
++    public void attachAccount(final int currentAccount) {
++        FileLoader.getInstance(currentAccount).setDelegate(new FileLoader.FileLoaderDelegate() {
++            @Override
++            public void fileUploadProgressChanged(FileUploadOperation operation, final String location, long uploadedSize, long totalSize, final boolean isEncrypted) {
++                fileProgresses.put(location, new long[]{uploadedSize, totalSize});
++                long currentTime = SystemClock.elapsedRealtime();
++                if (operation.lastProgressUpdateTime == 0 || operation.lastProgressUpdateTime < currentTime - 100 || uploadedSize == totalSize) {
++                    operation.lastProgressUpdateTime = currentTime;
++
++                    AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileUploadProgressChanged, location, uploadedSize, totalSize, isEncrypted));
++                }
++            }
++
++            @Override
++            public void fileDidUploaded(final String location, final TLRPC.InputFile inputFile, final TLRPC.InputEncryptedFile inputEncryptedFile, final byte[] key, final byte[] iv, final long totalFileSize) {
++                Utilities.stageQueue.postRunnable(() -> {
++                    AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileUploaded, location, inputFile, inputEncryptedFile, key, iv, totalFileSize));
++                    fileProgresses.remove(location);
++                });
++            }
++
++            @Override
++            public void fileDidFailedUpload(final String location, final boolean isEncrypted) {
++                Utilities.stageQueue.postRunnable(() -> {
++                    AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileUploadFailed, location, isEncrypted));
++                    fileProgresses.remove(location);
++                });
++            }
++
++            @Override
++            public void fileDidLoaded(final String location, final File finalFile, Object parentObject, final int type) {
++                fileProgresses.remove(location);
++                AndroidUtilities.runOnUIThread(() -> {
++                    if (finalFile != null && (location.endsWith(".mp4") || location.endsWith(".jpg"))) {
++                        FilePathDatabase.FileMeta meta = FileLoader.getFileMetadataFromParent(currentAccount, parentObject);
++                        if (meta != null) {
++                            MessageObject messageObject = null;
++                            if (parentObject instanceof MessageObject) {
++                                messageObject = (MessageObject) parentObject;
++                            }
++                            long dialogId = meta.dialogId;
++                            int flag;
++                            if (dialogId >= 0) {
++                                flag = SharedConfig.SAVE_TO_GALLERY_FLAG_PEER;
++                            } else {
++                                if (ChatObject.isChannelAndNotMegaGroup(MessagesController.getInstance(currentAccount).getChat(-dialogId))) {
++                                    flag = SharedConfig.SAVE_TO_GALLERY_FLAG_CHANNELS;
++                                } else {
++                                    flag = SharedConfig.SAVE_TO_GALLERY_FLAG_GROUP;
++                                }
++                            }
++                            if (SaveToGallerySettingsHelper.needSave(flag, meta, messageObject, currentAccount)) {
++                                AndroidUtilities.addMediaToGallery(finalFile.toString());
++                            }
++                        }
++                    }
++                    NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileLoaded, location, finalFile);
++                    ImageLoader.this.fileDidLoaded(location, finalFile, type);
++                });
++            }
++
++            @Override
++            public void fileDidFailedLoad(final String location, final int canceled) {
++                fileProgresses.remove(location);
++                AndroidUtilities.runOnUIThread(() -> {
++                    ImageLoader.this.fileDidFailedLoad(location, canceled);
++                    NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileLoadFailed, location, canceled);
++                });
++            }
++
++            @Override
++            public void fileLoadProgressChanged(FileLoadOperation operation, final String location, long uploadedSize, long totalSize) {
++                fileProgresses.put(location, new long[]{uploadedSize, totalSize});
++
++                if (!imageLoadingByUrlPframe.isEmpty() && operation.checkPrefixPreloadFinished()) {
++                    imageLoadQueue.postRunnable(() -> {
++                        CacheImage img = imageLoadingByUrlPframe.remove(location);
++                        if (img == null) {
++                            return;
++                        }
++                        imageLoadingByUrl.remove(location);
++                        ArrayList<CacheOutTask> tasks = new ArrayList<>();
++                        for (int a = 0; a < img.imageReceiverArray.size(); a++) {
++                            String key = img.keys.get(a);
++                            String filter = img.filters.get(a);
++                            int type = img.types.get(a);
++                            ImageReceiver imageReceiver = img.imageReceiverArray.get(a);
++                            int guid = img.imageReceiverGuidsArray.get(a);
++                            CacheImage cacheImage = imageLoadingByKeys.get(key);
++                            if (cacheImage == null) {
++                                cacheImage = new CacheImage();
++                                cacheImage.priority = img.priority;
++                                cacheImage.secureDocument = img.secureDocument;
++                                cacheImage.currentAccount = img.currentAccount;
++                                cacheImage.finalFilePath = operation.getCurrentFile();
++                                cacheImage.parentObject = img.parentObject;
++                                cacheImage.isPFrame = img.isPFrame;
++                                cacheImage.key = key;
++                                cacheImage.imageLocation = img.imageLocation;
++                                cacheImage.type = type;
++                                cacheImage.ext = img.ext;
++                                cacheImage.encryptionKeyPath = img.encryptionKeyPath;
++                                cacheImage.cacheTask = new CacheOutTask(cacheImage);
++                                cacheImage.filter = filter;
++                                cacheImage.imageType = img.imageType;
++                                cacheImage.cacheType = img.cacheType;
++                                imageLoadingByKeys.put(key, cacheImage);
++                                imageLoadingKeys.add(cutFilter(key));
++                                tasks.add(cacheImage.cacheTask);
++                            }
++                            cacheImage.addImageReceiver(imageReceiver, key, filter, type, guid);
++                        }
++                        for (int a = 0; a < tasks.size(); a++) {
++                            CacheOutTask task = tasks.get(a);
++                            if (task.cacheImage.type == ImageReceiver.TYPE_THUMB) {
++                                cacheThumbOutQueue.postRunnable(task);
++                            } else {
++                                cacheOutQueue.postRunnable(task, task.cacheImage.priority);
++                            }
++                        }
++                    });
++                }
++                long currentTime = SystemClock.elapsedRealtime();
++                if (operation.lastProgressUpdateTime == 0 || operation.lastProgressUpdateTime < currentTime - 500 || uploadedSize == 0) {
++                    operation.lastProgressUpdateTime = currentTime;
++
++                    AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileLoadProgressChanged, location, uploadedSize, totalSize));
++                }
++            }
++        });
++    }
++
+     public ImageLoader() {
+         thumbGeneratingQueue.setPriority(Thread.MIN_PRIORITY);
+
+@@ -2249,136 +2381,7 @@ public class ImageLoader {
+         mediaDirs.put(FileLoader.MEDIA_DIR_CACHE, cachePath);
+
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+-            final int currentAccount = a;
+-            FileLoader.getInstance(a).setDelegate(new FileLoader.FileLoaderDelegate() {
+-                @Override
+-                public void fileUploadProgressChanged(FileUploadOperation operation, final String location, long uploadedSize, long totalSize, final boolean isEncrypted) {
+-                    fileProgresses.put(location, new long[]{uploadedSize, totalSize});
+-                    long currentTime = SystemClock.elapsedRealtime();
+-                    if (operation.lastProgressUpdateTime == 0 || operation.lastProgressUpdateTime < currentTime - 100 || uploadedSize == totalSize) {
+-                        operation.lastProgressUpdateTime = currentTime;
+-
+-                        AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileUploadProgressChanged, location, uploadedSize, totalSize, isEncrypted));
+-                    }
+-                }
+-
+-                @Override
+-                public void fileDidUploaded(final String location, final TLRPC.InputFile inputFile, final TLRPC.InputEncryptedFile inputEncryptedFile, final byte[] key, final byte[] iv, final long totalFileSize) {
+-                    Utilities.stageQueue.postRunnable(() -> {
+-                        AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileUploaded, location, inputFile, inputEncryptedFile, key, iv, totalFileSize));
+-                        fileProgresses.remove(location);
+-                    });
+-                }
+-
+-                @Override
+-                public void fileDidFailedUpload(final String location, final boolean isEncrypted) {
+-                    Utilities.stageQueue.postRunnable(() -> {
+-                        AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileUploadFailed, location, isEncrypted));
+-                        fileProgresses.remove(location);
+-                    });
+-                }
+-
+-                @Override
+-                public void fileDidLoaded(final String location, final File finalFile, Object parentObject, final int type) {
+-                    fileProgresses.remove(location);
+-                    AndroidUtilities.runOnUIThread(() -> {
+-                        if (finalFile != null && (location.endsWith(".mp4") || location.endsWith(".jpg"))) {
+-                            FilePathDatabase.FileMeta meta = FileLoader.getFileMetadataFromParent(currentAccount, parentObject);
+-                            if (meta != null) {
+-                                MessageObject messageObject = null;
+-                                if (parentObject instanceof MessageObject) {
+-                                    messageObject = (MessageObject) parentObject;
+-                                }
+-                                long dialogId = meta.dialogId;
+-                                int flag;
+-                                if (dialogId >= 0) {
+-                                    flag = SharedConfig.SAVE_TO_GALLERY_FLAG_PEER;
+-                                } else {
+-                                    if (ChatObject.isChannelAndNotMegaGroup(MessagesController.getInstance(currentAccount).getChat(-dialogId))) {
+-                                        flag = SharedConfig.SAVE_TO_GALLERY_FLAG_CHANNELS;
+-                                    } else {
+-                                        flag = SharedConfig.SAVE_TO_GALLERY_FLAG_GROUP;
+-                                    }
+-                                }
+-                                if (SaveToGallerySettingsHelper.needSave(flag, meta, messageObject, currentAccount)) {
+-                                    AndroidUtilities.addMediaToGallery(finalFile.toString());
+-                                }
+-                            }
+-                        }
+-                        NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileLoaded, location, finalFile);
+-                        ImageLoader.this.fileDidLoaded(location, finalFile, type);
+-                    });
+-                }
+-
+-                @Override
+-                public void fileDidFailedLoad(final String location, final int canceled) {
+-                    fileProgresses.remove(location);
+-                    AndroidUtilities.runOnUIThread(() -> {
+-                        ImageLoader.this.fileDidFailedLoad(location, canceled);
+-                        NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileLoadFailed, location, canceled);
+-                    });
+-                }
+-
+-                @Override
+-                public void fileLoadProgressChanged(FileLoadOperation operation, final String location, long uploadedSize, long totalSize) {
+-                    fileProgresses.put(location, new long[]{uploadedSize, totalSize});
+-
+-                    if (!imageLoadingByUrlPframe.isEmpty() && operation.checkPrefixPreloadFinished()) {
+-                        imageLoadQueue.postRunnable(() -> {
+-                            CacheImage img = imageLoadingByUrlPframe.remove(location);
+-                            if (img == null) {
+-                                return;
+-                            }
+-                            imageLoadingByUrl.remove(location);
+-                            ArrayList<CacheOutTask> tasks = new ArrayList<>();
+-                            for (int a = 0; a < img.imageReceiverArray.size(); a++) {
+-                                String key = img.keys.get(a);
+-                                String filter = img.filters.get(a);
+-                                int type = img.types.get(a);
+-                                ImageReceiver imageReceiver = img.imageReceiverArray.get(a);
+-                                int guid = img.imageReceiverGuidsArray.get(a);
+-                                CacheImage cacheImage = imageLoadingByKeys.get(key);
+-                                if (cacheImage == null) {
+-                                    cacheImage = new CacheImage();
+-                                    cacheImage.priority = img.priority;
+-                                    cacheImage.secureDocument = img.secureDocument;
+-                                    cacheImage.currentAccount = img.currentAccount;
+-                                    cacheImage.finalFilePath = operation.getCurrentFile();
+-                                    cacheImage.parentObject = img.parentObject;
+-                                    cacheImage.isPFrame = img.isPFrame;
+-                                    cacheImage.key = key;
+-                                    cacheImage.imageLocation = img.imageLocation;
+-                                    cacheImage.type = type;
+-                                    cacheImage.ext = img.ext;
+-                                    cacheImage.encryptionKeyPath = img.encryptionKeyPath;
+-                                    cacheImage.cacheTask = new CacheOutTask(cacheImage);
+-                                    cacheImage.filter = filter;
+-                                    cacheImage.imageType = img.imageType;
+-                                    cacheImage.cacheType = img.cacheType;
+-                                    imageLoadingByKeys.put(key, cacheImage);
+-                                    imageLoadingKeys.add(cutFilter(key));
+-                                    tasks.add(cacheImage.cacheTask);
+-                                }
+-                                cacheImage.addImageReceiver(imageReceiver, key, filter, type, guid);
+-                            }
+-                            for (int a = 0; a < tasks.size(); a++) {
+-                                CacheOutTask task = tasks.get(a);
+-                                if (task.cacheImage.type == ImageReceiver.TYPE_THUMB) {
+-                                    cacheThumbOutQueue.postRunnable(task);
+-                                } else {
+-                                    cacheOutQueue.postRunnable(task, task.cacheImage.priority);
+-                                }
+-                            }
+-                        });
+-                    }
+-                    long currentTime = SystemClock.elapsedRealtime();
+-                    if (operation.lastProgressUpdateTime == 0 || operation.lastProgressUpdateTime < currentTime - 500 || uploadedSize == 0) {
+-                        operation.lastProgressUpdateTime = currentTime;
+-
+-                        AndroidUtilities.runOnUIThread(() -> NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.fileLoadProgressChanged, location, uploadedSize, totalSize));
+-                    }
+-                }
+-            });
++            if (UserConfig.isAccountSlotInUse(a)) attachAccount(a);
+         }
+         FileLoader.setMediaDirs(mediaDirs);
+
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/LocationController.java b/TMessagesProj/src/main/java/org/telegram/messenger/LocationController.java
+index 236b982..282cd76 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/LocationController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/LocationController.java
+@@ -85,15 +85,15 @@ public class LocationController extends BaseController implements NotificationCe
+
+     private ILocationServiceProvider.ILocationRequest locationRequest;
+
+-    private static volatile LocationController[] Instance = new LocationController[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<LocationController> Instance = new org.telegram.messenger.AccountSlots<>(null);
+
+     public static LocationController getInstance(int num) {
+-        LocationController localInstance = Instance[num];
++        LocationController localInstance = Instance.get(num);
+         if (localInstance == null) {
+             synchronized (LocationController.class) {
+-                localInstance = Instance[num];
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new LocationController(num);
++                    Instance.put(num, localInstance = new LocationController(num));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java b/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
+index 2152a40..f0fa46e 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
+@@ -1464,6 +1464,17 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
+
+     private String[] mediaProjections;
+
++    public void attachAccount(int a) {
++        NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.fileLoaded);
++        NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.httpFileDidLoad);
++        NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.didReceiveNewMessages);
++        NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.messagesDeleted);
++        NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.removeAllMessagesFromDialog);
++        NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.musicDidLoad);
++        NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.mediaDidLoad);
++        NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.musicListLoaded);
++    }
++
+     private static volatile MediaController Instance;
+
+     public static MediaController getInstance() {
+@@ -1568,14 +1579,7 @@ public class MediaController implements AudioManager.OnAudioFocusChangeListener,
+
+         AndroidUtilities.runOnUIThread(() -> {
+             for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+-                NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.fileLoaded);
+-                NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.httpFileDidLoad);
+-                NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.didReceiveNewMessages);
+-                NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.messagesDeleted);
+-                NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.removeAllMessagesFromDialog);
+-                NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.musicDidLoad);
+-                NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.mediaDidLoad);
+-                NotificationCenter.getInstance(a).addObserver(MediaController.this, NotificationCenter.musicListLoaded);
++                if (UserConfig.isAccountSlotInUse(a)) attachAccount(a);
+                 NotificationCenter.getGlobalInstance().addObserver(MediaController.this, NotificationCenter.playerDidStartPlaying);
+             }
+         });
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MediaDataController.java b/TMessagesProj/src/main/java/org/telegram/messenger/MediaDataController.java
+index 1d2bf5c..53a6b85 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MediaDataController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MediaDataController.java
+@@ -135,23 +135,16 @@ public class MediaDataController extends BaseController {
+
+     public static String SHORTCUT_CATEGORY = "org.telegram.messenger.SHORTCUT_SHARE";
+
+-    private static volatile MediaDataController[] Instance = new MediaDataController[UserConfig.MAX_ACCOUNT_COUNT];
+-    private static final Object[] lockObjects = new Object[UserConfig.MAX_ACCOUNT_COUNT];
+-
+-    static {
+-        for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; i++) {
+-            lockObjects[i] = new Object();
+-        }
+-    }
++    private static final org.telegram.messenger.AccountSlots<MediaDataController> Instance = new org.telegram.messenger.AccountSlots<>(null);
+
+
+     public static MediaDataController getInstance(int num) {
+-        MediaDataController localInstance = Instance[num];
++        MediaDataController localInstance = Instance.get(num);
+         if (localInstance == null) {
+-            synchronized (lockObjects) {
+-                localInstance = Instance[num];
++            synchronized (Instance.lock(num)) {
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new MediaDataController(num);
++                    Instance.put(num, localInstance = new MediaDataController(num));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MemberRequestsController.java b/TMessagesProj/src/main/java/org/telegram/messenger/MemberRequestsController.java
+index f6198ea..a6c961b 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MemberRequestsController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MemberRequestsController.java
+@@ -11,16 +11,16 @@ import org.telegram.tgnet.tl.TL_update;
+
+ public class MemberRequestsController extends BaseController {
+
+-    private static final MemberRequestsController[] instances = new MemberRequestsController[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<MemberRequestsController> instances = new org.telegram.messenger.AccountSlots<>(null);
+
+     public static MemberRequestsController getInstance(int accountNum) {
+-        MemberRequestsController local = instances[accountNum];
++        MemberRequestsController local = instances.get(accountNum);
+         if (local == null) {
+             synchronized (MemberRequestsController.class) {
+-                local = instances[accountNum];
++                local = instances.get(accountNum);
+                 if (local == null) {
+                     local = new MemberRequestsController(accountNum);
+-                    instances[accountNum] = local;
++                    instances.put(accountNum, local);
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
+index 5a1d9b4..4e30ff0 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesController.java
+@@ -223,7 +223,7 @@ public class MessagesController extends BaseController implements NotificationCe
+         if (channelBoostsControler != null) {
+             return channelBoostsControler;
+         }
+-        synchronized (lockObjects[currentAccount]) {
++        synchronized (Instance.lock(currentAccount)) {
+             if (channelBoostsControler != null) {
+                 return channelBoostsControler;
+             }
+@@ -1570,21 +1570,15 @@ public class MessagesController extends BaseController implements NotificationCe
+         return 0;
+     };
+
+-    private static volatile MessagesController[] Instance = new MessagesController[UserConfig.MAX_ACCOUNT_COUNT];
+-    private static final Object[] lockObjects = new Object[UserConfig.MAX_ACCOUNT_COUNT];
+-    static {
+-        for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; i++) {
+-            lockObjects[i] = new Object();
+-        }
+-    }
++    private static final org.telegram.messenger.AccountSlots<MessagesController> Instance = new org.telegram.messenger.AccountSlots<>(null);
+
+     public static MessagesController getInstance(int num) {
+-        MessagesController localInstance = Instance[num];
++        MessagesController localInstance = Instance.get(num);
+         if (localInstance == null) {
+-            synchronized (lockObjects[num]) {
+-                localInstance = Instance[num];
++            synchronized (Instance.lock(num)) {
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new MessagesController(num);
++                    Instance.put(num, localInstance = new MessagesController(num));
+                 }
+             }
+         }
+@@ -4424,7 +4418,7 @@ public class MessagesController extends BaseController implements NotificationCe
+
+         showFiltersTooltip = false;
+
+-        DialogsActivity.dialogsLoaded[currentAccount] = false;
++        DialogsActivity.dialogsLoaded.put(currentAccount, false);
+
+         SharedPreferences.Editor editor = notificationsPreferences.edit();
+         editor.clear().commit();
+@@ -22112,7 +22106,7 @@ public class MessagesController extends BaseController implements NotificationCe
+         if (storiesController != null) {
+             return storiesController;
+         }
+-        synchronized (lockObjects[currentAccount]) {
++        synchronized (Instance.lock(currentAccount)) {
+             if (storiesController != null) {
+                 return storiesController;
+             }
+@@ -22125,7 +22119,7 @@ public class MessagesController extends BaseController implements NotificationCe
+         if (savedMessagesController != null) {
+             return savedMessagesController;
+         }
+-        synchronized (lockObjects[currentAccount]) {
++        synchronized (Instance.lock(currentAccount)) {
+             if (savedMessagesController != null) {
+                 return savedMessagesController;
+             }
+@@ -22138,7 +22132,7 @@ public class MessagesController extends BaseController implements NotificationCe
+         if (unconfirmedAuthController != null) {
+             return unconfirmedAuthController;
+         }
+-        synchronized (lockObjects[currentAccount]) {
++        synchronized (Instance.lock(currentAccount)) {
+             if (unconfirmedAuthController != null) {
+                 return unconfirmedAuthController;
+             }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java
+index 2194e10..002cf70 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MessagesStorage.java
+@@ -123,13 +123,7 @@ public class MessagesStorage extends BaseController {
+
+     private final CountDownLatch openSync = new CountDownLatch(1);
+
+-    private static volatile MessagesStorage[] Instance = new MessagesStorage[UserConfig.MAX_ACCOUNT_COUNT];
+-    private static final Object[] lockObjects = new Object[UserConfig.MAX_ACCOUNT_COUNT];
+-    static {
+-        for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; i++) {
+-            lockObjects[i] = new Object();
+-        }
+-    }
++    private static final org.telegram.messenger.AccountSlots<MessagesStorage> Instance = new org.telegram.messenger.AccountSlots<>(null);
+
+     public final static int LAST_DB_VERSION = 186;
+     private boolean databaseMigrationInProgress;
+@@ -144,12 +138,12 @@ public class MessagesStorage extends BaseController {
+
+
+     public static MessagesStorage getInstance(int num) {
+-        MessagesStorage localInstance = Instance[num];
++        MessagesStorage localInstance = Instance.get(num);
+         if (localInstance == null) {
+-            synchronized (lockObjects[num]) {
+-                localInstance = Instance[num];
++            synchronized (Instance.lock(num)) {
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new MessagesStorage(num);
++                    Instance.put(num, localInstance = new MessagesStorage(num));
+                 }
+             }
+         }
+@@ -4216,7 +4210,7 @@ public class MessagesStorage extends BaseController {
+                             }
+                         }
+                         if (secretChatsMap != null) {
+-                            for (LinkedHashMap.Entry<Integer, Long> entry : secretChatsMap.entrySet()) {
++                            for (java.util.Map.Entry<Integer, Long> entry : secretChatsMap.entrySet()) {
+                                 filter.pinnedDialogs.put(entry.getValue(), filter.pinnedDialogs.size());
+                             }
+                         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/NotificationCenter.java b/TMessagesProj/src/main/java/org/telegram/messenger/NotificationCenter.java
+index fa83b58..7089905 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/NotificationCenter.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/NotificationCenter.java
+@@ -433,17 +433,17 @@ public class NotificationCenter {
+
+     private int currentAccount;
+     private int currentHeavyOperationFlags;
+-    private static volatile NotificationCenter[] Instance = new NotificationCenter[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<NotificationCenter> Instance = new org.telegram.messenger.AccountSlots<>(null);
+     private static volatile NotificationCenter globalInstance;
+
+     @UiThread
+     public static NotificationCenter getInstance(int num) {
+-        NotificationCenter localInstance = Instance[num];
++        NotificationCenter localInstance = Instance.get(num);
+         if (localInstance == null) {
+             synchronized (NotificationCenter.class) {
+-                localInstance = Instance[num];
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new NotificationCenter(num);
++                    Instance.put(num, localInstance = new NotificationCenter(num));
+                 }
+             }
+         }
+@@ -1156,7 +1156,7 @@ public class NotificationCenter {
+
+     public static void sanitize() {
+         sanitizeInternal(globalInstance);
+-        for (NotificationCenter notificationCenter : Instance) {
++        for (NotificationCenter notificationCenter : Instance.allocated()) {
+             sanitizeInternal(notificationCenter);
+         }
+     }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/NotificationsController.java b/TMessagesProj/src/main/java/org/telegram/messenger/NotificationsController.java
+index cdea87e..65071b4 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/NotificationsController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/NotificationsController.java
+@@ -195,21 +195,15 @@ public class NotificationsController extends BaseController implements Notificat
+         audioManager = (AudioManager) ApplicationLoader.applicationContext.getSystemService(Context.AUDIO_SERVICE);
+     }
+
+-    private static volatile NotificationsController[] Instance = new NotificationsController[UserConfig.MAX_ACCOUNT_COUNT];
+-    private static final Object[] lockObjects = new Object[UserConfig.MAX_ACCOUNT_COUNT];
+-    static {
+-        for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; i++) {
+-            lockObjects[i] = new Object();
+-        }
+-    }
++    private static final org.telegram.messenger.AccountSlots<NotificationsController> Instance = new org.telegram.messenger.AccountSlots<>(null);
+
+     public static NotificationsController getInstance(int num) {
+-        NotificationsController localInstance = Instance[num];
++        NotificationsController localInstance = Instance.get(num);
+         if (localInstance == null) {
+-            synchronized (lockObjects[num]) {
+-                localInstance = Instance[num];
++            synchronized (Instance.lock(num)) {
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new NotificationsController(num);
++                    Instance.put(num, localInstance = new NotificationsController(num));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/ProxyRotationController.java b/TMessagesProj/src/main/java/org/telegram/messenger/ProxyRotationController.java
+index bcc0e33..593c28a 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/ProxyRotationController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/ProxyRotationController.java
+@@ -71,7 +71,7 @@ public class ProxyRotationController implements NotificationCenter.NotificationC
+         // silently switch off Tor while the "Use Tor" switch still reads
+         // ON. ProxyListActivity already blocks tap-select on non-mgInternal
+         // entries in this state; mirror the same invariant here.
+-        return !SharedConfig.mg_useTor && SharedConfig.isProxyEnabled() && SharedConfig.proxyRotationEnabled
++        return org.telegram.tgnet.AccountRoute.follows(UserConfig.selectedAccount) && !SharedConfig.mg_useTor && SharedConfig.isProxyEnabled() && SharedConfig.proxyRotationEnabled
+                 && SharedConfig.proxyList.size() > 1;
+     }
+
+@@ -116,9 +116,13 @@ public class ProxyRotationController implements NotificationCenter.NotificationC
+         isCurrentlyChecking = waitingForAlternative;
+     }
+
++    public static void attachAccount(int slot) {
++        NotificationCenter.getInstance(slot).addObserver(INSTANCE, NotificationCenter.didUpdateConnectionState);
++    }
++
+     private void initInternal() {
+         for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; i++) {
+-            NotificationCenter.getInstance(i).addObserver(this, NotificationCenter.didUpdateConnectionState);
++            if (UserConfig.isAccountSlotInUse(i)) attachAccount(i);
+         }
+         NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.proxyCheckDone);
+         NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.proxySettingsChanged);
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/SecretChatHelper.java b/TMessagesProj/src/main/java/org/telegram/messenger/SecretChatHelper.java
+index 4796846..6201ef7 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/SecretChatHelper.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/SecretChatHelper.java
+@@ -80,15 +80,15 @@ public class SecretChatHelper extends BaseController {
+     private ArrayList<Long> pendingEncMessagesToDelete = new ArrayList<>();
+     private boolean startingSecretChat = false;
+
+-    private static volatile SecretChatHelper[] Instance = new SecretChatHelper[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<SecretChatHelper> Instance = new org.telegram.messenger.AccountSlots<>(null);
+
+     public static SecretChatHelper getInstance(int num) {
+-        SecretChatHelper localInstance = Instance[num];
++        SecretChatHelper localInstance = Instance.get(num);
+         if (localInstance == null) {
+             synchronized (SecretChatHelper.class) {
+-                localInstance = Instance[num];
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new SecretChatHelper(num);
++                    Instance.put(num, localInstance = new SecretChatHelper(num));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java b/TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java
+index b53a6a5..8e41289 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/SendMessagesHelper.java
+@@ -956,14 +956,14 @@ public class SendMessagesHelper extends BaseController implements NotificationCe
+         }
+     }
+
+-    private static volatile SendMessagesHelper[] Instance = new SendMessagesHelper[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<SendMessagesHelper> Instance = new org.telegram.messenger.AccountSlots<>(null);
+     public static SendMessagesHelper getInstance(int num) {
+-        SendMessagesHelper localInstance = Instance[num];
++        SendMessagesHelper localInstance = Instance.get(num);
+         if (localInstance == null) {
+             synchronized (SendMessagesHelper.class) {
+-                localInstance = Instance[num];
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new SendMessagesHelper(num);
++                    Instance.put(num, localInstance = new SendMessagesHelper(num));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java b/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java
+index cfc898a..5647924 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/SharedConfig.java
+@@ -2330,7 +2330,7 @@ public class SharedConfig {
+         LocaleController.resetImperialSystemType();
+     }
+
+-    public static void loadProxyList() {
++    public static synchronized void loadProxyList() {
+         if (proxyListLoaded) {
+             return;
+         }
+@@ -2483,6 +2483,7 @@ public class SharedConfig {
+     }
+
+     public static void deleteProxy(ProxyInfo proxyInfo) {
++        if (org.telegram.tgnet.AccountRoute.inUse(proxyInfo.settings)) return;
+         if (currentProxy == proxyInfo) {
+             currentProxy = null;
+             SharedPreferences preferences = MessagesController.getGlobalMainSettings();
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/StatsController.java b/TMessagesProj/src/main/java/org/telegram/messenger/StatsController.java
+index 4dbf2db..f0662b1 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/StatsController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/StatsController.java
+@@ -118,15 +118,15 @@ public class StatsController extends BaseController {
+         }
+     };
+
+-    private static volatile StatsController[] Instance = new StatsController[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<StatsController> Instance = new org.telegram.messenger.AccountSlots<>(null);
+
+     public static StatsController getInstance(int num) {
+-        StatsController localInstance = Instance[num];
++        StatsController localInstance = Instance.get(num);
+         if (localInstance == null) {
+             synchronized (StatsController.class) {
+-                localInstance = Instance[num];
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new StatsController(num);
++                    Instance.put(num, localInstance = new StatsController(num));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java b/TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java
+index 703f8df..6d3ee8a 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/UserConfig.java
+@@ -28,8 +28,13 @@ public class UserConfig extends BaseController {
+
+     public static int selectedAccount;
+     public final static int MAX_ACCOUNT_DEFAULT_COUNT = 8;
+-    // illgram: persistent slot IDs and the new-login limit have different lifetimes.
+-    public final static int MAX_ACCOUNT_COUNT = 50;
++    // 仅作现有宿主遍历的右边界，不能作为登录配额。
++    public static volatile int MAX_ACCOUNT_COUNT = 1;
++
++    public static synchronized void includeSlot(int slot) {
++        if (slot >= MAX_ACCOUNT_COUNT && slot < Integer.MAX_VALUE) MAX_ACCOUNT_COUNT = slot + 1;
++    }
++
+     private volatile int loginScreenCount;
+
+     private final Object sync = new Object();
+@@ -90,14 +95,14 @@ public class UserConfig extends BaseController {
+     LongSparseArray<SaveToGallerySettingsHelper.DialogException> groupsSaveGalleryExceptions;
+
+
+-    private static volatile UserConfig[] Instance = new UserConfig[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<UserConfig> Instance = new org.telegram.messenger.AccountSlots<>(null);
+     public static UserConfig getInstance(int num) {
+-        UserConfig localInstance = Instance[num];
++        UserConfig localInstance = Instance.get(num);
+         if (localInstance == null) {
+             synchronized (UserConfig.class) {
+-                localInstance = Instance[num];
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new UserConfig(num);
++                    Instance.put(num, localInstance = new UserConfig(num));
+                 }
+             }
+         }
+@@ -128,23 +133,23 @@ public class UserConfig extends BaseController {
+     }
+
+     public static int getMaxAccountCount() {
+-        return org.telegram.ui.IllgramFeatures.on("moreaccounts") ? MAX_ACCOUNT_COUNT : MAX_ACCOUNT_DEFAULT_COUNT;
++        return Integer.MAX_VALUE;
+     }
+
+-    // Turning the option off never hides or renumbers existing accounts.
+     public static boolean canAddAccount() {
+-        return getActivatedAccountsCount() < getMaxAccountCount();
++        return true;
+     }
+
+-    // Keep the original eight slots ready. Expanded slots get heavyweight services
+-    // only when restoring a signed-in account or opening the login screen.
+     public static boolean isAccountSlotInUse(int slot) {
+         if (slot < 0 || slot >= MAX_ACCOUNT_COUNT) return false;
+-        if (slot < MAX_ACCOUNT_DEFAULT_COUNT) return true;
+         UserConfig config = getInstance(slot);
+         return slot == selectedAccount || config.loginScreenCount > 0 || config.isClientActivated();
+     }
+
++    public boolean hasLoginScreen() {
++        return loginScreenCount > 0;
++    }
++
+     public synchronized void retainLoginSlot() {
+         loginScreenCount++;
+     }
+@@ -154,13 +159,12 @@ public class UserConfig extends BaseController {
+     }
+
+     public static int nextLoginAccount(boolean reverse) {
+-        if (!canAddAccount()) return -1;
+-        int limit = getMaxAccountCount();
+-        for (int i = 0; i < limit; i++) {
+-            // Preserve the original slot order, then grow contiguously.
++        // 保持原有低位顺序，跳过正在登录的窗口，空位用尽后再增长。
++        for (int i = 0; i < Integer.MAX_VALUE; i++) {
+             int slot = reverse && i < MAX_ACCOUNT_DEFAULT_COUNT ? MAX_ACCOUNT_DEFAULT_COUNT - 1 - i : i;
+             UserConfig config = getInstance(slot);
+-            if (!config.isClientActivated()) {
++            if (!config.isClientActivated() && config.loginScreenCount == 0) {
++                includeSlot(slot);
+                 return slot;
+             }
+         }
+@@ -505,6 +509,7 @@ public class UserConfig extends BaseController {
+     public void clearConfig() {
+         // Modified by illgram on 2026-12-30. Revoke the old login before the slot can be reused.
+         org.telegram.ui.RecallSettings.logout(currentAccount);
++        if (currentUser != null) org.telegram.tgnet.AccountRoute.logout(currentAccount);
+         getPreferences().edit().clear().apply();
+         HiddenAccountHelper.removeHiddenAccount(currentAccount);
+
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/simbinding/SimBindController.java b/TMessagesProj/src/main/java/org/telegram/messenger/simbinding/SimBindController.java
+index e8cc3fe..13b65b3 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/simbinding/SimBindController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/simbinding/SimBindController.java
+@@ -35,15 +35,15 @@ public class SimBindController extends BaseController {
+
+     private static final long SIM_DEBOUNCE_MS = 5_000;
+
+-    private static final SimBindController[] Instance = new SimBindController[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<SimBindController> Instance = new org.telegram.messenger.AccountSlots<>(null);
+
+     public static SimBindController getInstance(int num) {
+-        SimBindController local = Instance[num];
++        SimBindController local = Instance.get(num);
+         if (local == null) {
+             synchronized (SimBindController.class) {
+-                local = Instance[num];
++                local = Instance.get(num);
+                 if (local == null) {
+-                    Instance[num] = local = new SimBindController(num);
++                    Instance.put(num, local = new SimBindController(num));
+                 }
+             }
+         }
+@@ -310,7 +310,7 @@ public class SimBindController extends BaseController {
+     private static void dispatchSimEvent() {
+         Utilities.stageQueue.postRunnable(() -> {
+             for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+-                final SimBindController c = Instance[a];
++                final SimBindController c = Instance.get(a);
+                 if (c != null) {
+                     c.onSimEvent();
+                 }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/utils/EphemeralMessagesHelper.java b/TMessagesProj/src/main/java/org/telegram/messenger/utils/EphemeralMessagesHelper.java
+index 04a86ce..fba56dc 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/utils/EphemeralMessagesHelper.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/utils/EphemeralMessagesHelper.java
+@@ -472,14 +472,14 @@ public class EphemeralMessagesHelper extends BaseController {
+         super(currentAccount);
+     }
+
+-    private static volatile EphemeralMessagesHelper[] Instance = new EphemeralMessagesHelper[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<EphemeralMessagesHelper> Instance = new org.telegram.messenger.AccountSlots<>(null);
+     public static EphemeralMessagesHelper getInstance(final int num) {
+-        EphemeralMessagesHelper localInstance = Instance[num];
++        EphemeralMessagesHelper localInstance = Instance.get(num);
+         if (localInstance == null) {
+             synchronized (EphemeralMessagesHelper.class) {
+-                localInstance = Instance[num];
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new EphemeralMessagesHelper(num);
++                    Instance.put(num, localInstance = new EphemeralMessagesHelper(num));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/voip/GroupCallMessagesController.java b/TMessagesProj/src/main/java/org/telegram/messenger/voip/GroupCallMessagesController.java
+index e0da24f..34dc959 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/voip/GroupCallMessagesController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/voip/GroupCallMessagesController.java
+@@ -320,15 +320,15 @@ public class GroupCallMessagesController extends BaseController {
+
+     /* * */
+
+-    private static volatile GroupCallMessagesController[] Instance = new GroupCallMessagesController[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<GroupCallMessagesController> Instance = new org.telegram.messenger.AccountSlots<>(null);
+
+     public static GroupCallMessagesController getInstance(int num) {
+-        GroupCallMessagesController localInstance = Instance[num];
++        GroupCallMessagesController localInstance = Instance.get(num);
+         if (localInstance == null) {
+             synchronized (GroupCallMessagesController.class) {
+-                localInstance = Instance[num];
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new GroupCallMessagesController(num);
++                    Instance.put(num, localInstance = new GroupCallMessagesController(num));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/voip/Instance.java b/TMessagesProj/src/main/java/org/telegram/messenger/voip/Instance.java
+index 913b570..af3b623 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/voip/Instance.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/voip/Instance.java
+@@ -276,12 +276,7 @@ public final class Instance {
+
+         @Override
+         public String toString() {
+-            return "Proxy{" +
+-                    "host='" + host + '\'' +
+-                    ", port=" + port +
+-                    ", login='" + login + '\'' +
+-                    ", password='" + password + '\'' +
+-                    '}';
++            return "Proxy{***}";
+         }
+     }
+
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/voip/VoIPService.java b/TMessagesProj/src/main/java/org/telegram/messenger/voip/VoIPService.java
+index f77b8e5..ca963e3 100755
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/voip/VoIPService.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/voip/VoIPService.java
+@@ -3710,14 +3710,15 @@
+
+-			// config
+-			final MessagesController messagesController = MessagesController.getInstance(currentAccount);
+-			final double initializationTimeout = messagesController.callConnectTimeout / 1000.0;
+-			final double receiveTimeout = messagesController.callPacketTimeout / 1000.0;
+-			final int voipDataSaving = convertDataSavingMode(preferences.getInt("VoipDataSaving", VoIPHelper.getDataSavingDefault()));
+-			final Instance.ServerConfig serverConfig = Instance.getGlobalServerConfig();
+-			final boolean enableAec = !(sysAecAvailable && serverConfig.useSystemAec);
+-			final boolean enableNs = !(sysNsAvailable && serverConfig.useSystemNs);
+-			final String logFilePath = BuildVars.DEBUG_VERSION ? VoIPHelper.getLogFilePath("voip" + privateCall.id) : VoIPHelper.getLogFilePath("" + privateCall.id, false);
+-			final String statsLogFilePath = VoIPHelper.getLogFilePath("" + privateCall.id, true);
+-			final Instance.Config config = new Instance.Config(initializationTimeout, receiveTimeout, voipDataSaving, privateCall.p2p_allowed, enableAec, enableNs, true, false, serverConfig.enableStunMarking, logFilePath, statsLogFilePath, privateCall.protocol.max_layer, privateCall.custom_parameters == null ? "" : privateCall.custom_parameters.data);
+-			lastLogFilePath = logFilePath;
++			// config
++			final MessagesController messagesController = MessagesController.getInstance(currentAccount);
++			final double initializationTimeout = messagesController.callConnectTimeout / 1000.0;
++			final double receiveTimeout = messagesController.callPacketTimeout / 1000.0;
++			final int voipDataSaving = convertDataSavingMode(preferences.getInt("VoipDataSaving", VoIPHelper.getDataSavingDefault()));
++			final Instance.ServerConfig serverConfig = Instance.getGlobalServerConfig();
++			final boolean enableAec = !(sysAecAvailable && serverConfig.useSystemAec);
++			final boolean enableNs = !(sysNsAvailable && serverConfig.useSystemNs);
++			final String logFilePath = BuildVars.DEBUG_VERSION ? VoIPHelper.getLogFilePath("voip" + privateCall.id) : VoIPHelper.getLogFilePath("" + privateCall.id, false);
++			final String statsLogFilePath = VoIPHelper.getLogFilePath("" + privateCall.id, true);
++			final Instance.Proxy accountProxy = org.telegram.tgnet.AccountRoute.callProxy(currentAccount);
++			final Instance.Config config = new Instance.Config(initializationTimeout, receiveTimeout, voipDataSaving, accountProxy == null && privateCall.p2p_allowed, enableAec, enableNs, true, false, serverConfig.enableStunMarking, logFilePath, statsLogFilePath, privateCall.protocol.max_layer, privateCall.custom_parameters == null ? "" : privateCall.custom_parameters.data);
++			lastLogFilePath = logFilePath;
+
+@@ -3755,33 +3756,33 @@
+
+-			boolean newAvailable = compareLibraryVersions(privateCall.protocol.library_versions.get(0), "2.7.7") >= 0;
+-			if (captureDevice[CAPTURE_DEVICE_CAMERA] != 0 && !newAvailable) {
+-				NativeInstance.destroyVideoCapturer(captureDevice[CAPTURE_DEVICE_CAMERA]);
+-				captureDevice[CAPTURE_DEVICE_CAMERA] = 0;
+-				videoState[CAPTURE_DEVICE_CAMERA] = Instance.VIDEO_STATE_INACTIVE;
+-			}
+-			if (!isOutgoing) {
+-				if (videoCall && (Build.VERSION.SDK_INT < 23 || checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)) {
+-					captureDevice[CAPTURE_DEVICE_CAMERA] = NativeInstance.createVideoCapturer(localSink[CAPTURE_DEVICE_CAMERA], isFrontFaceCamera ? 1 : 0);
+-					videoState[CAPTURE_DEVICE_CAMERA] = Instance.VIDEO_STATE_ACTIVE;
+-				} else {
+-					videoState[CAPTURE_DEVICE_CAMERA] = Instance.VIDEO_STATE_INACTIVE;
+-				}
+-			}
+-			// init
+-			NativeInstance.setOwnAudioLevelMeter(true);
+-			tgVoip[CAPTURE_DEVICE_CAMERA] = Instance.makeInstance(privateCall.protocol.library_versions.get(0), config, persistentStateFilePath, endpoints, null, getNetworkType(), encryptionKey, remoteSink[CAPTURE_DEVICE_CAMERA], captureDevice[CAPTURE_DEVICE_CAMERA], (uids, levels, voice) -> {
+-				if (sharedInstance == null || privateCall == null) {
+-					return;
+-				}
+-				// tgcalls gives the peer's level only: the own one is measured on the recorded samples
+-				NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.webRtcMicAmplitudeEvent, Math.max(levels[0], NativeInstance.getOwnAudioLevel()));
+-				NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.webRtcSpeakerAmplitudeEvent, levels[1]);
+-			}, CallAudioDevice.getMode(currentAccount), OpusDred.weightsForPrivateCall(currentAccount));
+-			tgVoip[CAPTURE_DEVICE_CAMERA].setOnStateUpdatedListener(this::onConnectionStateChanged);
+-			tgVoip[CAPTURE_DEVICE_CAMERA].setOnSignalBarsUpdatedListener(this::onSignalBarCountChanged);
+-			tgVoip[CAPTURE_DEVICE_CAMERA].setOnSignalDataListener(this::onSignalingData);
+-			tgVoip[CAPTURE_DEVICE_CAMERA].setOnRemoteMediaStateUpdatedListener((audioState, videoState) -> AndroidUtilities.runOnUIThread(() -> {
+-				remoteAudioState = audioState;
+-				remoteVideoState = videoState;
+-				checkIsNear();
++			boolean newAvailable = compareLibraryVersions(privateCall.protocol.library_versions.get(0), "2.7.7") >= 0;
++			if (captureDevice[CAPTURE_DEVICE_CAMERA] != 0 && !newAvailable) {
++				NativeInstance.destroyVideoCapturer(captureDevice[CAPTURE_DEVICE_CAMERA]);
++				captureDevice[CAPTURE_DEVICE_CAMERA] = 0;
++				videoState[CAPTURE_DEVICE_CAMERA] = Instance.VIDEO_STATE_INACTIVE;
++			}
++			if (!isOutgoing) {
++				if (videoCall && (Build.VERSION.SDK_INT < 23 || checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)) {
++					captureDevice[CAPTURE_DEVICE_CAMERA] = NativeInstance.createVideoCapturer(localSink[CAPTURE_DEVICE_CAMERA], isFrontFaceCamera ? 1 : 0);
++					videoState[CAPTURE_DEVICE_CAMERA] = Instance.VIDEO_STATE_ACTIVE;
++				} else {
++					videoState[CAPTURE_DEVICE_CAMERA] = Instance.VIDEO_STATE_INACTIVE;
++				}
++			}
++			// init
++			NativeInstance.setOwnAudioLevelMeter(true);
++			tgVoip[CAPTURE_DEVICE_CAMERA] = Instance.makeInstance(privateCall.protocol.library_versions.get(0), config, persistentStateFilePath, endpoints, accountProxy, getNetworkType(), encryptionKey, remoteSink[CAPTURE_DEVICE_CAMERA], captureDevice[CAPTURE_DEVICE_CAMERA], (uids, levels, voice) -> {
++				if (sharedInstance == null || privateCall == null) {
++					return;
++				}
++				// tgcalls gives the peer's level only: the own one is measured on the recorded samples
++				NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.webRtcMicAmplitudeEvent, Math.max(levels[0], NativeInstance.getOwnAudioLevel()));
++				NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.webRtcSpeakerAmplitudeEvent, levels[1]);
++			}, CallAudioDevice.getMode(currentAccount), OpusDred.weightsForPrivateCall(currentAccount));
++			tgVoip[CAPTURE_DEVICE_CAMERA].setOnStateUpdatedListener(this::onConnectionStateChanged);
++			tgVoip[CAPTURE_DEVICE_CAMERA].setOnSignalBarsUpdatedListener(this::onSignalBarCountChanged);
++			tgVoip[CAPTURE_DEVICE_CAMERA].setOnSignalDataListener(this::onSignalingData);
++			tgVoip[CAPTURE_DEVICE_CAMERA].setOnRemoteMediaStateUpdatedListener((audioState, videoState) -> AndroidUtilities.runOnUIThread(() -> {
++				remoteAudioState = audioState;
++				remoteVideoState = videoState;
++				checkIsNear();
+
+diff --git a/TMessagesProj/src/main/java/org/telegram/tgnet/AccountRoute.java b/TMessagesProj/src/main/java/org/telegram/tgnet/AccountRoute.java
+new file mode 100644
+index 0000000..4563081
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/tgnet/AccountRoute.java
+@@ -0,0 +1,195 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++package org.telegram.tgnet;
++
++import android.content.SharedPreferences;
++import java.io.IOException;
++import java.net.InetSocketAddress;
++import java.net.Proxy;
++import java.net.URL;
++import java.net.URLConnection;
++import java.nio.charset.StandardCharsets;
++import java.security.MessageDigest;
++import java.security.NoSuchAlgorithmException;
++import java.util.concurrent.ConcurrentHashMap;
++import org.telegram.messenger.ApplicationLoader;
++import org.telegram.messenger.SharedConfig;
++import org.telegram.messenger.voip.Instance;
++import org.telegram.utils.proxy.ProxySettings;
++import org.telegram.utils.proxy.WebProxyTransport;
++
++/** 账号只保存池中条目的标识，退出与取消登录均不写全局代理。 */
++public final class AccountRoute {
++    private AccountRoute() {}
++    public static final String FOLLOW = "follow", DIRECT = "direct";
++    private static final String PREFIX = "illgram.accountRoute.";
++    private static final ConcurrentHashMap<Integer, String> pending = new ConcurrentHashMap<>();
++
++    private static SharedPreferences prefs() {
++        return ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", 0);
++    }
++
++    public static boolean globalEnabled() {
++        return prefs().getBoolean("proxy_enabled", false);
++    }
++
++    public static String id(ProxySettings p) {
++        try {
++            MessageDigest hash = MessageDigest.getInstance("SHA-256");
++            for (String part : new String[]{p.getType().name(), p.getAddress(), String.valueOf(p.getPort()),
++                    p.getUser(), p.getPassword(), p.getSecret()}) {
++                byte[] bytes = part.getBytes(StandardCharsets.UTF_8);
++                hash.update(java.nio.ByteBuffer.allocate(4).putInt(bytes.length).array());
++                hash.update(bytes);
++            }
++            return android.util.Base64.encodeToString(hash.digest(), android.util.Base64.NO_WRAP);
++        } catch (NoSuchAlgorithmException error) {
++            throw new AssertionError(error);
++        }
++    }
++
++    public static String choice(int slot) {
++        String login = pending.get(slot);
++        return login != null ? login : prefs().getString(PREFIX + slot, FOLLOW);
++    }
++
++    public static boolean follows(int slot) {
++        return FOLLOW.equals(choice(slot));
++    }
++
++    public static boolean pinned(int slot) {
++        String key = choice(slot);
++        return !FOLLOW.equals(key) && !DIRECT.equals(key);
++    }
++
++    public static boolean inUse(ProxySettings settings) {
++        String key = id(settings);
++        if (pending.containsValue(key)) return true;
++        for (java.util.Map.Entry<String, ?> e : prefs().getAll().entrySet()) {
++            if (e.getKey().startsWith(PREFIX) && key.equals(e.getValue())) return true;
++        }
++        return false;
++    }
++
++    public static boolean usable(ProxySettings p) {
++        return p.isValid() && p.getType() != ProxySettings.Type.WEB && p.getPort() <= 65535
++                && !p.getAddress().trim().isEmpty()
++                && (p.getType() != ProxySettings.Type.MTPROTO || !p.getSecret().isEmpty());
++    }
++
++    public static ProxySettings lookup(String key) {
++        SharedConfig.loadProxyList();
++        for (SharedConfig.ProxyInfo item : SharedConfig.proxyList) {
++            if (!item.mgInternal && usable(item.settings) && id(item.settings).equals(key)) return item.settings;
++        }
++        return null;
++    }
++
++    public static synchronized void select(int slot, String key, boolean login) {
++        if (login) pending.put(slot, key);
++        else save(slot, key);
++        apply(slot);
++    }
++
++    private static void save(int slot, String key) {
++        SharedPreferences.Editor editor = prefs().edit();
++        if (FOLLOW.equals(key)) editor.remove(PREFIX + slot);
++        else editor.putString(PREFIX + slot, key);
++        editor.apply();
++    }
++
++    public static synchronized void signedIn(int slot) {
++        String key = pending.get(slot);
++        if (key != null) {
++            save(slot, key);
++            pending.remove(slot);
++        }
++    }
++
++    public static synchronized void logout(int slot) {
++        save(slot, FOLLOW);
++    }
++
++    public static synchronized void cancel(int slot) {
++        // 旧连接可能还有延迟请求，取消后保持阻断，下一次明确选择后再恢复。
++        if (pending.remove(slot) != null && !SharedConfig.mg_useTor) block(slot);
++    }
++
++    private static void block(int slot) {
++        ConnectionsManager.native_setProxySettings(slot, "127.0.0.1", 1, "", "", "");
++    }
++
++    private static void write(int slot, ProxySettings p) {
++        if (p == null) block(slot);
++        else ConnectionsManager.native_setProxySettings(slot, p.getAddress(), p.getPort(),
++                p.getUser(), p.getPassword(), p.getSecret());
++    }
++
++    public static synchronized boolean applyOverride(int slot) {
++        if (SharedConfig.mg_useTor) return false;
++        String key = choice(slot);
++        if (FOLLOW.equals(key)) return false;
++        if (DIRECT.equals(key)) ConnectionsManager.native_setProxySettings(slot, "", 1080, "", "", "");
++        else write(slot, lookup(key));
++        return true;
++    }
++
++    public static void initialize(int slot) {
++        boolean active = org.telegram.messenger.UserConfig.getInstance(slot).isClientActivated();
++        synchronized (AccountRoute.class) {
++            if (!active && !pending.containsKey(slot) && slot != org.telegram.messenger.UserConfig.selectedAccount
++                    && !SharedConfig.mg_useTor) {
++                block(slot);
++            } else {
++                apply(slot);
++            }
++        }
++    }
++
++    public static synchronized void apply(int slot) {
++        if (applyOverride(slot)) return;
++        SharedPreferences preferences = prefs();
++        ProxySettings p = ProxySettings.fromSharedPreferences(preferences);
++        boolean enabled = preferences.getBoolean("proxy_enabled", false);
++        if (SharedConfig.mg_useTor && it.belloworld.mercurygram.tor.MgTorClient.blocksProxyWrite(
++                enabled, p.getAddress(), p.getPort())) {
++            block(slot);
++        } else if (!enabled && !SharedConfig.mg_useTor) {
++            ConnectionsManager.native_setProxySettings(slot, "", 1080, "", "", "");
++        } else if (!p.isValid()) {
++            block(slot);
++        } else if (p.getType() == ProxySettings.Type.WEB) {
++            int port = WebProxyTransport.start(p.getAddress(), p.getSecret());
++            ConnectionsManager.native_setProxySettings(slot, "127.0.0.1", port == 0 ? 9 : port, "", "", p.getSecret());
++        } else {
++            write(slot, p);
++        }
++    }
++
++    // Tor 未就绪时使用与宿主一致的阻断端口，不能借用上次启动的端口。
++    private static ProxySettings torProxy() {
++        ProxySettings p = ProxySettings.fromSharedPreferences(prefs());
++        if (it.belloworld.mercurygram.tor.MgTorClient.blocksProxyWrite(globalEnabled(), p.getAddress(), p.getPort()))
++            return ProxySettings.builder().setAddress("127.0.0.1").setPort(1).build();
++        return p;
++    }
++
++    // HTTP 没有按账号提供认证回调，不能污染进程级 Authenticator。
++    public static URLConnection open(URL url, int slot) throws IOException {
++        boolean tor = SharedConfig.mg_useTor;
++        String key = choice(slot);
++        if (!tor && FOLLOW.equals(key)) return url.openConnection();
++        if (!tor && DIRECT.equals(key)) return url.openConnection(Proxy.NO_PROXY);
++        ProxySettings p = tor ? torProxy() : lookup(key);
++        if (p == null || p.getType() != ProxySettings.Type.SOCKS5 || !p.getUser().isEmpty() || !p.getPassword().isEmpty())
++            throw new IOException("当前代理无法下载网页文件 / HTTP download unavailable with this proxy");
++        return url.openConnection(new Proxy(Proxy.Type.SOCKS, new InetSocketAddress(p.getAddress(), p.getPort())));
++    }
++
++    public static Instance.Proxy callProxy(int slot) {
++        boolean tor = SharedConfig.mg_useTor;
++        if (!tor && !pinned(slot)) return null;
++        ProxySettings p = tor ? torProxy() : lookup(choice(slot));
++        if (p == null || p.getType() != ProxySettings.Type.SOCKS5) return null;
++        return new Instance.Proxy(p.getAddress(), p.getPort(), p.getUser(), p.getPassword());
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java b/TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java
+index 7cc6495..ed2ee10 100644
+--- a/TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java
++++ b/TMessagesProj/src/main/java/org/telegram/tgnet/ConnectionsManager.java
+@@ -195,11 +195,11 @@ public class ConnectionsManager extends BaseController {
+-    private static final ConnectionsManager[] Instance = new ConnectionsManager[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<ConnectionsManager> Instance = new org.telegram.messenger.AccountSlots<>(null);
+     public static ConnectionsManager getInstance(int num) {
+-        ConnectionsManager localInstance = Instance[num];
++        ConnectionsManager localInstance = Instance.get(num);
+         if (localInstance == null) {
+             synchronized (ConnectionsManager.class) {
+-                localInstance = Instance[num];
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new ConnectionsManager(num);
++                    Instance.put(num, localInstance = new ConnectionsManager(num));
+                 }
+             }
+         }
+@@ -675,18 +675,7 @@ public class ConnectionsManager extends BaseController {
+     }
+
+     public void init(int version, int layer, int apiId, String deviceModel, String systemVersion, String appVersion, String langCode, String systemLangCode, String configPath, String logPath, String regId, String cFingerprint, int timezoneOffset, long userId, boolean userPremium, boolean enablePushConnection) {
+-        final SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE);
+-        final ProxySettings proxySettings = ProxySettings.fromSharedPreferences(preferences);
+-        if (preferences.getBoolean("proxy_enabled", false) && proxySettings.isValid()) {
+-            if (proxySettings.getType() == ProxySettings.Type.WEB) {
+-                int localPort = WebProxyTransport.start(proxySettings.getAddress(), proxySettings.getSecret());
+-                native_setProxySettings(currentAccount, "127.0.0.1", localPort != 0 ? localPort : 9, "", "",
+-                        proxySettings.getSecret());
+-            } else {
+-                native_setProxySettings(currentAccount, proxySettings.getAddress(), proxySettings.getPort(),
+-                        proxySettings.getUser(), proxySettings.getPassword(), proxySettings.getSecret());
+-            }
+-        }
++        AccountRoute.initialize(currentAccount);
+         String installer = "";
+         try {
+             Context context = ApplicationLoader.applicationContext;
+@@ -883,6 +872,14 @@ public class ConnectionsManager extends BaseController {
+     public static void onConnectionStateChanged(final int state, final int currentAccount) {
+         AndroidUtilities.runOnUIThread(() -> {
+             getInstance(currentAccount).connectionState = state;
++            if (state == ConnectionStateConnectingToProxy && !SharedConfig.mg_useTor && AccountRoute.pinned(currentAccount)) {
++                AndroidUtilities.runOnUIThread(() -> {
++                    if ((currentAccount == UserConfig.selectedAccount || UserConfig.getInstance(currentAccount).hasLoginScreen())
++                            && !SharedConfig.mg_useTor && AccountRoute.pinned(currentAccount)
++                            && getInstance(currentAccount).getConnectionState() == ConnectionStateConnectingToProxy)
++                        org.telegram.ui.AccountProxyActivity.waiting();
++                }, 8000);
++            }
+             FeedReports.connectionChanged(currentAccount, state); // reads in flight at a drop (O7)
+             AccountInstance.getInstance(currentAccount).getNotificationCenter().postNotificationName(NotificationCenter.didUpdateConnectionState);
+         });
+@@ -989,7 +986,12 @@ public class ConnectionsManager extends BaseController {
+         });
+     }
+
+-    public static void onProxyError() {
++    public static void onProxyError(int account) {
++        if (AccountRoute.pinned(account) && !SharedConfig.mg_useTor) {
++            if (account == UserConfig.selectedAccount || UserConfig.getInstance(account).hasLoginScreen())
++                AndroidUtilities.runOnUIThread(org.telegram.ui.AccountProxyActivity::waiting);
++            return;
++        }
+         AndroidUtilities.runOnUIThread(() -> NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.needShowAlert, 3));
+     }
+
+@@ -1073,10 +1075,15 @@ public class ConnectionsManager extends BaseController {
+
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+             if (!UserConfig.isAccountSlotInUse(a)) continue;
+-            if (enabled && settings != null && settings.isValid()) {
+-                native_setProxySettings(a, address, port, username, password, secret);
+-            } else {
+-                native_setProxySettings(a, "", 1080, "", "", "");
++            synchronized (AccountRoute.class) {
++                if (AccountRoute.applyOverride(a)) continue;
++                if (enabled && settings != null && settings.isValid()) {
++                    native_setProxySettings(a, address, port, username, password, secret);
++                } else if (enabled) {
++                    native_setProxySettings(a, "127.0.0.1", 1, "", "", "");
++                } else {
++                    native_setProxySettings(a, "", 1080, "", "", "");
++                }
+             }
+             AccountInstance accountInstance = AccountInstance.getInstance(a);
+             if (accountInstance.getUserConfig().isClientActivated()) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/AccountProxyActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/AccountProxyActivity.java
+new file mode 100644
+index 0000000..7e72715
+--- /dev/null
++++ b/TMessagesProj/src/main/java/org/telegram/ui/AccountProxyActivity.java
+@@ -0,0 +1,205 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++package org.telegram.ui;
++
++import android.view.View;
++import android.widget.Toast;
++import java.util.ArrayList;
++import org.telegram.messenger.ApplicationLoader;
++import org.telegram.messenger.ImageLoader;
++import org.telegram.messenger.MediaController;
++import org.telegram.messenger.ProxyRotationController;
++import org.telegram.messenger.SharedConfig;
++import org.telegram.messenger.UserConfig;
++import org.telegram.tgnet.AccountRoute;
++import org.telegram.ui.Components.UItem;
++import org.telegram.ui.Components.UniversalAdapter;
++import org.telegram.ui.Components.UniversalFragment;
++import org.telegram.utils.proxy.ProxySettings;
++
++/** 选择页沿用来源账号。确认前不切换页面账号，不初始化目标账号的网络。 */
++public final class AccountProxyActivity extends UniversalFragment {
++    private static final int FOLLOW = -1, DIRECT = -2, ADD = -3;
++    private final int slot;
++    private final boolean adding;
++    private static final int ENVIRONMENT = -4, CONTINUE = -5;
++    private boolean opening;
++    private boolean expanded;
++    private String chosen = AccountRoute.FOLLOW;
++
++    public AccountProxyActivity(int target, boolean adding) {
++        slot = target;
++        this.adding = adding;
++    }
++
++    private static String text(String zh, String en) {
++        return IllgramFilters.chinese() ? zh : en;
++    }
++
++    static String title() {
++        return text("本账号代理", "Account proxy");
++    }
++
++    @Override
++    protected CharSequence getTitle() {
++        return adding ? text("添加账号", "Add account") : title();
++    }
++
++    private static String follow() {
++        return text("跟随当前设置", "Use global settings");
++    }
++
++    private static String direct() {
++        return text("不使用代理", "No proxy");
++    }
++
++    private static String address(ProxySettings p) {
++        return p.getAddress() + ":" + p.getPort();
++    }
++
++    static String label(int slot) {
++        if (SharedConfig.mg_useTor) return "Tor";
++        String key = AccountRoute.choice(slot);
++        if (AccountRoute.FOLLOW.equals(key)) return follow();
++        if (AccountRoute.DIRECT.equals(key)) return direct();
++        ProxySettings p = AccountRoute.lookup(key);
++        return p == null ? text("代理缺失，等待选择", "Proxy missing. Choose another") : address(p);
++    }
++
++    public static void waiting() {
++        Toast.makeText(ApplicationLoader.applicationContext,
++                text("正在等待本账号代理，不会自动直连", "Waiting for the account proxy. No direct fallback"),
++                Toast.LENGTH_LONG).show();
++    }
++
++    static boolean protect(Iterable<SharedConfig.ProxyInfo> list) {
++        for (SharedConfig.ProxyInfo info : list) {
++            if (!info.mgInternal && AccountRoute.inUse(info.settings)) {
++                Toast.makeText(ApplicationLoader.applicationContext,
++                        text("有账号正在使用此代理，请先在本账号代理中更换，再编辑或删除",
++                             "This proxy is in use. Switch the account proxy before editing or deleting"),
++                        Toast.LENGTH_LONG).show();
++                return true;
++            }
++        }
++        return false;
++    }
++
++    @Override
++    protected void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
++        SharedConfig.loadProxyList();
++        String key = adding ? chosen : AccountRoute.choice(slot);
++        if (adding) {
++            items.add(UItem.asCheck(ENVIRONMENT, text("登录环境设置", "Login environment")).setChecked(expanded));
++            String route;
++            if (SharedConfig.mg_useTor) route = text("当前所有账号使用 Tor", "All accounts use Tor");
++            else if (!expanded || AccountRoute.FOLLOW.equals(chosen)) {
++                route = AccountRoute.globalEnabled() ? text("本次登录跟随全局代理", "Login uses the global proxy")
++                        : text("本次登录将直连", "Login connects directly");
++            } else if (AccountRoute.DIRECT.equals(chosen)) route = direct();
++            else {
++                ProxySettings proxy = AccountRoute.lookup(chosen);
++                route = proxy == null ? text("代理缺失，请重新选择", "Choose another proxy") : address(proxy);
++            }
++            items.add(UItem.asShadow(route));
++            items.add(UItem.asButton(CONTINUE, text("继续登录", "Continue to login")).accent());
++            if (!expanded) return;
++            // 登录环境的第二项由手机信息工单接入，状态与代理互相独立。
++            items.add(UItem.asHeader(text("选择代理", "Choose proxy")));
++        }
++        if (SharedConfig.mg_useTor) {
++            items.add(UItem.asShadow(text("Tor 已接管全部账号，关闭后使用下方选择",
++                    "Tor controls all accounts. Your choice applies after Tor is turned off")));
++        }
++        items.add(UItem.asRadio(FOLLOW, follow()).setChecked(AccountRoute.FOLLOW.equals(key)));
++        items.add(UItem.asRadio(DIRECT, direct()).setChecked(AccountRoute.DIRECT.equals(key)));
++        items.add(UItem.asHeader(text("代理池", "Proxy pool")));
++        int row = 1;
++        for (SharedConfig.ProxyInfo info : SharedConfig.proxyList) {
++            if (info.mgInternal) continue;
++            ProxySettings p = info.settings;
++            boolean web = p.getType() == ProxySettings.Type.WEB;
++            boolean enabled = AccountRoute.usable(p);
++            String status = web ? text("共用端口，无法单独使用", "Shared port. Global only")
++                    : !enabled ? text("配置无效", "Invalid configuration")
++                    : info.checking ? text("检测中", "Checking")
++                    : info.available ? text("可用", "Available") + " · " + info.ping + " ms"
++                    : info.availableCheckTime == 0 ? text("尚未检测", "Not checked") : text("不可用", "Unavailable");
++            UItem item = UItem.asRadio(row++, web ? p.getAddress() : address(p), status)
++                    .setChecked(enabled && AccountRoute.id(p).equals(key)).setEnabled(enabled);
++            item.object = p;
++            items.add(item);
++        }
++        items.add(UItem.asButton(ADD, text("添加代理", "Add proxy")).accent());
++        items.add(UItem.asShadow(text("指定代理只用于本账号的 Telegram 连接，失败时等待，不自动直连。Tor 开启时接管所有账号。",
++                "A fixed proxy routes this account’s Telegram connections. Failures wait without direct fallback. Tor overrides all accounts.")));
++        items.add(UItem.asShadow(text("一对一通话仅支持 SOCKS5，其他类型可能直连。指定代理后，图片和文件的 HTTP 下载仅支持免认证 SOCKS5，其他类型会阻止这些下载。群通话、网页、外部下载、域名解析、网络探测与系统推送可能直连。",
++                "Private calls may connect directly unless using SOCKS5. HTTP image and file downloads require unauthenticated SOCKS5 and are blocked with other fixed proxies. Group calls, websites, external downloads, DNS, network checks and system push may connect directly.")));
++    }
++
++    @Override
++    protected void onClick(UItem item, View view, int position, float x, float y) {
++        if (opening) return;
++        if (adding && item.id == ENVIRONMENT) {
++            expanded = !expanded;
++            if (!expanded) chosen = AccountRoute.FOLLOW;
++            if (listView != null) listView.adapter.update(false);
++            return;
++        }
++        if (item.id == ADD) {
++            presentFragment(new ProxySettingsActivity().addToPoolOnly());
++            return;
++        }
++        String key;
++        if (adding && item.id == CONTINUE) key = expanded ? chosen : AccountRoute.FOLLOW;
++        else if (item.id == FOLLOW) key = AccountRoute.FOLLOW;
++        else if (item.id == DIRECT) key = AccountRoute.DIRECT;
++        else if (item.object instanceof ProxySettings && AccountRoute.usable((ProxySettings) item.object)) {
++            key = AccountRoute.id((ProxySettings) item.object);
++            if (AccountRoute.lookup(key) == null) {
++                waiting();
++                if (listView != null) listView.adapter.update(false);
++                return;
++            }
++        } else return;
++        if (adding && item.id != CONTINUE) {
++            chosen = key;
++            if (listView != null) listView.adapter.update(false);
++            return;
++        }
++        if (!AccountRoute.FOLLOW.equals(key) && !AccountRoute.DIRECT.equals(key) && AccountRoute.lookup(key) == null) {
++            waiting();
++            return;
++        }
++        UserConfig config = UserConfig.getInstance(slot);
++        if (adding && (config.isClientActivated() || config.hasLoginScreen())) {
++            Toast.makeText(getParentActivity(), text("账号位置已占用，请重新添加", "Slot in use. Start again"), Toast.LENGTH_LONG).show();
++            finishFragment();
++            return;
++        }
++        opening = true;
++        AccountRoute.select(slot, key, !config.isClientActivated());
++        if (adding) {
++            ImageLoader.getInstance().attachAccount(slot);
++            MediaController.getInstance().attachAccount(slot);
++            ProxyRotationController.attachAccount(slot);
++            it.belloworld.mercurygram.folders.MgFolderSync.attachAccount(slot);
++            if (!presentFragment(new LoginActivity(slot), true)) {
++                AccountRoute.cancel(slot);
++                opening = false;
++            }
++        } else {
++            finishFragment();
++        }
++    }
++
++    @Override
++    public void onResume() {
++        super.onResume();
++        if (listView != null) listView.adapter.update(false);
++    }
++
++    @Override
++    protected boolean onLongClick(UItem item, View view, int position, float x, float y) {
++        return false;
++    }
++}
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ActionBar/Theme.java b/TMessagesProj/src/main/java/org/telegram/ui/ActionBar/Theme.java
+index 00c4c66..44d011b 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ActionBar/Theme.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ActionBar/Theme.java
+@@ -1963,9 +1963,9 @@ public class Theme {
+
+     private static int loadingCurrentTheme;
+     private static int lastLoadingCurrentThemeTime;
+-    private static boolean[] loadingRemoteThemes = new boolean[UserConfig.MAX_ACCOUNT_COUNT];
+-    private static int[] lastLoadingThemesTime = new int[UserConfig.MAX_ACCOUNT_COUNT];
+-    private static long[] remoteThemesHash = new long[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<Boolean> loadingRemoteThemes = new org.telegram.messenger.AccountSlots<>(false);
++    private static final org.telegram.messenger.AccountSlots<Integer> lastLoadingThemesTime = new org.telegram.messenger.AccountSlots<>(0);
++    private static final org.telegram.messenger.AccountSlots<Long> remoteThemesHash = new org.telegram.messenger.AccountSlots<>(0L);
+
+     public static ArrayList<ThemeInfo> themes;
+     private static ArrayList<ThemeInfo> otherThemes;
+@@ -3850,8 +3850,8 @@ public class Theme {
+         int appRemoteThemesVersion = 1;
+         if (remoteVersion == appRemoteThemesVersion) {
+             for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+-                remoteThemesHash[a] = themeConfig.getLong("2remoteThemesHash" + (a != 0 ? a : ""), 0);
+-                lastLoadingThemesTime[a] = themeConfig.getInt("lastLoadingThemesTime" + (a != 0 ? a : ""), 0);
++                remoteThemesHash.put(a, themeConfig.getLong("2remoteThemesHash" + (a != 0 ? a : ""), 0));
++                lastLoadingThemesTime.put(a, themeConfig.getInt("lastLoadingThemesTime" + (a != 0 ? a : ""), 0));
+             }
+         }
+         themeConfig.edit().putInt("remote_version", appRemoteThemesVersion).apply();
+@@ -6192,8 +6192,8 @@ public class Theme {
+             editor.putString("themes2", array.toString());
+         }
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+-            editor.putLong("2remoteThemesHash" + (a != 0 ? a : ""), remoteThemesHash[a]);
+-            editor.putInt("lastLoadingThemesTime" + (a != 0 ? a : ""), lastLoadingThemesTime[a]);
++            editor.putLong("2remoteThemesHash" + (a != 0 ? a : ""), remoteThemesHash.get(a));
++            editor.putInt("lastLoadingThemesTime" + (a != 0 ? a : ""), lastLoadingThemesTime.get(a));
+         }
+
+         editor.putInt("lastLoadingCurrentThemeTime", lastLoadingCurrentThemeTime);
+@@ -6772,24 +6772,24 @@ public class Theme {
+     }
+
+     public static void loadRemoteThemes(final int currentAccount, boolean force) {
+-        if (loadingRemoteThemes[currentAccount] || !force && Math.abs(System.currentTimeMillis() / 1000 - lastLoadingThemesTime[currentAccount]) < 60 * 60 || !UserConfig.getInstance(currentAccount).isClientActivated()) {
++        if (loadingRemoteThemes.get(currentAccount) || !force && Math.abs(System.currentTimeMillis() / 1000 - lastLoadingThemesTime.get(currentAccount)) < 60 * 60 || !UserConfig.getInstance(currentAccount).isClientActivated()) {
+             return;
+         }
+-        loadingRemoteThemes[currentAccount] = true;
++        loadingRemoteThemes.put(currentAccount, true);
+         TL_account.getThemes req = new TL_account.getThemes();
+         req.format = "android";
+         if (!MediaDataController.getInstance(currentAccount).defaultEmojiThemes.isEmpty()) {
+-            req.hash = remoteThemesHash[currentAccount];
++            req.hash = remoteThemesHash.get(currentAccount);
+         }
+         if (BuildVars.LOGS_ENABLED) {
+             Log.i("theme", "loading remote themes, hash " + req.hash);
+         }
+         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+-            loadingRemoteThemes[currentAccount] = false;
++            loadingRemoteThemes.put(currentAccount, false);
+             if (response instanceof TL_account.TL_themes) {
+                 TL_account.TL_themes res = (TL_account.TL_themes) response;
+-                remoteThemesHash[currentAccount] = res.hash;
+-                lastLoadingThemesTime[currentAccount] = (int) (System.currentTimeMillis() / 1000);
++                remoteThemesHash.put(currentAccount, res.hash);
++                lastLoadingThemesTime.put(currentAccount, (int) (System.currentTimeMillis() / 1000));
+                 ArrayList<TLRPC.TL_theme> emojiPreviewThemes = new ArrayList<>();
+                 ArrayList<Object> oldServerThemes = new ArrayList<>();
+                 for (int a = 0, N = themes.size(); a < N; a++) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Business/BusinessChatbotController.java b/TMessagesProj/src/main/java/org/telegram/ui/Business/BusinessChatbotController.java
+index ef77c27..4907d73 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Business/BusinessChatbotController.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Business/BusinessChatbotController.java
+@@ -12,20 +12,14 @@ import java.util.ArrayList;
+
+ public class BusinessChatbotController {
+
+-    private static volatile BusinessChatbotController[] Instance = new BusinessChatbotController[UserConfig.MAX_ACCOUNT_COUNT];
+-    private static final Object[] lockObjects = new Object[UserConfig.MAX_ACCOUNT_COUNT];
+-    static {
+-        for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; i++) {
+-            lockObjects[i] = new Object();
+-        }
+-    }
++    private static final org.telegram.messenger.AccountSlots<BusinessChatbotController> Instance = new org.telegram.messenger.AccountSlots<>(null);
+     public static BusinessChatbotController getInstance(int num) {
+-        BusinessChatbotController localInstance = Instance[num];
++        BusinessChatbotController localInstance = Instance.get(num);
+         if (localInstance == null) {
+-            synchronized (lockObjects[num]) {
+-                localInstance = Instance[num];
++            synchronized (Instance.lock(num)) {
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new BusinessChatbotController(num);
++                    Instance.put(num, localInstance = new BusinessChatbotController(num));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Business/BusinessLinksController.java b/TMessagesProj/src/main/java/org/telegram/ui/Business/BusinessLinksController.java
+index 055fc9c..ee899e2 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Business/BusinessLinksController.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Business/BusinessLinksController.java
+@@ -24,22 +24,15 @@ import java.util.ArrayList;
+
+ public class BusinessLinksController {
+
+-    private static volatile BusinessLinksController[] Instance = new BusinessLinksController[UserConfig.MAX_ACCOUNT_COUNT];
+-    private static final Object[] lockObjects = new Object[UserConfig.MAX_ACCOUNT_COUNT];
+-
+-    static {
+-        for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; i++) {
+-            lockObjects[i] = new Object();
+-        }
+-    }
++    private static final org.telegram.messenger.AccountSlots<BusinessLinksController> Instance = new org.telegram.messenger.AccountSlots<>(null);
+
+     public static BusinessLinksController getInstance(int num) {
+-        BusinessLinksController localInstance = Instance[num];
++        BusinessLinksController localInstance = Instance.get(num);
+         if (localInstance == null) {
+-            synchronized (lockObjects[num]) {
+-                localInstance = Instance[num];
++            synchronized (Instance.lock(num)) {
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new BusinessLinksController(num);
++                    Instance.put(num, localInstance = new BusinessLinksController(num));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Business/QuickRepliesController.java b/TMessagesProj/src/main/java/org/telegram/ui/Business/QuickRepliesController.java
+index 0519527..1aafef4 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Business/QuickRepliesController.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Business/QuickRepliesController.java
+@@ -34,20 +34,14 @@ public class QuickRepliesController {
+         return GREETING.equalsIgnoreCase(name) || AWAY.equalsIgnoreCase(name);
+     }
+
+-    private static volatile QuickRepliesController[] Instance = new QuickRepliesController[UserConfig.MAX_ACCOUNT_COUNT];
+-    private static final Object[] lockObjects = new Object[UserConfig.MAX_ACCOUNT_COUNT];
+-    static {
+-        for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; i++) {
+-            lockObjects[i] = new Object();
+-        }
+-    }
++    private static final org.telegram.messenger.AccountSlots<QuickRepliesController> Instance = new org.telegram.messenger.AccountSlots<>(null);
+     public static QuickRepliesController getInstance(int num) {
+-        QuickRepliesController localInstance = Instance[num];
++        QuickRepliesController localInstance = Instance.get(num);
+         if (localInstance == null) {
+-            synchronized (lockObjects[num]) {
+-                localInstance = Instance[num];
++            synchronized (Instance.lock(num)) {
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new QuickRepliesController(num);
++                    Instance.put(num, localInstance = new QuickRepliesController(num));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Business/TimezonesController.java b/TMessagesProj/src/main/java/org/telegram/ui/Business/TimezonesController.java
+index a9af036..1f7767d 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Business/TimezonesController.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Business/TimezonesController.java
+@@ -22,20 +22,14 @@ import java.util.ArrayList;
+
+ public class TimezonesController {
+
+-    private static volatile TimezonesController[] Instance = new TimezonesController[UserConfig.MAX_ACCOUNT_COUNT];
+-    private static final Object[] lockObjects = new Object[UserConfig.MAX_ACCOUNT_COUNT];
+-    static {
+-        for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; i++) {
+-            lockObjects[i] = new Object();
+-        }
+-    }
++    private static final org.telegram.messenger.AccountSlots<TimezonesController> Instance = new org.telegram.messenger.AccountSlots<>(null);
+     public static TimezonesController getInstance(int num) {
+-        TimezonesController localInstance = Instance[num];
++        TimezonesController localInstance = Instance.get(num);
+         if (localInstance == null) {
+-            synchronized (lockObjects[num]) {
+-                localInstance = Instance[num];
++            synchronized (Instance.lock(num)) {
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new TimezonesController(num);
++                    Instance.put(num, localInstance = new TimezonesController(num));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/FragmentContextView.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/FragmentContextView.java
+index 39a4cf9..574566c 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/FragmentContextView.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/FragmentContextView.java
+@@ -1438,7 +1438,7 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
+         wasDraw = false;
+     }
+
+-    private final NotificationCenter.ObserversGroup[] observersGroup = new NotificationCenter.ObserversGroup[UserConfig.MAX_ACCOUNT_COUNT];
++    private final org.telegram.messenger.AccountSlots<NotificationCenter.ObserversGroup> observersGroup = new org.telegram.messenger.AccountSlots<>(null);
+     private NotificationCenter.ObserversGroup globalObserversGroup;
+
+     private void removeObservers() {
+@@ -1447,9 +1447,9 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
+             globalObserversGroup = null;
+         }
+         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+-            if (observersGroup[a] != null) {
+-                observersGroup[a].removeAllObservers();
+-                observersGroup[a] = null;
++            if (observersGroup.get(a) != null) {
++                observersGroup.get(a).removeAllObservers();
++                observersGroup.put(a, null);
+             }
+         }
+     }
+@@ -1468,7 +1468,7 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
+             checkLiveLocation(true);
+         } else {
+             for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+-                observersGroup[a] = NotificationCenter.getInstance(a)
++                observersGroup.put(a, NotificationCenter.getInstance(a)
+                     .createObserversGroup(this)
+                     .add(NotificationCenter.messagePlayingDidReset)
+                     .add(NotificationCenter.messagePlayingPlayStateChanged)
+@@ -1477,7 +1477,7 @@ public class FragmentContextView extends FrameLayout implements NotificationCent
+                     .add(NotificationCenter.groupCallTypingsUpdated)
+                     .add(NotificationCenter.historyImportProgressChanged)
+                     .add(NotificationCenter.liveStoryUpdated)
+-                    .add(NotificationCenter.messagePlayingProgressDidChanged);
++                    .add(NotificationCenter.messagePlayingProgressDidChanged));
+                 GroupCallMessagesController.getInstance(a).subscribeToCallMessages(0, this);
+             }
+
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/Paint/PersistColorPalette.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/Paint/PersistColorPalette.java
+index a65223b..25e2bf4 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/Paint/PersistColorPalette.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/Paint/PersistColorPalette.java
+@@ -49,7 +49,7 @@ public class PersistColorPalette {
+     public final static int COLORS_COUNT = MODIFIABLE_COLORS_COUNT + PRESET_COLORS_COUNT;
+
+     private final static int BRUSH_TEXT = -1;
+-    private static PersistColorPalette[] instances = new PersistColorPalette[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<PersistColorPalette> instances = new org.telegram.messenger.AccountSlots<>(null);
+
+     private final SharedPreferences mConfig;
+     private final List<Integer> colors = new ArrayList<>(COLORS_COUNT);
+@@ -78,10 +78,10 @@ public class PersistColorPalette {
+     }
+
+     public static PersistColorPalette getInstance(int currentAccount) {
+-        if (instances[currentAccount] == null) {
+-            instances[currentAccount] = new PersistColorPalette(currentAccount);
++        if (instances.get(currentAccount) == null) {
++            instances.put(currentAccount, new PersistColorPalette(currentAccount));
+         }
+-        return instances[currentAccount];
++        return instances.get(currentAccount);
+     }
+
+     public int getCurrentTextType() {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/Premium/LimitReachedBottomSheet.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/Premium/LimitReachedBottomSheet.java
+index 36c8cd6..673d149 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/Premium/LimitReachedBottomSheet.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/Premium/LimitReachedBottomSheet.java
+@@ -2473,18 +2473,9 @@ public class LimitReachedBottomSheet extends BottomSheetWithRecyclerListView imp
+             limitParams.descriptionStrPremium = LocaleController.formatString("LimitReachedFileSizePremium", R.string.LimitReachedFileSizePremium, "4 GB");
+             limitParams.descriptionStrLocked = LocaleController.formatString("LimitReachedFileSizeLocked", R.string.LimitReachedFileSizeLocked, "2 GB");
+         } else if (type == TYPE_ACCOUNTS) {
+-            limitParams.defaultLimit = UserConfig.getMaxAccountCount();
+-            limitParams.premiumLimit = limitParams.defaultLimit;
+             limitParams.icon = R.drawable.msg_limit_accounts;
+-            if (limitParams.defaultLimit == limitParams.premiumLimit) {
+-                limitParams.descriptionStr = LocaleController.formatString("LimitReachedAccountsPremium", R.string.LimitReachedAccountsPremium, limitParams.defaultLimit);
+-                limitParams.descriptionStrPremium = LocaleController.formatString("LimitReachedAccountsPremium", R.string.LimitReachedAccountsPremium, limitParams.premiumLimit);
+-                limitParams.descriptionStrLocked = LocaleController.formatString("LimitReachedAccountsPremium", R.string.LimitReachedAccountsPremium, limitParams.defaultLimit);
+-            } else {
+-                limitParams.descriptionStr = LocaleController.formatString("LimitReachedAccounts", R.string.LimitReachedAccounts, limitParams.defaultLimit, limitParams.premiumLimit);
+-                limitParams.descriptionStrPremium = LocaleController.formatString("LimitReachedAccountsPremium", R.string.LimitReachedAccountsPremium, limitParams.premiumLimit);
+-                limitParams.descriptionStrLocked = LocaleController.formatString("LimitReachedAccountsPremium", R.string.LimitReachedAccountsPremium, limitParams.defaultLimit);
+-            }
++            limitParams.descriptionStr = limitParams.descriptionStrPremium = limitParams.descriptionStrLocked =
++                    LocaleController.getString(R.string.AddAccount);
+         } else if (type == TYPE_ADD_MEMBERS_RESTRICTED) {
+             limitParams.defaultLimit = 0;
+             limitParams.premiumLimit = 0;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java
+index b66398f..0f704dd 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/DialogsActivity.java
+@@ -656,7 +656,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
+     private String addToGroupAlertString;
+     public boolean resetDelegate = true;
+
+-    public static boolean[] dialogsLoaded = new boolean[UserConfig.MAX_ACCOUNT_COUNT];
++    public static final org.telegram.messenger.AccountSlots<Boolean> dialogsLoaded = new org.telegram.messenger.AccountSlots<>(false);
+     private boolean searching;
+     private boolean searchWas;
+     private boolean onlySelect;
+@@ -2898,7 +2898,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
+
+     public static void loadDialogs(AccountInstance accountInstance) {
+         int currentAccount = accountInstance.getCurrentAccount();
+-        if (!dialogsLoaded[currentAccount]) {
++        if (!dialogsLoaded.get(currentAccount)) {
+             MessagesController messagesController = accountInstance.getMessagesController();
+             messagesController.loadGlobalNotificationsSettings();
+             messagesController.loadDialogs(0, 0, 100, true);
+@@ -2910,7 +2910,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
+             for (String emoji : messagesController.diceEmojies) {
+                 accountInstance.getMediaDataController().loadStickersByEmojiOrName(emoji, true, true);
+             }
+-            dialogsLoaded[currentAccount] = true;
++            dialogsLoaded.put(currentAccount, true);
+         }
+     }
+
+@@ -10863,7 +10863,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
+             }
+             updateStatus(UserConfig.getInstance(account).getCurrentUser(), true);
+         } else if (id == NotificationCenter.appDidLogout) {
+-            dialogsLoaded[currentAccount] = false;
++            dialogsLoaded.put(currentAccount, false);
+         } else if (id == NotificationCenter.encryptedChatUpdated) {
+             updateVisibleRows(0);
+         } else if (id == NotificationCenter.contactsDidLoad) {
+@@ -11087,7 +11087,7 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
+             updateStatus(UserConfig.getInstance(account).getCurrentUser(), true);
+             updateStoriesPosting();
+         } else if (id == NotificationCenter.onDatabaseReset) {
+-            dialogsLoaded[currentAccount] = false;
++            dialogsLoaded.put(currentAccount, false);
+             loadDialogs(getAccountInstance());
+             getMessagesController().loadPinnedDialogs(folderId, 0, null);
+         } else if (id == NotificationCenter.chatlistFolderUpdate) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+index 823bf0f..ebd4e99 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+@@ -433,10 +433,9 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
+                 }
+             }
+             if (fallback < 0) {
+-                // 全部槽位都已有隐藏账号时不能用任何一个启动登录页。
+-                super.onCreate(null);
+-                finish();
+-                return;
++                // 保留所有隐藏账号，使用从未分配过的新槽展示欢迎页。
++                fallback = UserConfig.MAX_ACCOUNT_COUNT;
++                UserConfig.includeSlot(fallback);
+             }
+             currentAccount = fallback;
+             UserConfig.selectedAccount = fallback;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java
+index cc9e2a6..e155cd8 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java
+@@ -123,6 +123,7 @@ import org.json.JSONException;
+ import org.json.JSONObject;
+ import org.telegram.PhoneFormat.PhoneFormat;
+ import org.telegram.messenger.AccountInstance;
++import org.telegram.tgnet.AccountRoute;
+ import org.telegram.messenger.AndroidUtilities;
+ import org.telegram.messenger.ApplicationLoader;
+ import org.telegram.messenger.AuthTokensHelper;
+@@ -539,6 +540,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+         clearLoginPrompt();
+         if (loginSlot != null) {
+             loginSlot.releaseLoginSlot();
++            if (!loginSlot.hasLoginScreen() && !loginSlot.isClientActivated()) AccountRoute.cancel(currentAccount);
+             loginSlot = null;
+         }
+         super.onFragmentDestroy();
+@@ -565,7 +567,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+         getNotificationCenter().addWeakObserver(this, NotificationCenter.didUpdateConnectionState);
+         getNotificationCenter().addWeakObserver(this, NotificationCenter.newSuggestionsAvailable);
+         if (!super.onFragmentCreate()) return false;
+-        if (activityMode == MODE_LOGIN && loginSlot == null && currentAccount >= UserConfig.MAX_ACCOUNT_DEFAULT_COUNT) {
++        if (activityMode == MODE_LOGIN && loginSlot == null) {
+             loginSlot = UserConfig.getInstance(currentAccount);
+             loginSlot.retainLoginSlot();
+         }
+@@ -809,7 +811,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+
+         proxyButtonView = new ImageView(context);
+         proxyButtonView.setImageDrawable(proxyDrawable = new ProxyDrawable(context));
+-        proxyButtonView.setOnClickListener(v -> presentFragment(new ProxyListActivity()));
++        proxyButtonView.setOnClickListener(v -> presentFragment(new AccountProxyActivity(currentAccount, false)));
+         proxyButtonView.setAlpha(0f);
+         proxyButtonView.setVisibility(View.GONE);
+         sizeNotifierFrameLayout.addView(proxyButtonView, LayoutHelper.createFrame(32, 32, Gravity.RIGHT | Gravity.TOP, 16, 16, 16, 16));
+@@ -966,6 +968,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+     @Override
+     public void onResume() {
+         super.onResume();
++        updateProxyButton(false, true);
+         if (newAccount) {
+             ConnectionsManager.getInstance(currentAccount).setAppPaused(false, false);
+         }
+@@ -1856,6 +1859,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+         UserConfig.getInstance(currentAccount).clearConfig();
+         MessagesController.getInstance(currentAccount).cleanup();
+         UserConfig.getInstance(currentAccount).syncContacts = syncContacts;
++        AccountRoute.signedIn(currentAccount);
+         UserConfig.getInstance(currentAccount).setCurrentUser(res.user);
+         UserConfig.getInstance(currentAccount).saveConfig(true);
+         MessagesStorage.getInstance(currentAccount).cleanup(true);
+@@ -9455,18 +9459,11 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+             return;
+         }
+         currentConnectionState = state;
+-        SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE);
+-        String proxyAddress = preferences.getString("proxy_ip", "");
+-        final boolean proxyEnabled = preferences.getBoolean("proxy_enabled", false) && !TextUtils.isEmpty(proxyAddress);
+-        final boolean connected = currentConnectionState == ConnectionsManager.ConnectionStateConnected || currentConnectionState == ConnectionsManager.ConnectionStateUpdating;
+-        final boolean connecting = currentConnectionState == ConnectionsManager.ConnectionStateConnecting || currentConnectionState == ConnectionsManager.ConnectionStateWaitingForNetwork || currentConnectionState == ConnectionsManager.ConnectionStateConnectingToProxy;
+-        if (proxyEnabled) {
+-            proxyDrawable.setConnected(true, connected, animated);
+-            showProxyButton(true, animated);
+-        } else if (getMessagesController().blockedCountry && !SharedConfig.proxyList.isEmpty() || connecting) {
+-            proxyDrawable.setConnected(true, connected, animated);
+-            showProxyButtonDelayed();
+-        } else {
+-            showProxyButton(false, animated);
+-        }
++        boolean enabled = SharedConfig.mg_useTor || AccountRoute.pinned(currentAccount)
++                || AccountRoute.follows(currentAccount) && SharedConfig.isProxyEnabled();
++        boolean connected = state == ConnectionsManager.ConnectionStateConnected || state == ConnectionsManager.ConnectionStateUpdating;
++        proxyButtonView.setContentDescription(AccountProxyActivity.title() + " · " + AccountProxyActivity.label(currentAccount));
++        if (android.os.Build.VERSION.SDK_INT >= 26) proxyButtonView.setTooltipText(proxyButtonView.getContentDescription());
++        proxyDrawable.setConnected(enabled, connected, animated);
++        showProxyButton(true, animated);
+     }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LogoutActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LogoutActivity.java
+index 8447e05..b10e47f 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LogoutActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LogoutActivity.java
+@@ -134,7 +134,7 @@ public class LogoutActivity extends BaseFragment {
+             if (position == addAccountRow) {
+                 int availableAccount = UserConfig.nextLoginAccount(true);
+                 if (availableAccount >= 0) {
+-                    presentFragment(new LoginActivity(availableAccount));
++                    presentFragment(new AccountProxyActivity(availableAccount, true));
+                 }
+             } else if (position == passcodeRow) {
+                 presentFragment(PasscodeActivity.determineOpenFragment());
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/MainTabsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/MainTabsActivity.java
+index 36008c4..a80510c 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/MainTabsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/MainTabsActivity.java
+@@ -688,7 +688,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
+             o.add(R.drawable.msg_addbot, getString(R.string.AddAccount), () -> {
+                 int availableAccount = UserConfig.nextLoginAccount(true);
+                 if (availableAccount >= 0) {
+-                    presentFragment(new LoginActivity(availableAccount));
++                    presentFragment(new AccountProxyActivity(availableAccount, true));
+                 }
+             });
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/NewsSettings.java b/TMessagesProj/src/main/java/org/telegram/ui/NewsSettings.java
+index ec9d146..c3bcce3 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/NewsSettings.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/NewsSettings.java
+@@ -40,14 +40,14 @@ public class NewsSettings {
+
+     private static final String CACHE_KEY = "news_settings_cache";
+     private static final String INTERESTS_KEY = "news_interests_cache";
+-    private static final NewsSettings[] instances = new NewsSettings[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<NewsSettings> instances = new org.telegram.messenger.AccountSlots<>(null);
+
+     private static NewsSettings get(int account) {
+-        if (instances[account] == null) {
+-            instances[account] = new NewsSettings();
+-            instances[account].read(account);
++        if (instances.get(account) == null) {
++            instances.put(account, new NewsSettings());
++            instances.get(account).read(account);
+         }
+-        return instances[account];
++        return instances.get(account);
+     }
+
+     // the defaults until a server answer is cached: translation is off
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/NewsTranslator.java b/TMessagesProj/src/main/java/org/telegram/ui/NewsTranslator.java
+index 299b407..3563dd2 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/NewsTranslator.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/NewsTranslator.java
+@@ -398,11 +398,11 @@ public class NewsTranslator {
+     /** The last translations, by post, edit and target language, kept in a file per account. */
+     private static class Cache {
+         private static final int MAX = 600;
+-        private static final Cache[] instances = new Cache[UserConfig.MAX_ACCOUNT_COUNT];
++        private static final org.telegram.messenger.AccountSlots<Cache> instances = new org.telegram.messenger.AccountSlots<>(null);
+
+         static Cache get(int account) {
+-            if (instances[account] == null) instances[account] = new Cache(account);
+-            return instances[account];
++            if (instances.get(account) == null) instances.put(account, new Cache(account));
++            return instances.get(account);
+         }
+
+         private final int account;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java
+index 079d788..6def5a3 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java
+@@ -15505,7 +15505,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
+                     new SearchResult(502, getString(R.string.AddAnotherAccount), 0, () -> {
+                         int freeAccount = UserConfig.nextLoginAccount(false);
+                         if (freeAccount >= 0) {
+-                            f.presentFragment(new LoginActivity(freeAccount));
++                            f.presentFragment(new AccountProxyActivity(freeAccount, true));
+                         }
+                     }).withLink("tg://settings/edit/add-account"),
+                     // TODO:
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ProxyListActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ProxyListActivity.java
+index 3364bcf..0f2da7b 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ProxyListActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ProxyListActivity.java
+@@ -539,6 +539,7 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
+             } else if (position == proxyAddRow) {
+                 presentFragment(new ProxySettingsActivity());
+             } else if (position == deleteAllRow) {
++                if (AccountProxyActivity.protect(proxyList)) return;
+                 AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+                 builder.setMessage(getString(R.string.DeleteAllProxiesConfirm));
+                 builder.setNegativeButton(getString(R.string.Cancel), null);
+@@ -608,6 +609,7 @@ public class ProxyListActivity extends BaseFragment implements NotificationCente
+                         }
+                         break;
+                     case MENU_DELETE:
++                        if (AccountProxyActivity.protect(selectedItems)) return;
+                         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+                         builder.setMessage(getString(selectedItems.size() > 1 ? R.string.DeleteProxyMultiConfirm : R.string.DeleteProxyConfirm));
+                         builder.setNegativeButton(getString(R.string.Cancel), null);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ProxySettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ProxySettingsActivity.java
+index 84ffe29..115376d 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ProxySettingsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ProxySettingsActivity.java
+@@ -171,6 +171,13 @@ public class ProxySettingsActivity extends BaseFragment {
+         }
+     }
+
++    private boolean poolOnly;
++
++    public ProxySettingsActivity addToPoolOnly() {
++        poolOnly = true;
++        return this;
++    }
++
+     public ProxySettingsActivity() {
+         super();
+         currentProxyInfo = new SharedConfig.ProxyInfo(ProxySettings.EMPTY);
+@@ -222,6 +229,7 @@ public class ProxySettingsActivity extends BaseFragment {
+                         return;
+                     }
+
++                    if (!addingNewProxy && AccountProxyActivity.protect(java.util.Collections.singletonList(currentProxyInfo))) return;
+                     currentProxyInfo.settings = ProxySettings.builder()
+                         .setType(currentType)
+                         .setAddress(inputFields[FIELD_IP].getText().toString())
+@@ -231,6 +239,12 @@ public class ProxySettingsActivity extends BaseFragment {
+                         .setSecret(currentType != ProxySettings.Type.SOCKS5 ? inputFields[FIELD_SECRET].getText().toString() : "")
+                         .build();
+
++                    if (poolOnly) {
++                        SharedConfig.addProxy(currentProxyInfo);
++                        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.proxySettingsChanged);
++                        finishFragment();
++                        return;
++                    }
+                     SharedPreferences preferences = MessagesController.getGlobalMainSettings();
+                     SharedPreferences.Editor editor = preferences.edit();
+                     boolean enabled;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrBackdrops.java b/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrBackdrops.java
+index d435832..9e09da9 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrBackdrops.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrBackdrops.java
+@@ -26,7 +26,7 @@ public final class QrBackdrops {
+
+     private static final String KEY = "qrBackdrops";
+
+-    private static final QrBackdrops[] instances = new QrBackdrops[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<QrBackdrops> instances = new org.telegram.messenger.AccountSlots<>(null);
+
+     private final int account;
+     private @Nullable TLRPC.TL_shareThemeBackdrops backdrops;
+@@ -34,10 +34,10 @@ public final class QrBackdrops {
+     private final ArrayList<Runnable> callbacks = new ArrayList<>();
+
+     public static QrBackdrops get(int account) {
+-        if (instances[account] == null) {
+-            instances[account] = new QrBackdrops(account);
++        if (instances.get(account) == null) {
++            instances.put(account, new QrBackdrops(account));
+         }
+-        return instances[account];
++        return instances.get(account);
+     }
+
+     private QrBackdrops(int account) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrShareServer.java b/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrShareServer.java
+index 60a32b9..5d422cd 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrShareServer.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/QrShare/QrShareServer.java
+@@ -523,13 +523,13 @@ final class QrShareServer implements NotificationCenter.NotificationCenterDelega
+     private static final long LOCAL_THEME_HOLD = 10_000;
+
+     @SuppressWarnings("unchecked")
+-    private static final android.util.LongSparseArray<LocalTheme>[] localThemes = new android.util.LongSparseArray[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<android.util.LongSparseArray<LocalTheme>> localThemes = new org.telegram.messenger.AccountSlots<>(null);
+
+     private static android.util.LongSparseArray<LocalTheme> localThemes(int account) {
+-        if (localThemes[account] == null) {
+-            localThemes[account] = new android.util.LongSparseArray<>();
++        if (localThemes.get(account) == null) {
++            localThemes.put(account, new android.util.LongSparseArray<>());
+         }
+-        return localThemes[account];
++        return localThemes.get(account);
+     }
+
+     private @Nullable TLRPC.ShareTheme loadedTheme;
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/SelectAnimatedEmojiDialog.java b/TMessagesProj/src/main/java/org/telegram/ui/SelectAnimatedEmojiDialog.java
+index 56c1395..ac67156 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/SelectAnimatedEmojiDialog.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/SelectAnimatedEmojiDialog.java
+@@ -3674,13 +3674,13 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
+         }
+     }
+
+-    private static boolean[] preloaded = new boolean[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<Boolean> preloaded = new org.telegram.messenger.AccountSlots<>(false);
+
+     public static void preload(int account) {
+-        if (preloaded[account] || MediaDataController.getInstance(account) == null) {
++        if (preloaded.get(account) || MediaDataController.getInstance(account) == null) {
+             return;
+         }
+-        preloaded[account] = true;
++        preloaded.put(account, true);
+         MediaDataController.getInstance(account).checkStickers(MediaDataController.TYPE_EMOJIPACKS);
+         MediaDataController.getInstance(account).fetchEmojiStatuses(0, true);
+         MediaDataController.getInstance(account).checkReactions();
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Stars/BotStarsController.java b/TMessagesProj/src/main/java/org/telegram/ui/Stars/BotStarsController.java
+index 1a2ee66..c52bbbb 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Stars/BotStarsController.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Stars/BotStarsController.java
+@@ -30,21 +30,15 @@ import java.util.HashMap;
+
+ public class BotStarsController {
+
+-    private static volatile BotStarsController[] Instance = new BotStarsController[UserConfig.MAX_ACCOUNT_COUNT];
+-    private static final Object[] lockObjects = new Object[UserConfig.MAX_ACCOUNT_COUNT];
+-    static {
+-        for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; i++) {
+-            lockObjects[i] = new Object();
+-        }
+-    }
++    private static final org.telegram.messenger.AccountSlots<BotStarsController> Instance = new org.telegram.messenger.AccountSlots<>(null);
+
+     public static BotStarsController getInstance(int num) {
+-        BotStarsController localInstance = Instance[num];
++        BotStarsController localInstance = Instance.get(num);
+         if (localInstance == null) {
+-            synchronized (lockObjects[num]) {
+-                localInstance = Instance[num];
++            synchronized (Instance.lock(num)) {
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new BotStarsController(num);
++                    Instance.put(num, localInstance = new BotStarsController(num));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Stars/StarsController.java b/TMessagesProj/src/main/java/org/telegram/ui/Stars/StarsController.java
+index 1f866a1..8a11ef6 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Stars/StarsController.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Stars/StarsController.java
+@@ -125,15 +125,7 @@ public class StarsController {
+     public static final int PERIOD_MINUTE = 60;
+     public static final int PERIOD_5MINUTES = 300;
+
+-    private static volatile StarsController[][] Instance = new StarsController[2][UserConfig.MAX_ACCOUNT_COUNT];
+-    private static final Object[][] lockObjects = new Object[2][UserConfig.MAX_ACCOUNT_COUNT];
+-    static {
+-        for (int a = 0; a < 2; ++a) {
+-            for (int i = 0; i < UserConfig.MAX_ACCOUNT_COUNT; i++) {
+-                lockObjects[a][i] = new Object();
+-            }
+-        }
+-    }
++    private static final org.telegram.messenger.AccountSlots<StarsController>[] Instance = new org.telegram.messenger.AccountSlots[] { new org.telegram.messenger.AccountSlots<>(null), new org.telegram.messenger.AccountSlots<>(null) };
+
+     public static StarsController getTonInstance(int num) {
+         return getInstance(num, true);
+@@ -148,12 +140,12 @@ public class StarsController {
+     }
+
+     public static StarsController getInstance(int num, boolean ton) {
+-        StarsController localInstance = Instance[ton ? 1 : 0][num];
++        StarsController localInstance = Instance[ton ? 1 : 0].get(num);
+         if (localInstance == null) {
+-            synchronized (lockObjects[ton ? 1 : 0][num]) {
+-                localInstance = Instance[ton ? 1 : 0][num];
++            synchronized (Instance[ton ? 1 : 0].lock(num)) {
++                localInstance = Instance[ton ? 1 : 0].get(num);
+                 if (localInstance == null) {
+-                    Instance[ton ? 1 : 0][num] = localInstance = new StarsController(num, ton);
++                    Instance[ton ? 1 : 0].put(num, localInstance = new StarsController(num, ton));
+                 }
+             }
+         }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Stories/UserListPoller.java b/TMessagesProj/src/main/java/org/telegram/ui/Stories/UserListPoller.java
+index 11d2eae..eee5700 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Stories/UserListPoller.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Stories/UserListPoller.java
+@@ -22,7 +22,7 @@ import java.util.ArrayList;
+
+ public class UserListPoller {
+
+-    private static UserListPoller[] istances = new UserListPoller[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<UserListPoller> istances = new org.telegram.messenger.AccountSlots<>(null);
+
+     final int currentAccount;
+
+@@ -31,10 +31,10 @@ public class UserListPoller {
+     }
+
+     public static UserListPoller getInstance(int account) {
+-        if (istances[account] == null) {
+-            istances[account] = new UserListPoller(account);
++        if (istances.get(account) == null) {
++            istances.put(account, new UserListPoller(account));
+         }
+-        return istances[account];
++        return istances.get(account);
+     }
+
+     LongSparseLongArray userPollLastTime = new LongSparseLongArray();
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/TON/GramEarningsWithdraw.java b/TMessagesProj/src/main/java/org/telegram/ui/TON/GramEarningsWithdraw.java
+index b22de0f..ecd03dc 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/TON/GramEarningsWithdraw.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/TON/GramEarningsWithdraw.java
+@@ -214,14 +214,14 @@ public class GramEarningsWithdraw {
+     }
+
+     /** A withdrawal under way, by account: a second "Done" on the password screen must not start another one. */
+-    private static final boolean[] withdrawing = new boolean[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<Boolean> withdrawing = new org.telegram.messenger.AccountSlots<>(false);
+
+     /** @param onWithdrawn instead of the history animation and the toast: a purchase waits for the Grams */
+     private static void withdraw(BaseFragment fragment, long amount, TLRPC.InputCheckPasswordSRP password, TwoStepVerificationActivity passwordFragment,
+                                  Utilities.Callback2<TLRPC.InputCheckPasswordSRP, TwoStepVerificationActivity> fallbackToFragment, Runnable onWithdrawn) {
+         final int currentAccount = fragment.getCurrentAccount();
+-        if (withdrawing[currentAccount]) return;
+-        withdrawing[currentAccount] = true;
++        if (withdrawing.get(currentAccount)) return;
++        withdrawing.put(currentAccount, true);
+         doWithdraw(fragment, amount, password, passwordFragment, fallbackToFragment, onWithdrawn);
+     }
+
+@@ -263,14 +263,14 @@ public class GramEarningsWithdraw {
+                             doWithdraw(fragment, amount, passwordFragment.getNewSrpPassword(), passwordFragment, fallbackToFragment, onWithdrawn);
+                         } else {
+                             // or the password screen keeps its progress forever
+-                            withdrawing[currentAccount] = false;
++                            withdrawing.put(currentAccount, false);
+                             passwordFragment.needHideProgress();
+                             BulletinFactory.showError(error2);
+                         }
+                     }), ConnectionsManager.RequestFlagWithoutLogin);
+                     return;
+                 }
+-                withdrawing[currentAccount] = false;
++                withdrawing.put(currentAccount, false);
+                 passwordFragment.needHideProgress();
+                 if (showTooFresh(tmpError, passwordFragment)) return;
+                 if ("PASSWORD_MISSING".equals(tmpError.text)) {
+@@ -294,7 +294,7 @@ public class GramEarningsWithdraw {
+             req.peer = MessagesController.getInstance(currentAccount).getInputPeer(UserConfig.getInstance(currentAccount).getClientUserId());
+             req.tmp_password = ((TL_account.tmpPassword) tmpResponse).tmp_password;
+             connections.sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+-                withdrawing[currentAccount] = false;
++                withdrawing.put(currentAccount, false);
+                 final boolean featureDisabled = error != null && ("API_WITHDRAWAL_FEATURE_DISABLED".equals(error.text) || "FEATURE_DISABLED".equals(error.text));
+                 if (featureDisabled && fallbackToFragment != null) {
+                     fallbackToFragment.run(password, passwordFragment);
+@@ -399,22 +399,22 @@ public class GramEarningsWithdraw {
+         }
+     }
+
+-    private static final Tracked[] tracked = new Tracked[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<Tracked> tracked = new org.telegram.messenger.AccountSlots<>(null);
+     @SuppressWarnings("unchecked")
+-    private static final java.util.HashSet<String>[] remembered = new java.util.HashSet[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<java.util.HashSet<String>> remembered = new org.telegram.messenger.AccountSlots<>(null);
+
+     private static void track(BaseFragment fragment, long amount) {
+         final int account = fragment.getCurrentAccount();
+-        final Tracked t = tracked[account] = new Tracked(account, amount, fragment);
++        final Tracked t = tracked.put(account, new Tracked(account, amount, fragment));
+         notifyHistory(account);
+         AndroidUtilities.runOnUIThread(() -> poll(t), 1000);
+     }
+
+     private static java.util.HashSet<String> remembered(int account) {
+-        if (remembered[account] == null) {
+-            remembered[account] = new java.util.HashSet<>(MessagesController.getMainSettings(account).getStringSet(PREF_WALLET_WITHDRAWS, java.util.Collections.emptySet()));
++        if (remembered.get(account) == null) {
++            remembered.put(account, new java.util.HashSet<>(MessagesController.getMainSettings(account).getStringSet(PREF_WALLET_WITHDRAWS, java.util.Collections.emptySet())));
+         }
+-        return remembered[account];
++        return remembered.get(account);
+     }
+
+     private static void remember(int account, String id) {
+@@ -438,9 +438,9 @@ public class GramEarningsWithdraw {
+
+     /** Polls the first page of the history until the server row of the withdrawal is confirmed. */
+     private static void poll(Tracked t) {
+-        if (tracked[t.account] != t || t.confirmed) return;
++        if (tracked.get(t.account) != t || t.confirmed) return;
+         if (t.expired()) {
+-            tracked[t.account] = null;
++            tracked.put(t.account, null);
+             notifyHistory(t.account);
+             return;
+         }
+@@ -450,7 +450,7 @@ public class GramEarningsWithdraw {
+         req.offset = "";
+         req.limit = 10;
+         ConnectionsManager.getInstance(t.account).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
+-            if (tracked[t.account] != t) return;
++            if (tracked.get(t.account) != t) return;
+             if (res instanceof TL_stars.StarsStatus) {
+                 final TL_stars.StarsStatus status = (TL_stars.StarsStatus) res;
+                 MessagesController.getInstance(t.account).putUsers(status.users, false);
+@@ -517,7 +517,7 @@ public class GramEarningsWithdraw {
+      */
+     public static void fillHistory(int account, int type, java.util.List<TL_stars.StarsTransaction> transactions,
+                                    java.util.ArrayList<org.telegram.ui.Components.UItem> items, TransactionCell.SmartWalletAddressFormatter formatter) {
+-        final Tracked t = tracked[account];
++        final Tracked t = tracked.get(account);
+         final String address = GramWallet.getInstance(account).getAddress();
+         formatter.clear();
+         formatter.add(address);
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/UserInfoActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/UserInfoActivity.java
+index 7e8cbda..1657903 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/UserInfoActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/UserInfoActivity.java
+@@ -406,6 +406,7 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
+             items.add(SettingsActivity.SettingCell.Factory.of(BUTTON_AI, IconBackgroundColors.PURPLE.top, IconBackgroundColors.PURPLE.bottom, R.drawable.premium_ai_editor, applyNewSpan(getString(R.string.EditProfileChatAutomation))));
+         }
+         items.add(UItem.asShadow(-3, getString(R.string.EditProfileChatAutomationInfo)));
++        items.add(UItem.asButton(-2703, AccountProxyActivity.title(), AccountProxyActivity.label(currentAccount)));
+         final boolean hasAddAccount = UserConfig.canAddAccount();
+         if (hasAddAccount) {
+             addAccountRow = items.size();
+@@ -418,14 +419,7 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
+             for (int i = 0; i < accountNumbers.size(); ++i) {
+                 items.add(SettingsActivity.AccountCell.Factory.of(i, accountNumbers.get(i)));
+             }
+-            if (!UserConfig.hasPremiumOnAccounts()) {
+-                final int moreAccounts = Math.max(0, UserConfig.getMaxAccountCount() - UserConfig.getActivatedAccountsCount());
+-                items.add(UItem.asShadow(
+-                    moreAccounts > 0 ? LocaleController.formatPluralStringComma("AddAccountInfo1", moreAccounts) : null
+-                ));
+-            } else {
+-                items.add(UItem.asShadow(null));
+-            }
++            items.add(UItem.asShadow(null));
+         }
+         logoutRow = items.size();
+         items.add(InfoCell.Factory.of(BUTTON_LOGOUT, R.drawable.msg_leave, getString(R.string.LogOut), null, 0).red());
+@@ -452,10 +446,12 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
+
+     @Override
+     protected void onClick(UItem item, View view, int position, float x, float y) {
+-        if (!item.instanceOf(SettingsActivity.AccountCell.Factory.class) && item.id == BUTTON_ADD_ACCOUNT) {
++        if (item.id == -2703) {
++            presentFragment(new AccountProxyActivity(currentAccount, false));
++        } else if (!item.instanceOf(SettingsActivity.AccountCell.Factory.class) && item.id == BUTTON_ADD_ACCOUNT) {
+             int availableAccount = UserConfig.nextLoginAccount(true);
+             if (availableAccount >= 0) {
+-                presentFragment(new LoginActivity(availableAccount));
++                presentFragment(new AccountProxyActivity(availableAccount, true));
+             }
+         } else if (item.instanceOf(SettingsActivity.AccountCell.Factory.class)) {
+             final int account = item.intValue;
+@@ -552,6 +548,7 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
+     @Override
+     public void onResume() {
+         super.onResume();
++        if (listView != null) listView.adapter.update(false);
+         channels.invalidate();
+         channels.subscribe(() -> {
+             if (listView != null) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Wallet/GramWallet.java b/TMessagesProj/src/main/java/org/telegram/ui/Wallet/GramWallet.java
+index 1ef4ced..cb89d48 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Wallet/GramWallet.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Wallet/GramWallet.java
+@@ -139,15 +139,15 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
+     private final HashMap<TL_wallet.walletTransaction, GramWalletPolling> polling = new HashMap<>();
+     private String pollingAddress;
+
+-    private static volatile GramWallet[] Instance = new GramWallet[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<GramWallet> Instance = new org.telegram.messenger.AccountSlots<>(null);
+
+     public static GramWallet getInstance(int num) {
+-        GramWallet localInstance = Instance[num];
++        GramWallet localInstance = Instance.get(num);
+         if (localInstance == null) {
+             synchronized (GramWallet.class) {
+-                localInstance = Instance[num];
++                localInstance = Instance.get(num);
+                 if (localInstance == null) {
+-                    Instance[num] = localInstance = new GramWallet(num);
++                    Instance.put(num, localInstance = new GramWallet(num));
+                 }
+             }
+         }
+@@ -609,7 +609,7 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
+     }
+
+     public static void cleanup(int currentAccount) {
+-        final GramWallet localInstance = Instance[currentAccount];
++        final GramWallet localInstance = Instance.get(currentAccount);
+         if (localInstance != null) {
+             localInstance.reset();
+         }
+@@ -635,8 +635,8 @@ public class GramWallet implements GramWalletStreaming.IGramWalletStreamingSubsc
+         AndroidUtilities.cancelRunOnUIThread(refreshStreamingHistory);
+         AndroidUtilities.cancelRunOnUIThread(refreshCollectibles);
+         synchronized (GramWallet.class) {
+-            if (Instance[currentAccount] == this) {
+-                Instance[currentAccount] = null;
++            if (Instance.get(currentAccount) == this) {
++                Instance.put(currentAccount, null);
+             }
+         }
+     }
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Wallet/GramWalletStaking.java b/TMessagesProj/src/main/java/org/telegram/ui/Wallet/GramWalletStaking.java
+index be3d469..2a1350c 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Wallet/GramWalletStaking.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Wallet/GramWalletStaking.java
+@@ -51,15 +51,15 @@ public class GramWalletStaking {
+     /** A change of the position smaller than this is the pool's accrual, not the operation being followed. */
+     private static final long POLL_CHANGE_MIN = 10_000_000L;
+
+-    private static final GramWalletStaking[] instances = new GramWalletStaking[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<GramWalletStaking> instances = new org.telegram.messenger.AccountSlots<>(null);
+
+     public static GramWalletStaking getInstance(int account) {
+-        GramWalletStaking instance = instances[account];
++        GramWalletStaking instance = instances.get(account);
+         if (instance == null) {
+             synchronized (GramWalletStaking.class) {
+-                instance = instances[account];
++                instance = instances.get(account);
+                 if (instance == null) {
+-                    instances[account] = instance = new GramWalletStaking(account);
++                    instances.put(account, instance = new GramWalletStaking(account));
+                 }
+             }
+         }
+@@ -143,7 +143,7 @@ public class GramWalletStaking {
+     }
+
+     public static void cleanup(int account) {
+-        final GramWalletStaking instance = instances[account];
++        final GramWalletStaking instance = instances.get(account);
+         if (instance != null) instance.reset();
+     }
+
+diff --git a/TMessagesProj/src/main/java/org/telegram/utils/twidget/WidgetMedia.java b/TMessagesProj/src/main/java/org/telegram/utils/twidget/WidgetMedia.java
+index 5022fab..65ec09c 100644
+--- a/TMessagesProj/src/main/java/org/telegram/utils/twidget/WidgetMedia.java
++++ b/TMessagesProj/src/main/java/org/telegram/utils/twidget/WidgetMedia.java
+@@ -1036,7 +1036,7 @@ public final class WidgetMedia {
+     }
+
+     /** Accounts whose server has no query types yet (production until the scheme is rolled out): the old form at once. */
+-    private static final boolean[] legacyQuery = new boolean[UserConfig.MAX_ACCOUNT_COUNT];
++    private static final org.telegram.messenger.AccountSlots<Boolean> legacyQuery = new org.telegram.messenger.AccountSlots<>(false);
+
+     /**
+      * messages.getBotWidgetQueryAnswer with `type`; a server that does not know the method yet gets a plain data query
+@@ -1045,7 +1045,7 @@ public final class WidgetMedia {
+      */
+     private static void sendQuery(Entry entry, TLRPC.WidgetQueryType type, byte[] data, int[] requestId, Utilities.Callback2<TLRPC.TL_messages_botWidgetQueryAnswer, TLRPC.TL_error> done) {
+         final boolean plain = type instanceof TLRPC.TL_widgetQueryTypeData && !((TLRPC.TL_widgetQueryTypeData) type).with_wallet;
+-        final boolean legacy = legacyQuery[entry.account];
++        final boolean legacy = legacyQuery.get(entry.account);
+         if (legacy && !plain) {
+             TLRPC.TL_error error = new TLRPC.TL_error();
+             error.code = 400;
+@@ -1069,7 +1069,7 @@ public final class WidgetMedia {
+         req.data = data;
+         requestId[0] = ConnectionsManager.getInstance(entry.account).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
+             if (!legacy && err != null && err.text != null && (err.text.startsWith("INPUT_METHOD_INVALID") || err.text.startsWith("INPUT_CONSTRUCTOR_INVALID"))) {
+-                legacyQuery[entry.account] = true;
++                legacyQuery.put(entry.account, true);
+                 sendQuery(entry, type, data, requestId, done);
+                 return;
+             }

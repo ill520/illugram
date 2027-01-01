@@ -1,0 +1,351 @@
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramSettingsActivity.java
+@@ -63,9 +63,9 @@ public class MercurygramSettingsActivity extends IllgramMenuActivity {
+         org.telegram.ui.IllgramTasks.show(this);
+         return true;
+     }
+
+-    private final SettingsHub hub = new SettingsHub(this::read);
++    private final SettingsHub hub = new SettingsHub(this::read, SettingsActivity.SettingCell.Factory::matchesSection);
+     private UniversalRecyclerView listView;
+     private String query = "";
+
+     public MercurygramSettingsActivity(SettingsActivity source) {
+@@ -90,12 +90,13 @@ public class MercurygramSettingsActivity extends IllgramMenuActivity {
+         simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
+         simpleActionBar.setTitle(SettingsRegistry.pageTitle(chinese()));
+         simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+             @Override public void onItemClick(int id) {
+-                if (id == -1) finishFragment();
++                if (id == -1 && !closeLayer(true)) finishFragment();
+             }
+         });
+         query = "";
++        restoreLayout(context);
+         ActionBarMenuItem search = simpleActionBar.createMenu().addItem(0, R.drawable.outline_header_search)
+                 .setIsSearchField(true).setActionBarMenuItemSearchListener(new ActionBarMenuItem.ActionBarMenuItemSearchListener() {
+                     @Override public void onSearchCollapse() { search(""); }
+                     @Override public void onTextChanged(EditText edit) { search(edit.getText().toString()); }
+@@ -109,35 +110,110 @@ public class MercurygramSettingsActivity extends IllgramMenuActivity {
+         listView.adapter.setApplyBackground(false);
+         listView.setSections();
+         listView.setSectionsDrawBackground(true);
+         listView.setClipToPadding(false);
++        // 有未看过的说明或选择卡时先停在最上方，其余时候回到上次位置。
++        if (noticeRows > 0) listView.layoutManager.scrollToPositionWithOffset(0, 0);
++        else scrollToSavedRow();
+         content.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+         return fragmentView = content;
+     }
+
+     @Override public boolean onBackPressed(boolean invoked) {
++        return !closeLayer(invoked) && super.onBackPressed(invoked);
++    }
++
++    private boolean closeLayer(boolean invoked) {
+         if (simpleActionBar != null && simpleActionBar.isSearchFieldVisible()) {
+             if (invoked) simpleActionBar.closeSearchField();
+-            return false;
++            return true;
+         }
+-        return super.onBackPressed(invoked);
++        SettingsHub.Section open = hub.currentSection();
++        if (open == null) return false;
++        if (invoked) toggleSection(open);
++        return true;
++    }
++
++    // 只记本机折叠状态和首行序号，序号不算顶部卡片。搜索词、账号身份和聊天内容都不落盘。
++    private int topRow;
++
++    private void restoreLayout(Context context) {
++        android.content.SharedPreferences prefs = context.getSharedPreferences("illgram-settings-layout", Context.MODE_PRIVATE);
++        hub.restore(prefs.getString("section", ""));
++        topRow = prefs.getInt("top", 0);
++    }
++
++    private void saveLayout() {
++        if (listView == null) return;
++        SettingsHub.Section section = hub.currentSection();
++        listView.getContext().getSharedPreferences("illgram-settings-layout", Context.MODE_PRIVATE)
++                .edit().putString("section", section == null ? "" : section.name()).putInt("top", topRow).apply();
++    }
++
++    private void rememberTop() {
++        if (listView == null || !query.trim().isEmpty()) return;
++        int first = listView.layoutManager.findFirstVisibleItemPosition();
++        if (first >= 0) topRow = Math.max(0, first - noticeRows);
++    }
++
++    private void scrollToSavedRow() {
++        int last = Math.max(0, listView.adapter.getItemCount() - 2);
++        listView.layoutManager.scrollToPositionWithOffset(Math.min(last, noticeRows + Math.max(0, topRow)), 0);
+     }
+
+     private void search(String text) {
+         if (query.equals(text)) return;
++        rememberTop();
+         query = text;
+         if (listView == null) return;
+         listView.adapter.update(false);
+-        listView.layoutManager.scrollToPositionWithOffset(0, 0);
++        if (query.trim().isEmpty()) scrollToSavedRow();
++        else listView.layoutManager.scrollToPositionWithOffset(0, 0);
++    }
++
++    private int expandedPosition;
++    private int dailyPosition;
++    private int noticeRows;
++
++    private void toggleSection(SettingsHub.Section section) {
++        if (!query.trim().isEmpty() || listView == null) return;
++        int previous = (section == SettingsHub.Section.TODAY ? dailyPosition : expandedPosition) - noticeRows;
++        hub.toggle(section);
++        listView.adapter.update(false);
++        boolean expanded = hub.expanded(section);
++        topRow = !expanded ? previous
++                : (section == SettingsHub.Section.TODAY ? dailyPosition : expandedPosition) - noticeRows;
++        scrollToSavedRow();
++        saveLayout();
++        boolean zh = chinese();
++        listView.announceForAccessibility(SettingsActivity.SettingCell.Factory.sectionTitle(section, zh) + ", "
++                + SettingsActivity.SettingCell.Factory.headingState(expanded, zh));
+     }
+
+     private void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
+         boolean zh = chinese();
+-        if (query.isEmpty() && ApplicationLoader.applicationContext instanceof PrivateCopies)
+-            org.telegram.ui.RecallNotice.add(items, this, this::refreshList);
+-        for (SettingsHub.Row row : hub.rows(query)) {
++        boolean searching = !query.trim().isEmpty();
++        java.util.List<SettingsHub.Row> rows = hub.rows(query);
++        if (!searching) {
++            expandedPosition = dailyPosition = 0;
++            // 说明或选择卡始终在全部分类之前，不随分类收起。搜索时不添加，也就不会记为看过。
++            if (ApplicationLoader.applicationContext instanceof PrivateCopies)
++                org.telegram.ui.RecallNotice.add(items, this, this::refreshList);
++            noticeRows = items.size();
++            rows = hub.layout(rows);
++        }
++        for (SettingsHub.Row row : rows) {
++            if (row.heading != null) {
++                boolean open = hub.expanded(row.heading);
++                if (open) {
++                    if (row.heading == SettingsHub.Section.TODAY) dailyPosition = items.size();
++                    else expandedPosition = items.size();
++                }
++                items.add(SettingsActivity.SettingCell.Factory.heading(row.heading, zh, open));
++                continue;
++            }
+             SettingsRegistry entry = row.item;
+-            if (row.firstInGroup) {
++            if (searching && row.firstInGroup) {
+                 if (!items.isEmpty()) items.add(UItem.asShadow(null));
+                 items.add(UItem.asHeader(entry.group.title(zh)));
+             }
+             UItem item = SettingsActivity.SettingCell.Factory.illgram(entry, zh, row.state);
+@@ -246,9 +322,14 @@ public class MercurygramSettingsActivity extends IllgramMenuActivity {
+         return distributor != null ? MgEmbeddedFcmDistributor.label(distributor) : LocaleController.getString(R.string.NotSet);
+     }
+
+     private void onClick(UItem item, View view, int position, float x, float y) {
+-        if (!(item.object instanceof SettingsRegistry) || !sameOwner(getParentActivity()) || getVisibleDialog() != null) return;
++        if (!sameOwner(getParentActivity()) || getVisibleDialog() != null) return;
++        if (item.object instanceof SettingsHub.Section) {
++            toggleSection((SettingsHub.Section) item.object);
++            return;
++        }
++        if (!(item.object instanceof SettingsRegistry)) return;
+         SettingsRegistry entry = (SettingsRegistry) item.object;
+         if (read(entry) == null) return;
+         if (entry.featureKey != null) {
+             IllgramFeatureSettings.open(this, entry, chinese(), this::refreshList, this::featureOwner);
+@@ -487,8 +568,10 @@ public class MercurygramSettingsActivity extends IllgramMenuActivity {
+         refreshList();
+     }
+
+     @Override public void onPause() {
++        rememberTop();
++        saveLayout();
+         PrivateRecalls.detach(recallListener);
+         super.onPause();
+     }
+
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+@@ -802,9 +802,9 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
+
+         // illgram 设置与其他设置共用首页首组及平板右侧导航。
+         boolean zh = MercurygramSettingsActivity.chinese();
+         items.add(SettingCell.Factory.of(100, 0xFF8F77FF, 0xFF6E5BD9, R.drawable.outline_profile_settings,
+-                SettingsRegistry.pageTitle(zh), zh ? "聊天、消息与防撤回、下载与媒体" : "Chats, recalls, downloads and media"));
++                SettingsRegistry.pageTitle(zh), zh ? "防撤回、聊天与待办、输入与发送" : "Recalls, tasks and typing"));
+         items.add(SettingCell.Factory.of(1, IconBackgroundColors.BLUE.top, IconBackgroundColors.BLUE.bottom, R.drawable.settings_account, getString(R.string.SettingsAccount), getString(R.string.SettingsAccountInfo)));
+         items.add(SettingCell.Factory.of(2, IconBackgroundColors.ORANGE.top, IconBackgroundColors.ORANGE.bottom, R.drawable.settings_chat, getString(R.string.SettingsChat), getString(R.string.SettingsChatInfo)));
+         items.add(SettingCell.Factory.of(3, IconBackgroundColors.GREEN.top, IconBackgroundColors.GREEN.bottom, R.drawable.settings_privacy, getString(R.string.SettingsPrivacySecurity), getString(R.string.SettingsPrivacySecurityInfo)));
+         items.add(SettingCell.Factory.of(5, IconBackgroundColors.RED.top, IconBackgroundColors.RED.bottom, R.drawable.settings_sounds, getString(R.string.SettingsNotifications), getString(R.string.SettingsNotificationsInfo)));
+@@ -1346,12 +1346,17 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
+         }
+
+         private org.telegram.ui.Components.Switch settingSwitch;
+         private SettingsRegistry boundSetting;
++        private boolean heading;
++        private String headingLabel;
+
+         private void bindIllgram(UItem item) {
+             SettingsRegistry entry = item.object instanceof SettingsRegistry ? (SettingsRegistry) item.object : null;
+-            boolean toggle = entry != null && entry.defaultOn != null;
++            boolean wasHeading = heading;
++            heading = item.object instanceof SettingsHub.Section;
++            headingLabel = heading ? item.textValue.toString() : null;
++            boolean toggle = entry != null && entry.defaultOn != null && !SettingsHub.opensPicker(entry);
+             if (toggle && settingSwitch == null) {
+                 settingSwitch = new org.telegram.ui.Components.Switch(getContext(), resourcesProvider);
+                 settingSwitch.setColors(Theme.key_switchTrack, Theme.key_switchTrackChecked,
+                         Theme.key_windowBackgroundWhite, Theme.key_windowBackgroundWhite);
+@@ -1364,16 +1369,27 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
+             if (settingSwitch != null) {
+                 settingSwitch.setVisibility(toggle ? VISIBLE : GONE);
+                 if (toggle) settingSwitch.setChecked(item.checked, entry == boundSetting);
+             }
+-            if (entry != null || boundSetting != null) {
++            if (entry != null || boundSetting != null || heading || wasHeading) {
++                boolean enhanced = entry != null || heading;
++                int unit = enhanced ? TypedValue.COMPLEX_UNIT_SP : TypedValue.COMPLEX_UNIT_DIP;
++                titleView.setTextSize(unit, 16);
++                subtitleView.setTextSize(unit, 13);
++                valueView.setTextSize(unit, 16);
+                 boolean version = entry == SettingsRegistry.VERSION;
++                valueView.setMaxWidth(enhanced ? dp(version ? 120 : 94) : Integer.MAX_VALUE);
+                 boolean singleLine = entry != null && !version;
+-                valueView.setMaxWidth(entry == null ? Integer.MAX_VALUE : dp(version ? 120 : 94));
++                if (singleLine && !TextUtils.isEmpty(item.textValue)
++                        && valueView.getPaint().measureText(item.textValue.toString()) >= dp(94)) singleLine = false;
+                 valueView.setSingleLine(singleLine);
+                 valueView.setEllipsize(singleLine ? TextUtils.TruncateAt.END : null);
+-                setContentDescription(entry == null ? null : item.text + ", " + item.subtext
++                setContentDescription(!enhanced ? null : item.text + ", " + item.subtext
+                         + (TextUtils.isEmpty(item.textValue) ? "" : ", " + item.textValue));
++                // 复用行时右侧开关或状态会改变可用宽度。按新宽度重算换行和行高。
++                titleView.requestLayout();
++                subtitleView.requestLayout();
++                valueView.requestLayout();
+             }
+             boundSetting = entry;
+         }
+
+@@ -1415,9 +1431,19 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
+
+         @Override
+         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+             // 常规双行仍为 60dp。仅扩展行在译文换行时自适应，避免截断。
+-            if (boundSetting != null && twoLines) {
++            if ((boundSetting != null || heading) && twoLines) {
++                if (heading) {
++                    // 给图标、左右边距和标题留出位置。旁白始终使用完整状态。
++                    int room = MeasureSpec.getSize(widthMeasureSpec) - dp(104);
++                    float title = titleView.getPaint().measureText(titleView.getText().toString());
++                    float label = valueView.getPaint().measureText(headingLabel);
++                    float reserve = Math.max(dp(150), Math.min(dp(200), title));
++                    String display = label + dp(3) <= Math.min(dp(94), room - reserve)
++                            ? headingLabel : headingLabel.substring(headingLabel.length() - 1);
++                    if (!TextUtils.equals(display, valueView.getText())) valueView.setText(display);
++                }
+                 // 分组底色按首个可见行的宽度绘制。与原生行等宽，避免滚动时右侧漏刷。
+                 if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.AT_MOST) {
+                     widthMeasureSpec = MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.EXACTLY);
+                 }
+@@ -1501,8 +1527,75 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
+                 );
+                 ((SettingCell) view).bindIllgram(item);
+             }
+
++            public static String sectionTitle(SettingsHub.Section section, boolean zh) {
++                switch (section) {
++                    case CHATS: return zh ? "聊天与待办" : "Chats and tasks";
++                    case INPUT: return zh ? "输入与发送" : "Typing and sending";
++                    case MESSAGES: return zh ? "消息与手势" : "Messages and gestures";
++                    case MEDIA: return zh ? "媒体与下载" : "Media and downloads";
++                    case APPEARANCE: return zh ? "外观" : "Appearance";
++                    case PRIVACY: return zh ? "隐私与链接" : "Privacy and links";
++                    case ACCOUNTS: return zh ? "账号与通知" : "Accounts and notifications";
++                    case DATA: return zh ? "数据与备份" : "Data and backup";
++                    case TODAY: return zh ? "今天与待办" : "Today and tasks";
++                    default: throw new IllegalArgumentException(section.name());
++                }
++            }
++
++            private static String rowTitle(SettingsRegistry entry, boolean zh) {
++                if (entry == SettingsRegistry.HIDE_ALL_TAB) return zh ? "隐藏「全部聊天」标签" : "Hide the All Chats tab";
++                return entry.title(zh);
++            }
++
++            public static boolean matchesSection(SettingsRegistry entry, String text) {
++                SettingsHub.Section section = SettingsHub.Section.of(entry);
++                if (section == null) return false;
++                if (entry == SettingsRegistry.HIDE_ALL_TAB &&
++                        (rowTitle(entry, true).equals(text) || rowTitle(entry, false).equalsIgnoreCase(text))) return true;
++                if ((entry == SettingsRegistry.REPORT || entry == SettingsRegistry.TODO) &&
++                        (sectionTitle(SettingsHub.Section.TODAY, true).equals(text)
++                        || sectionTitle(SettingsHub.Section.TODAY, false).equalsIgnoreCase(text))) return true;
++                return sectionTitle(section, true).equals(text) || sectionTitle(section, false).equalsIgnoreCase(text);
++            }
++
++            public static String headingState(boolean expanded, boolean zh) {
++                return expanded ? (zh ? "已展开" : "Expanded") : (zh ? "已收起" : "Collapsed");
++            }
++
++            public static UItem heading(SettingsHub.Section section, boolean zh, boolean expanded) {
++                IconBackgroundColors color;
++                int icon;
++                String summary;
++                switch (section) {
++                    case CHATS: color = IconBackgroundColors.ORANGE; icon = R.drawable.settings_chat;
++                        summary = zh ? "搜索聊天、今天与待办、文件夹" : "Search chats, Today, tasks and folders"; break;
++                    case INPUT: color = IconBackgroundColors.GREEN; icon = R.drawable.outline_profile_edit_24;
++                        summary = zh ? "收件人、字数、草稿和发送确认" : "Recipient, counter, drafts and confirmations"; break;
++                    case MESSAGES: color = IconBackgroundColors.BLUE; icon = R.drawable.outline_profile_message_24;
++                        summary = zh ? "长按菜单、双击、翻译和折叠" : "Message menu, double tap, translation and folding"; break;
++                    case MEDIA: color = IconBackgroundColors.BLUE_DEEP; icon = R.drawable.settings_data;
++                        summary = zh ? "照片、视频、语音和上传" : "Photos, videos, voice and uploads"; break;
++                    case APPEARANCE: color = IconBackgroundColors.PURPLE; icon = R.drawable.settings_features;
++                        summary = zh ? "聊天列表、字体、表情和贴纸" : "Chat list, fonts, emoji and stickers"; break;
++                    case PRIVACY: color = IconBackgroundColors.GREEN; icon = R.drawable.settings_privacy;
++                        summary = zh ? "授权、预览、密聊和链接确认" : "Access, previews, secret chats and links"; break;
++                    case ACCOUNTS: color = IconBackgroundColors.RED; icon = R.drawable.settings_sounds;
++                        summary = zh ? "多账号、后台提醒和推送" : "Multiple accounts, alerts and push service"; break;
++                    case DATA: color = IconBackgroundColors.CYAN; icon = R.drawable.outline_saved_24;
++                        summary = zh ? "本地文件、保险箱和设置迁移" : "Local files, vault and settings transfer"; break;
++                    case TODAY: color = IconBackgroundColors.BLUE; icon = R.drawable.outline_message_time_24;
++                        summary = zh ? "查看今日事项或设置到期提醒" : "Review today or schedule reminders"; break;
++                    default: throw new IllegalArgumentException(section.name());
++                }
++                UItem item = of(1000 + section.ordinal(), color.top, color.bottom, icon,
++                        sectionTitle(section, zh), summary, headingState(expanded, zh) + (expanded ? " ↑" : " ↓"));
++                item.object = section;
++                item.checked = expanded;
++                return item;
++            }
++
+             public static UItem illgram(SettingsRegistry entry, boolean zh, SettingsHub.State state) {
+                 IconBackgroundColors color;
+                 int icon;
+                 switch (entry.group) {
+@@ -1549,10 +1642,14 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
+                         icon = R.drawable.outline_header_lock_24; break;
+                     case PERMISSIONS: icon = R.drawable.outline_shield_plain_24; break;
+                     case HIDE_PREVIEWS: icon = R.drawable.outline_profile_message_24; break;
+                 }
++                CharSequence value = state.value;
++                if (SettingsHub.opensPicker(entry)) {
++                    value = Boolean.TRUE.equals(state.checked) ? (zh ? "已开启 ›" : "On ›") : (zh ? "已关闭 ›" : "Off ›");
++                }
+                 UItem item = of(1 + entry.ordinal(), color.top, color.bottom, icon,
+-                        entry.title(zh), entry.summary(zh), state.value);
++                        rowTitle(entry, zh), entry.summary(zh), value);
+                 item.object = entry;
+                 item.checked = Boolean.TRUE.equals(state.checked);
+                 item.enabled = entry != SettingsRegistry.VERSION;
+                 return item;

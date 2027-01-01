@@ -1,0 +1,655 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java
+index 27a1517..17228c3 100644
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LoginActivity.java
+@@ -338,6 +338,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+ 
+     private Dialog permissionsDialog;
+     private Dialog permissionsShowDialog;
++    private Dialog acceptedPermissionDialog;
+     private ArrayList<String> permissionsItems = new ArrayList<>();
+     private ArrayList<String> permissionsShowItems = new ArrayList<>();
+     private boolean checkPermissions = true;
+@@ -997,14 +998,25 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+ 
+     @Override
+     public void onRequestPermissionsResultFragment(int requestCode, String[] permissions, int[] grantResults) {
+-        if (permissions.length == 0 || grantResults.length == 0) return;
++        if (permissions.length == 0 || grantResults.length == 0) {
++            if (requestCode == 6) onPhonePermissionInterrupted();
++            return;
++        }
+ 
+         boolean granted = grantResults[0] == PackageManager.PERMISSION_GRANTED;
+         if (requestCode == 6) {
+-            checkPermissions = false;
+             if (currentViewNum == VIEW_PHONE_INPUT) {
+-                ((PhoneView)views[currentViewNum]).confirmedNumber = true;
+-                views[currentViewNum].onNextPressed(null);
++                PhoneView phone = (PhoneView) views[currentViewNum];
++                if (phone.permissionRevision < 0) return;
++                checkPermissions = false;
++                boolean changed = phone.permissionRevision != phone.editRevision;
++                phone.permissionRevision = -1;
++                phone.confirmedNumber = !changed;
++                if (changed) {
++                    showSignInAlert(getString(R.string.IllgramSignInChanged));
++                    return;
++                }
++                phone.onNextPressed(null);
+             }
+         } else if (requestCode == BasePermissionsActivity.REQUEST_CODE_CALLS) {
+             checkShowPermissions = false;
+@@ -1101,18 +1113,26 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+     @Override
+     protected void onDialogDismiss(Dialog dialog) {
+         if (Build.VERSION.SDK_INT >= 23) {
+-            if (dialog == permissionsDialog && !permissionsItems.isEmpty() && getParentActivity() != null) {
+-                try {
+-                    getParentActivity().requestPermissions(permissionsItems.toArray(new String[0]), 6);
+-                } catch (Exception ignore) {
+-
++            boolean accepted = dialog == acceptedPermissionDialog;
++            if (accepted) acceptedPermissionDialog = null;
++            if (dialog == permissionsDialog) {
++                permissionsDialog = null;
++                if (currentViewNum != VIEW_PHONE_INPUT || !(views[currentViewNum] instanceof PhoneView)
++                        || ((PhoneView) views[currentViewNum]).permissionRevision < 0) return;
++                if (accepted && !permissionsItems.isEmpty() && getParentActivity() != null) {
++                    requestPhonePermissions();
++                } else {
++                    onPhonePermissionInterrupted();
+                 }
+-            } else if (dialog == permissionsShowDialog && !permissionsShowItems.isEmpty() && getParentActivity() != null) {
++            } else if (dialog == permissionsShowDialog) {
++                permissionsShowDialog = null;
++                checkShowPermissions = false;
+                 AndroidUtilities.runOnUIThread(() -> needRequestPermissions = false, 200);
++                if (!accepted || currentViewNum != VIEW_PHONE_INPUT || permissionsShowItems.isEmpty() || getParentActivity() == null) return;
+                 try {
+-                    getParentActivity().requestPermissions(permissionsShowItems.toArray(new String[0]), 7);
+-                } catch (Exception ignore) {
+-
++                    getParentActivity().requestPermissions(permissionsShowItems.toArray(new String[0]), BasePermissionsActivity.REQUEST_CODE_CALLS);
++                } catch (RuntimeException ignored) {
++                    needRequestPermissions = false;
+                 }
+             }
+         }
+@@ -1188,14 +1208,40 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+         }
+     }
+ 
++    private void requestPhonePermissions() {
++        try {
++            getParentActivity().requestPermissions(permissionsItems.toArray(new String[0]), 6);
++        } catch (RuntimeException ignored) {
++            onPhonePermissionInterrupted();
++        }
++    }
++
++    private void onPhonePermissionInterrupted() {
++        if (currentViewNum != VIEW_PHONE_INPUT || !(views[currentViewNum] instanceof PhoneView)) return;
++        PhoneView phone = (PhoneView) views[currentViewNum];
++        if (phone.permissionRevision < 0) return;
++        phone.permissionRevision = -1;
++        phone.confirmedNumber = false;
++        checkPermissions = false;
++        showSignInAlert(getString(R.string.IllgramSignInPermission));
++    }
++
++    private void showSignInAlert(String text) {
++        needShowAlert(getString(R.string.AppName), text, getString(R.string.IllgramSignInOk));
++    }
++
+     private void needShowAlert(String title, String text) {
++        needShowAlert(title, text, getString("OK", R.string.OK));
++    }
++
++    private void needShowAlert(String title, String text, String confirm) {
+         if (text == null || getParentActivity() == null) {
+             return;
+         }
+         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+         builder.setTitle(title);
+         builder.setMessage(text);
+-        builder.setPositiveButton(getString("OK", R.string.OK), null);
++        builder.setPositiveButton(confirm, null);
+         showDialog(builder.create());
+     }
+ 
+@@ -1380,19 +1426,30 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+         if (!doneButtonVisible[currentDoneType]) {
+             return;
+         }
+-        if (radialProgressView.getTag() != null) {
++        PhoneView phone = currentViewNum == VIEW_PHONE_INPUT ? (PhoneView) views[currentViewNum] : null;
++        Object owner = phone == null ? null : phone.submission;
++        if (owner != null || radialProgressView.getTag() != null) {
+             if (getParentActivity() == null) {
+                 return;
+             }
+             AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+-            builder.setTitle(getString("StopLoadingTitle", R.string.StopLoadingTitle));
+-            builder.setMessage(getString("StopLoading", R.string.StopLoading));
+-            builder.setPositiveButton(getString("WaitMore", R.string.WaitMore), null);
+-            builder.setNegativeButton(getString("Stop", R.string.Stop), (dialogInterface, i) -> {
++            builder.setTitle(owner == null ? getString("StopLoadingTitle", R.string.StopLoadingTitle)
++                    : getString(R.string.IllgramSignInStopTitle));
++            builder.setMessage(owner == null ? getString("StopLoading", R.string.StopLoading)
++                    : getString(R.string.IllgramSignInStopMessage));
++            builder.setPositiveButton(owner == null ? getString("WaitMore", R.string.WaitMore)
++                    : getString(R.string.IllgramSignInContinue), null);
++            builder.setNegativeButton(owner == null ? getString("Stop", R.string.Stop)
++                    : getString(R.string.IllgramSignInCancel), (dialogInterface, i) -> {
++                if (owner != null) {
++                    if (phone.submission == owner) phone.finishSubmission(true);
++                    return;
++                }
+                 views[currentViewNum].onCancelPressed();
+                 needHideProgress(true);
+             });
+-            showDialog(builder.create());
++            Dialog shown = showDialog(builder.create());
++            if (owner != null) phone.stopDialog = shown;
+         } else {
+             views[currentViewNum].onNextPressed(null);
+         }
+@@ -1919,8 +1976,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+                     });
+                 }
+             } else {
+-                FileLog.d("{GOOGLE_PLAY_SERVICES_NOT_AVAILABLE} Resend firebase sms because firebase is not available");
+-                resendCodeFromSafetyNet(params, res, "GOOGLE_PLAY_SERVICES_NOT_AVAILABLE");
++                showSignInAlert(getString(R.string.IllgramSignInUnsupported));
+             }
+             return;
+         }
+@@ -1990,6 +2046,8 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+                     params.putString("beginning", res.type.beginning);
+                 }
+                 setPage(VIEW_CODE_PHRASE, animate, params, false);
++            } else {
++                showSignInAlert(getString(R.string.IllgramSignInUpdate));
+             }
+         }
+     }
+@@ -2025,6 +2083,89 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+         private boolean ignoreOnPhoneChangePaste = false;
+         private boolean nextPressed = false;
+         private boolean confirmedNumber = false;
++        private int editRevision;
++        private int permissionRevision = -1;
++        private Object submission;
++        private Dialog stopDialog;
++        private CharSequence idleHint;
++        private CharSequence idleDescription;
++        private int idleLiveRegion;
++        private final Runnable waiting = () -> {
++            if (submission != null && getVisibleDialog() == null && !LoginActivity.this.isPaused()) {
++                onDoneButtonPressed();
++            }
++        };
++
++        private void updateSubmissionHint() {
++            if (submission == null) return;
++            int state = getConnectionsManager().getConnectionState();
++            int label = state == ConnectionsManager.ConnectionStateWaitingForNetwork ? R.string.IllgramSignInNetwork
++                    : state == ConnectionsManager.ConnectionStateConnectingToProxy ? R.string.IllgramSignInProxy
++                    : state == ConnectionsManager.ConnectionStateConnecting ? R.string.IllgramSignInConnecting
++                    : R.string.IllgramSignInWaiting;
++            String hint = getString(label) + "\n" + getString(R.string.IllgramSignInStop);
++            if (!hint.contentEquals(subtitleView.getText())) subtitleView.setText(hint);
++        }
++
++        private void finishSubmission(boolean cancel) {
++            if (submission == null) return;
++            submission = null;
++            nextPressed = false;
++            AndroidUtilities.cancelRunOnUIThread(waiting);
++            if (stopDialog != null) {
++                stopDialog.dismiss();
++                stopDialog = null;
++            }
++            subtitleView.setAccessibilityLiveRegion(idleLiveRegion);
++            subtitleView.setText(idleHint);
++            idleHint = null;
++            floatingButton.setContentDescription(idleDescription);
++            idleDescription = null;
++            needHideProgress(cancel);
++        }
++
++        private void submit(TLObject request, RequestDelegate complete, int flags) {
++            if (submission != null || fpnvDestroyed || currentViewNum != VIEW_PHONE_INPUT) return;
++            final Object owner = submission = new Object();
++            nextPressed = true;
++            idleHint = subtitleView.getText();
++            idleDescription = floatingButton.getContentDescription();
++            idleLiveRegion = subtitleView.getAccessibilityLiveRegion();
++            subtitleView.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
++            updateSubmissionHint();
++            floatingButton.setContentDescription(getString(R.string.IllgramSignInCancel));
++            int id = getConnectionsManager().sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
++                if (submission != owner) return;
++                finishSubmission(false);
++                if (currentViewNum != VIEW_PHONE_INPUT || getParentActivity() == null) return;
++                if (error != null && ("API_ID_INVALID".equals(error.text) || "API_ID_PUBLISHED_FLOOD".equals(error.text))) {
++                    signInError(error.text);
++                    return;
++                }
++                complete.run(response, error);
++            }), flags);
++            needShowProgress(id);
++            AndroidUtilities.runOnUIThread(waiting, 15000);
++        }
++
++        private void signInError(String error) {
++            String message;
++            if ("API_ID_PUBLISHED_FLOOD".equals(error)) {
++                message = getString(R.string.IllgramSignInRestricted);
++            } else if ("API_ID_INVALID".equals(error)) {
++                message = getString(R.string.IllgramSignInAppId);
++            } else if ("UPDATE_APP_TO_LOGIN".equals(error)) {
++                message = getString(R.string.IllgramSignInUpdate);
++            } else if (error != null && (error.startsWith("FLOOD_WAIT") || error.startsWith("FLOOD_PREMIUM_WAIT")
++                    || error.equals("PHONE_NUMBER_FLOOD") || error.equals("PHONE_PASSWORD_FLOOD"))) {
++                message = getString(R.string.IllgramSignInRate);
++            } else if ("AUTH_RESTART".equals(error) || error != null && error.startsWith("AUTH_RESTART_")) {
++                message = getString(R.string.IllgramSignInRestart);
++            } else {
++                message = getString(R.string.IllgramSignInFailed);
++            }
++            showSignInAlert(message);
++        }
+ 
+         private int titleClickCount = 0;
+         private long lastTitleClick = 0;
+@@ -2189,7 +2330,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+ 
+                 @Override
+                 public void onTextChanged(CharSequence charSequence, int i, int i2, int i3) {
+-
++                    if (!ignoreOnTextChange) editRevision++;
+                 }
+ 
+                 @Override
+@@ -2397,6 +2538,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+ 
+                 @Override
+                 public void onTextChanged(CharSequence s, int start, int before, int count) {
++                    if (!ignoreOnPhoneChange && !ignoreOnPhoneChangePaste) editRevision++;
+                     if (!ENABLE_PASTED_TEXT_PROCESSING || ignoreOnPhoneChange || ignoreOnPhoneChangePaste) {
+                         return;
+                     }
+@@ -2902,7 +3044,8 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+ 
+         @Override
+         public void onNextPressed(String code) {
+-            if (getParentActivity() == null || nextPressed || isRequestingFirebaseSms) {
++            if (getParentActivity() == null || nextPressed || permissionRevision >= 0 || isRequestingFirebaseSms || fpnvDestroyed
++                    || currentViewNum != VIEW_PHONE_INPUT || phoneNumberConfirmView != null) {
+                 return;
+             }
+ 
+@@ -2943,75 +3086,18 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+                         phoneNumberConfirmView = null;
+                     }
+ 
+-                    private void onConfirm(PhoneNumberConfirmView confirmView) {
+-                        confirmedNumber = true;
+-                        currentDoneType = DONE_TYPE_FLOATING;
+-                        needShowProgress(0, false);
+-
+-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && AndroidUtilities.isSimAvailable()) {
+-                            boolean allowCall = getParentActivity().checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED;
+-                            boolean allowCancelCall = getParentActivity().checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED;
+-                            boolean allowReadCallLog = Build.VERSION.SDK_INT < Build.VERSION_CODES.P || getParentActivity().checkSelfPermission(Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED;
+-                            boolean allowReadPhoneNumbers = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getParentActivity().checkSelfPermission(Manifest.permission.READ_PHONE_NUMBERS) == PackageManager.PERMISSION_GRANTED;;
+-                            if (codeField != null && "888".equals(codeField.getText())) {
+-                                allowCall = true;
+-                                allowCancelCall = true;
+-                                allowReadCallLog = true;
+-                                allowReadPhoneNumbers = true;
+-                            }
+-                            if (checkPermissions) {
+-                                permissionsItems.clear();
+-                                if (!allowCall) {
+-                                    permissionsItems.add(Manifest.permission.READ_PHONE_STATE);
+-                                }
+-                                if (!allowCancelCall) {
+-                                    permissionsItems.add(Manifest.permission.CALL_PHONE);
+-                                }
+-                                if (!allowReadCallLog) {
+-                                    permissionsItems.add(Manifest.permission.READ_CALL_LOG);
+-                                }
+-                                if (!allowReadPhoneNumbers && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+-                                    permissionsItems.add(Manifest.permission.READ_PHONE_NUMBERS);
+-                                }
+-                                if (!permissionsItems.isEmpty()) {
+-                                    SharedPreferences preferences = MessagesController.getGlobalMainSettings();
+-                                    if (preferences.getBoolean("firstlogin", true) || getParentActivity().shouldShowRequestPermissionRationale(Manifest.permission.READ_PHONE_STATE) || getParentActivity().shouldShowRequestPermissionRationale(Manifest.permission.READ_CALL_LOG)) {
+-                                        preferences.edit().putBoolean("firstlogin", false).commit();
+-                                        AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
++                    private boolean accepting;
+ 
+-                                        builder.setPositiveButton(getString("Continue", R.string.Continue), null);
+-                                        int resId;
+-                                        if (!allowCall && (!allowCancelCall || !allowReadCallLog)) {
+-                                            builder.setMessage(getString("AllowReadCallAndLog", R.string.AllowReadCallAndLog));
+-                                            resId = R.raw.calls_log;
+-                                        } else if (!allowCancelCall || !allowReadCallLog) {
+-                                            builder.setMessage(getString("AllowReadCallLog", R.string.AllowReadCallLog));
+-                                            resId = R.raw.calls_log;
+-                                        } else {
+-                                            builder.setMessage(getString("AllowReadCall", R.string.AllowReadCall));
+-                                            resId = R.raw.incoming_calls;
+-                                        }
+-                                        builder.setTopAnimation(resId, 46, false, Theme.getColor(Theme.key_dialogTopBackground)); builder.setTopBackgroundColorKey(Theme.key_dialogTopBackground, null);
+-                                        permissionsDialog = showDialog(builder.create());
+-                                        confirmedNumber = true;
+-                                    } else {
+-                                        try {
+-                                            getParentActivity().requestPermissions(permissionsItems.toArray(new String[0]), 6);
+-                                        } catch (Exception e) {
+-                                            FileLog.e(e);
+-                                        }
+-                                    }
+-                                    return;
+-                                }
+-                            }
+-                        }
+-
+-                        confirmView.animateProgress(()->{
++                    private void onConfirm(PhoneNumberConfirmView confirmView) {
++                        if (accepting || phoneNumberConfirmView != confirmView) return;
++                        accepting = true;
++                        confirmView.animateProgress(() -> {
++                            if (phoneNumberConfirmView != confirmView || fpnvDestroyed) return;
+                             confirmView.dismiss();
+-                            AndroidUtilities.runOnUIThread(()-> {
+-                                onNextPressed(code);
+-                                floatingButton.progressView.sync(confirmView.fabButton.progressView);
+-                            }, 150);
++                            if (currentViewNum != VIEW_PHONE_INPUT || getParentActivity() == null
++                                    || !phoneNumber.equals("+" + codeField.getText() + " " + phoneField.getText())) return;
++                            confirmedNumber = true;
++                            onNextPressed(code);
+                         });
+                     }
+                 });
+@@ -3019,8 +3105,10 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+                 return;
+             } else confirmedNumber = false;
+ 
+-            if (phoneNumberConfirmView != null) {
+-                phoneNumberConfirmView.dismiss();
++            if (getConnectionsManager().getConnectionState() == ConnectionsManager.ConnectionStateWaitingForNetwork
++                    && !ApplicationLoader.isNetworkOnlineRealtime()) {
++                showSignInAlert(getString(R.string.IllgramSignInOffline));
++                return;
+             }
+ 
+             boolean simcardAvailable = AndroidUtilities.isSimAvailable();
+@@ -3036,7 +3124,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                     allowReadPhoneNumbers = getParentActivity().checkSelfPermission(Manifest.permission.READ_PHONE_NUMBERS) == PackageManager.PERMISSION_GRANTED;
+                 }
+-                if (checkPermissions) {
++                if (checkPermissions && getParentActivity() instanceof LaunchActivity) {
+                     permissionsItems.clear();
+                     if (!allowCall) {
+                         permissionsItems.add(Manifest.permission.READ_PHONE_STATE);
+@@ -3051,12 +3139,14 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+                         permissionsItems.add(Manifest.permission.READ_PHONE_NUMBERS);
+                     }
+                     if (!permissionsItems.isEmpty()) {
++                        permissionRevision = editRevision;
+                         SharedPreferences preferences = MessagesController.getGlobalMainSettings();
+                         if (preferences.getBoolean("firstlogin", true) || getParentActivity().shouldShowRequestPermissionRationale(Manifest.permission.READ_PHONE_STATE) || getParentActivity().shouldShowRequestPermissionRationale(Manifest.permission.READ_CALL_LOG)) {
+                             preferences.edit().putBoolean("firstlogin", false).commit();
+                             AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+ 
+-                            builder.setPositiveButton(getString("Continue", R.string.Continue), null);
++                            builder.setPositiveButton(getString("Continue", R.string.Continue),
++                                    (dialog, which) -> acceptedPermissionDialog = (Dialog) dialog);
+                             int resId;
+                             if (!allowCall && (!allowCancelCall || !allowReadCallLog)) {
+                                 builder.setMessage(getString("AllowReadCallAndLog", R.string.AllowReadCallAndLog));
+@@ -3070,13 +3160,9 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+                             }
+                             builder.setTopAnimation(resId, 46, false, Theme.getColor(Theme.key_dialogTopBackground)); builder.setTopBackgroundColorKey(Theme.key_dialogTopBackground, null);
+                             permissionsDialog = showDialog(builder.create());
+-                            confirmedNumber = true;
++                            if (permissionsDialog == null) onPhonePermissionInterrupted();
+                         } else {
+-                            try {
+-                                getParentActivity().requestPermissions(permissionsItems.toArray(new String[0]), 6);
+-                            } catch (Exception e) {
+-                                FileLog.e(e);
+-                            }
++                            requestPhonePermissions();
+                         }
+                         return;
+                     }
+@@ -3219,13 +3305,15 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+             if (currentCountry != null) {
+                 params.putString("country", currentCountry.code);
+             }
+-            nextPressed = true;
+             PhoneInputData phoneInputData = new PhoneInputData();
+             phoneInputData.phoneNumber = "+" + codeField.getText() + " " + phoneField.getText();
+             phoneInputData.country = currentCountry;
+             phoneInputData.patterns = phoneFormatMap.get(codeField.getText().toString());
+-            int reqId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+-                nextPressed = false;
++            submit(req, (response, error) -> {
++                if (!phone.equals(PhoneFormat.stripExceptNumbers("" + codeField.getText() + phoneField.getText()))) {
++                    showSignInAlert(getString(R.string.IllgramSignInChanged));
++                    return;
++                }
+                 if (error == null) {
+                     if (response instanceof TLRPC.TL_auth_sentCodeSuccess) {
+                         final TLRPC.auth_Authorization auth = ((TLRPC.TL_auth_sentCodeSuccess) response).authorization;
+@@ -3235,41 +3323,22 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+                                 currentTermsOfService = authorization.terms_of_service;
+                             }
+                             setPage(VIEW_REGISTER, true, params, false);
+-                        } else {
++                        } else if (auth instanceof TLRPC.TL_auth_authorization) {
+                             onAuthSuccess((TLRPC.TL_auth_authorization) auth);
++                        } else {
++                            signInError(null);
+                         }
+-                    } else {
++                    } else if (response instanceof TLRPC.auth_SentCode) {
+                         fillNextCodeParams(params, (TLRPC.auth_SentCode) response);
++                    } else {
++                        signInError(null);
+                     }
+                 } else {
+                     if (error.text != null) {
+                         if (error.text.contains("SESSION_PASSWORD_NEEDED")) {
+-                            TL_account.getPassword req2 = new TL_account.getPassword();
+-                            ConnectionsManager.getInstance(currentAccount).sendRequest(req2, (response1, error1) -> AndroidUtilities.runOnUIThread(() -> {
+-                                nextPressed = false;
+-                                showDoneButton(false, true);
+-                                if (error1 == null) {
+-                                    TL_account.Password password = (TL_account.Password) response1;
+-                                    if (!TwoStepVerificationActivity.canHandleCurrentPassword(password, true)) {
+-                                        AlertsCreator.showUpdateAppAlert(getParentActivity(), getString("UpdateAppAlert", R.string.UpdateAppAlert), true);
+-                                        return;
+-                                    }
+-                                    Bundle bundle = new Bundle();
+-                                    SerializedData data = new SerializedData(password.getObjectSize());
+-                                    password.serializeToStream(data);
+-                                    bundle.putString("password", Utilities.bytesToHex(data.toByteArray()));
+-                                    bundle.putString("phoneFormated", phone);
+-                                    setPage(VIEW_PASSWORD, true, bundle, false);
+-                                } else {
+-                                    needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), error1.text);
+-                                }
+-                            }), ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
++                            requestPassword(phone);
+                         } else if (error.text.contains("PHONE_NUMBER_INVALID")) {
+                             needShowInvalidAlert(LoginActivity.this, phone, phoneInputData, false);
+-                        } else if (error.text.contains("PHONE_PASSWORD_FLOOD")) {
+-                            needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("FloodWait", R.string.FloodWait));
+-                        } else if (error.text.contains("PHONE_NUMBER_FLOOD")) {
+-                            needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("PhoneNumberFlood", R.string.PhoneNumberFlood));
+                         } else if (error.text.contains("PHONE_NUMBER_BANNED")) {
+                                 needShowInvalidAlert(LoginActivity.this, phone, phoneInputData, true);
+                         } else if (error.text.contains("PHONE_CODE_EMPTY") || error.text.contains("PHONE_CODE_INVALID")) {
+@@ -3278,18 +3347,16 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+                             onBackPressed(true);
+                             setPage(VIEW_PHONE_INPUT, true, null, true);
+                             needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("CodeExpired", R.string.CodeExpired));
+-                        } else if (error.text.startsWith("FLOOD_WAIT")) {
+-                            needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), getString("FloodWait", R.string.FloodWait));
+-                        } else if (error.code != -1000) {
++                        } else if (req instanceof TL_account.sendChangePhoneCode && error.code != -1000 && error.code != 406) {
+                             AlertsCreator.processError(currentAccount, error, LoginActivity.this, req, phoneInputData.phoneNumber);
++                        } else {
++                            signInError(error.text);
+                         }
++                    } else {
++                        signInError(null);
+                     }
+                 }
+-                if (!isRequestingFirebaseSms) {
+-                    needHideProgress(false);
+-                }
+-            }), ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin | ConnectionsManager.RequestFlagTryDifferentDc | ConnectionsManager.RequestFlagEnableUnauthorized);
+-            needShowProgress(reqId);
++            }, ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin | ConnectionsManager.RequestFlagTryDifferentDc | ConnectionsManager.RequestFlagEnableUnauthorized);
+         }
+ 
+         private boolean numberFilled;
+@@ -3307,7 +3374,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                             allowReadPhoneNumbers = getParentActivity().checkSelfPermission(Manifest.permission.READ_PHONE_NUMBERS) == PackageManager.PERMISSION_GRANTED;
+                         }
+-                        if (checkShowPermissions && (!allowCall || !allowReadPhoneNumbers)) {
++                        if (checkShowPermissions && getParentActivity() instanceof LaunchActivity && (!allowCall || !allowReadPhoneNumbers)) {
+                             permissionsShowItems.clear();
+                             if (!allowCall) {
+                                 permissionsShowItems.add(Manifest.permission.READ_PHONE_STATE);
+@@ -3324,10 +3391,12 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+                                         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
+ 
+                                         builder.setTopAnimation(R.raw.incoming_calls, 46, false, Theme.getColor(Theme.key_dialogTopBackground)); builder.setTopBackgroundColorKey(Theme.key_dialogTopBackground, null);
+-                                        builder.setPositiveButton(getString("Continue", R.string.Continue), null);
++                                        builder.setPositiveButton(getString("Continue", R.string.Continue),
++                                                (dialog, which) -> acceptedPermissionDialog = (Dialog) dialog);
+                                         builder.setMessage(getString("AllowFillNumber", R.string.AllowFillNumber));
+                                         permissionsShowDialog = showDialog(builder.create(), true, null);
+-                                        needRequestPermissions = true;
++                                        needRequestPermissions = permissionsShowDialog != null;
++                                        if (!needRequestPermissions) checkShowPermissions = false;
+                                     } else {
+                                         getParentActivity().requestPermissions(callbackPermissionItems.toArray(new String[0]), BasePermissionsActivity.REQUEST_CODE_CALLS);
+                                     }
+@@ -3399,8 +3468,6 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+                             set.playTogether(ObjectAnimator.ofFloat(codeField, View.ALPHA, 1f),
+                                     ObjectAnimator.ofFloat(phoneField, View.ALPHA, 1f));
+                             set.start();
+-
+-                            confirmedNumber = true;
+                         } else {
+                             codeField.setAlpha(1);
+                             phoneField.setAlpha(1);
+@@ -3443,8 +3510,18 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+             }, SHOW_DELAY);
+         }
+ 
++        @Override
++        public void onHide() {
++            permissionRevision = -1;
++            confirmedNumber = false;
++            finishSubmission(true);
++            super.onHide();
++        }
++
+         @Override
+         public void onDestroyActivity() {
++            permissionRevision = -1;
++            finishSubmission(true);
+             super.onDestroyActivity();
+             if (cancelRequestingPasskey != null) {
+                 cancelRequestingPasskey.run();
+@@ -3673,11 +3750,16 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+         }
+ 
+         private void requestPassword() {
+-            final TL_account.getPassword req2 = new TL_account.getPassword();
+-            ConnectionsManager.getInstance(currentAccount).sendRequest(req2, (response1, error1) -> AndroidUtilities.runOnUIThread(() -> {
+-                nextPressed = false;
+-                showDoneButton(false, true);
+-                if (error1 == null) {
++            requestPassword(null);
++        }
++
++        private void requestPassword(String phone) {
++            submit(new TL_account.getPassword(), (response1, error1) -> {
++                if (phone != null && !phone.equals(PhoneFormat.stripExceptNumbers("" + codeField.getText() + phoneField.getText()))) {
++                    showSignInAlert(getString(R.string.IllgramSignInChanged));
++                    return;
++                }
++                if (error1 == null && response1 instanceof TL_account.Password) {
+                     final TL_account.Password password = (TL_account.Password) response1;
+                     if (!TwoStepVerificationActivity.canHandleCurrentPassword(password, true)) {
+                         AlertsCreator.showUpdateAppAlert(getParentActivity(), getString("UpdateAppAlert", R.string.UpdateAppAlert), true);
+@@ -3687,11 +3769,12 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+                     final SerializedData data = new SerializedData(password.getObjectSize());
+                     password.serializeToStream(data);
+                     bundle.putString("password", Utilities.bytesToHex(data.toByteArray()));
++                    if (phone != null) bundle.putString("phoneFormated", phone);
+                     setPage(VIEW_PASSWORD, true, bundle, false);
+                 } else {
+-                    needShowAlert(getString(R.string.RestorePasswordNoEmailTitle), error1.text);
++                    signInError(error1 == null ? null : error1.text);
+                 }
+-            }), ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
++            }, ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
+         }
+ 
+ 
+@@ -9190,6 +9273,9 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
+     public void didReceivedNotification(int id, int account, Object... args) {
+         if (id == NotificationCenter.didUpdateConnectionState) {
+             updateProxyButton(true, false);
++            if (account == currentAccount && views[VIEW_PHONE_INPUT] instanceof PhoneView) {
++                ((PhoneView) views[VIEW_PHONE_INPUT]).updateSubmissionHint();
++            }
+         } else if (id == NotificationCenter.newSuggestionsAvailable) {
+             if (emailChangeIsSuggestion && !getMessagesController().hasSetupEmailSuggestion()) {
+                 finishFragment();
+diff --git a/TMessagesProj/src/main/res/values/mg_strings.xml b/TMessagesProj/src/main/res/values/mg_strings.xml
+index 538b6da..6339ac9 100644
+--- a/TMessagesProj/src/main/res/values/mg_strings.xml
++++ b/TMessagesProj/src/main/res/values/mg_strings.xml
+@@ -305,4 +305,25 @@
+     <string name="MercurygramVaultTextOnly">Only text can be sent to the encrypted vault.</string>
+     <string name="MercurygramVaultTooLong">Too long to edit as one note.</string>
+     <string name="MercurygramVaultSearching">Looking for your vault…</string>
++    <!-- illgram sign-in. The host packs its local strings into localization_en.bin. -->
++    <string name="IllgramSignInWaiting">正在等待 Telegram 响应…</string>
++    <string name="IllgramSignInStop">点进度按钮，再选“停止等待”。</string>
++    <string name="IllgramSignInOffline">当前没有网络连接。请联网后再试。</string>
++    <string name="IllgramSignInAppId">Telegram 拒绝了这个版本的应用标识。请联系开发者更换有效配置，无需重复输入手机号。</string>
++    <string name="IllgramSignInRestricted">Telegram 已限制此应用标识。请联系开发者核对应用配置，无需重复输入手机号。</string>
++    <string name="IllgramSignInUpdate">此版本无法完成验证。请更新 illgram 后再登录。</string>
++    <string name="IllgramSignInRestart">Telegram 要求重新登录。请核对号码后重新确认。</string>
++    <string name="IllgramSignInPermission">权限申请已中断。再次确认号码即可在不读取通话记录的情况下继续。</string>
++    <string name="IllgramSignInChanged">号码已更改，请核对新号码并重新确认。</string>
++    <string name="IllgramSignInFailed">Telegram 暂未完成登录。请检查网络连接，稍后再试。</string>
++    <string name="IllgramSignInUnsupported">当前版本不支持 Telegram 要求的验证方式。请选择 Telegram 提供的其他登录方式。</string>
++    <string name="IllgramSignInNetwork">正在等待网络连接…</string>
++    <string name="IllgramSignInProxy">正在连接代理…</string>
++    <string name="IllgramSignInConnecting">正在连接 Telegram…</string>
++    <string name="IllgramSignInStopTitle">要停止等待吗？</string>
++    <string name="IllgramSignInStopMessage">停止后可以核对号码，再试一次。已发送的验证码可能仍会到达。</string>
++    <string name="IllgramSignInContinue">继续等待</string>
++    <string name="IllgramSignInCancel">停止等待</string>
++    <string name="IllgramSignInRate">尝试次数过多，请稍后再试。</string>
++    <string name="IllgramSignInOk">知道了</string>
+ </resources>

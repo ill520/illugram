@@ -1,0 +1,4 @@
+OK official copy check, no details entry or preference read in modified files
+OK 6 launcher routes kept, 1 manifest default, all inherit brand, old selector hidden
+OK debug/release label+art, foreground vector paths match preview, day/night splash icon
+OK English/Chinese intro copy, vector rasterization and existing EGL texture slots

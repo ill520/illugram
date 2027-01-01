@@ -1,0 +1,399 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+@@ -1976,4 +1976,8 @@
+             // A double tap over a widget is the widget's (dblclick, docs/sdk-v1.md §5.5): the reaction is outside it.
+             if (view instanceof ChatMessageCell && ((ChatMessageCell) view).isWidgetPress()) return false;
++            int action = illgramDoubleAction();
++            if (action != 0) {
++                return action != 5 && illgramDoubleTarget(view) != null;
++            }
+             String reactionStringSetting = getMediaDataController().getDoubleTapReaction();
+             TLRPC.TL_availableReaction reaction = getMediaDataController().getReactionsMap().get(reactionStringSetting);
+@@ -2002,4 +2006,9 @@
+         public void onDoubleTap(View view, int position, float x, float y) {
+             if (getParentActivity() == null || isSecretChat() || isInScheduleMode() || isInPreviewMode() || isQuickRepliesOrWelcomeMessagesMode()) {
++                return;
++            }
++            int action = illgramDoubleAction();
++            if (action != 0) {
++                if (action != 5) performIllgramDoubleTap(action, view);
+                 return;
+             }
+@@ -20224,3 +20233,151 @@
+         }
+         checkAndUpdateAvatar();
++    }
++
++    // illgram 2026-12-30。零值保留完整原生回应流程。
++    private int illgramDoubleAction() {
++        if (!IllgramFeatures.on("double")) return 0;
++        int value = IllgramFeatures.value("double", 0);
++        return value >= 1 && value <= 5 ? value : 0;
++    }
++
++    private MessageObject illgramDoubleTarget(View view) {
++        if (!(view instanceof ChatMessageCell) || ((ChatMessageCell) view).isWidgetPress()
++                || getParentActivity() == null || chatActivityEnterView == null || chatMode != MODE_DEFAULT
++                || isSecretChat() || isInPreviewMode() || actionBar.isActionModeShowed()
++                || scrimPopupWindow != null || editingMessageObject != null) return null;
++        MessageObject m = ((ChatMessageCell) view).getPrimaryMessageObject();
++        if (m == null || m.messageOwner == null || m.getId() <= 0 || m.isDateObject || m.mgDeletedGhost
++                || m.isSending() || m.isEditing() || m.isEphemeral() || m.isSecret() || m.isSecretMedia()
++                || m.isExpiredStory() || m.isSponsored() || m.type == MessageObject.TYPE_PAID_MEDIA
++                || m.type == MessageObject.TYPE_JOINED_CHANNEL || m.isHiddenSensitive() && !m.isMediaSpoilersRevealed) return null;
++        return m;
++    }
++
++    private void performIllgramDoubleTap(int action, View view) {
++        performIllgramDoubleTap(action, view, null);
++    }
++
++    private void performIllgramDoubleTap(int action, View view, String detected) {
++        MessageObject m = illgramDoubleTarget(view);
++        if (m == null || getMessageType(m) < 0) return;
++        int option;
++        switch (action) {
++            case 1: option = OPTION_REPLY; break;
++            case 2: option = OPTION_COPY; break;
++            case 3: option = OPTION_EDIT; break;
++            case 4: option = OPTION_TRANSLATE; break;
++            default: return;
++        }
++        // 按原生菜单检查权限，独立于长按显隐设置。
++        MessageObject previous = selectedObject, caption = selectedObjectToEditCaption;
++        MessageObject.GroupedMessages group = selectedObjectGroup;
++        try {
++            selectedObject = m;
++            selectedObjectGroup = getValidGroupedMessage(m);
++            selectedObjectToEditCaption = null;
++            ArrayList<Integer> allowed = new ArrayList<>();
++            fillMessageMenu(m, new ArrayList<>(), new ArrayList<>(), allowed);
++            if (!allowed.contains(option)) {
++                BulletinFactory.of(this).createErrorBulletin(org.fluxgram.ui.UiText.pick(
++                        "这条消息不支持该操作", "This action is unavailable for this message")).show();
++                return;
++            }
++            if (option == OPTION_COPY || option == OPTION_TRANSLATE) {
++                boolean allowedToSave = canSaveSelectedMessage(m);
++                if (allowedToSave && selectedObjectGroup != null) {
++                    for (MessageObject part : selectedObjectGroup.messages) {
++                        if (!canSaveSelectedMessage(part) || part.isSecretMedia() || part.type == MessageObject.TYPE_PAID_MEDIA) {
++                            allowedToSave = false;
++                            break;
++                        }
++                    }
++                }
++                if (!allowedToSave) {
++                    BulletinFactory.of(this).createErrorBulletin(org.fluxgram.ui.UiText.pick(
++                            "内容受保护，无法执行此操作", "This action is unavailable for protected content.")).show();
++                    return;
++                }
++            }
++            if (option == OPTION_TRANSLATE) {
++                illgramTranslate(m, (ChatMessageCell) view, detected);
++            } else {
++                processSelectedOption(option);
++            }
++        } finally {
++            selectedObject = previous;
++            selectedObjectGroup = group;
++            selectedObjectToEditCaption = caption;
++        }
++    }
++
++    private void illgramTranslate(MessageObject m, ChatMessageCell cell, String detected) {
++        if (!getMessagesController().getTranslateController().isContextTranslateEnabled()) {
++            BulletinFactory.of(this).createErrorBulletin(org.fluxgram.ui.UiText.pick(
++                    "请先在语言设置里开启翻译按钮", "Enable the Translate button in Language settings")).show();
++            return;
++        }
++        int[] id = {m.getId()};
++        CharSequence text = m.getMessageTextToTranslate(selectedObjectGroup, id);
++        String from = m.messageOwner.originalLanguage;
++        if (TextUtils.isEmpty(from) || TranslateController.UNKNOWN_LANGUAGE.equals(from)) {
++            if (detected == null && LanguageDetector.hasSupport() && !TextUtils.isEmpty(text)) {
++                final int account = currentAccount, message = m.getId();
++                final long dialog = dialog_id;
++                final String original = text.toString();
++                LanguageDetector.StringCallback callback = lang -> AndroidUtilities.runOnUIThread(() -> {
++                    if (currentAccount != account || UserConfig.selectedAccount != account || dialog_id != dialog
++                            || isPaused() || isFinishing() || illgramDoubleAction() != 4
++                            || illgramDoubleTarget(cell) != m || m.getId() != message) return;
++                    int[] current = {message};
++                    CharSequence now = m.getMessageTextToTranslate(getValidGroupedMessage(m), current);
++                    if (current[0] != id[0] || now == null || !original.contentEquals(now)) return;
++                    // 重新核对原生菜单、当前开关和组合消息的保护状态。
++                    performIllgramDoubleTap(4, cell, TextUtils.isEmpty(lang) ? TranslateController.UNKNOWN_LANGUAGE : lang);
++                });
++                LanguageDetector.detectLanguage(original, callback, error -> callback.run(TranslateController.UNKNOWN_LANGUAGE));
++                return;
++            }
++            // 精简宿主不含 MLKit，无法确认是否命中不翻译列表时，留给用户手动选择。
++            from = detected == null ? TranslateController.UNKNOWN_LANGUAGE : detected;
++            if (TranslateController.UNKNOWN_LANGUAGE.equals(from)
++                    && !RestrictedLanguagesSelectActivity.getRestrictedLanguages().isEmpty()) {
++                // 与 IllgramMenuOptions 的十项存储顺序一致，越界值恢复原生菜单。
++                int hidden = IllgramFeatures.on("menu") ? IllgramFeatures.value("menu_hidden", 0) : 0;
++                boolean hideTranslate = hidden >= 0 && hidden < 1024 && (hidden & (1 << 8)) != 0;
++                BulletinFactory.of(this).createErrorBulletin(hideTranslate
++                        ? org.fluxgram.ui.UiText.pick("无法识别语言，请在「长按消息菜单」中勾选「翻译」", "Language unknown. Enable Translate in Message menu.")
++                        : org.fluxgram.ui.UiText.pick("无法识别语言，长按消息可手动翻译", "Language unknown. Touch and hold the message to translate.")).show();
++                return;
++            }
++        }
++        String to = TranslateAlert2.getToLanguage();
++        if (RestrictedLanguagesSelectActivity.getRestrictedLanguages().contains(from)) {
++            BulletinFactory.of(this).createErrorBulletin(org.fluxgram.ui.UiText.pick(
++                    "请在语言设置里允许翻译此语言", "Allow this language in translation settings")).show();
++            return;
++        }
++        if (from.equals(to)) {
++            to = LocaleController.getInstance().getCurrentLocale().getLanguage();
++            if (from.equals(to)) {
++                BulletinFactory.of(this).createErrorBulletin(org.fluxgram.ui.UiText.pick(
++                        "原文与目标语言相同，请选择其他语言", "The text is already in the target language. Choose another language.")).show();
++                return;
++            }
++        }
++        TLRPC.InputPeer peer = m.isPoll() || m.isVoiceTranscriptionOpen() ? null : getMessagesController().getInputPeer(dialog_id);
++        Utilities.CallbackReturn<URLSpan, Boolean> link = url -> {
++            didPressMessageUrl(url, false, m, cell);
++            return true;
++        };
++        if (m.type == MessageObject.TYPE_ARTICLE && m.messageOwner.rich_message != null) {
++            TranslateAlert2.showAlert(getParentActivity(), this, currentAccount, peer, id[0],
++                    from, to, m.messageOwner.rich_message, !canSaveSelectedMessage(m), link, null);
++        } else if (!TextUtils.isEmpty(text)) {
++            TranslateAlert2.showAlert(getParentActivity(), this, currentAccount, peer, id[0], m.summarized,
++                    from, to, text, m.messageOwner.entities, !canSaveSelectedMessage(m), isSecretChat(), link, null);
++        } else {
++            BulletinFactory.of(this).createErrorBulletin(org.fluxgram.ui.UiText.pick(
++                    "没有可翻译的文字", "No text to translate.")).show();
++        }
+     }
+@@ -32464,2 +32621,46 @@
+
++    // 菜单引用在退场动画开始时即被清空。等内容视图脱离窗口后再交给原翻译面板。
++    private void illgramAfterTranslatePopup(View popup, View source, Utilities.CallbackVoidReturn<TranslateAlert2> open) {
++        Activity owner = getParentActivity();
++        int account = currentAccount;
++        long dialog = dialog_id;
++        boolean bubble = isInBubbleMode();
++        long user = UserConfig.getInstance(account).getClientUserId();
++        boolean testBackend = ConnectionsManager.getInstance(account).isTestBackend();
++        Runnable failed = () -> BulletinFactory.of(this).createErrorBulletin(org.fluxgram.ui.UiText.pick(
++                "未能打开翻译，请重新选择消息", "Could not open translation. Please select the message again.")).show();
++        popup.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
++            @Override public void onViewAttachedToWindow(View view) {}
++            @Override public void onViewDetachedFromWindow(View view) {
++                view.removeOnAttachStateChangeListener(this);
++                AndroidUtilities.runOnUIThread(() -> {
++                    // 新打开的菜单自己管理遮罩，旧回调不能把它关掉。
++                    if (scrimPopupWindow != null || source != null && scrimView != source) return;
++                    boolean visible = owner != null && owner == getParentActivity() && !owner.isFinishing()
++                            && !owner.isDestroyed() && !isPaused() && !isFinishing() && !isFinished && isLastFragment();
++                    // 通知气泡有自己的账号。普通窗口仍需核对全局选择，两者都要防止同槽换人。
++                    boolean current = visible && account == currentAccount && bubble == isInBubbleMode()
++                            && (bubble || account == UserConfig.selectedAccount)
++                            && user != 0 && UserConfig.getInstance(account).isClientActivated()
++                            && user == UserConfig.getInstance(account).getClientUserId()
++                            && testBackend == ConnectionsManager.getInstance(account).isTestBackend()
++                            && dialog == dialog_id && getVisibleDialog() == null;
++                    TranslateAlert2 alert = current ? open.run() : null;
++                    if (alert == null || !alert.isShowing()) {
++                        if (source != null && contentView != null && chatListView != null) dimBehindView(false);
++                        if (visible) failed.run();
++                        return;
++                    }
++                    if (source == null) return;
++                    alert.setDimBehind(false);
++                    int hintCount = MessagesController.getNotificationsSettings(currentAccount).getInt("dialog_show_translate_count" + getDialogId(), 5);
++                    if (hintCount > 0) {
++                        MessagesController.getNotificationsSettings(currentAccount).edit().putInt("dialog_show_translate_count" + getDialogId(), hintCount - 1).apply();
++                        updateTopPanel(true);
++                    }
++                });
++            }
++        });
++    }
++
+     private void keepScrimPopupAboveKeyboard(ActionBarPopupWindow popupWindow) {
+@@ -33758,2 +33959,24 @@
+                         final TL_iv.RichMessage richMessageToTranslate = selectedObject != null && selectedObject.type == MessageObject.TYPE_ARTICLE && selectedObject.messageOwner != null ? selectedObject.messageOwner.rich_message : null;
++                        Utilities.Callback<Utilities.CallbackVoidReturn<TranslateAlert2>> translateAfterMenu = showTranslation -> {
++                            String original = finalMessageText == null ? null : finalMessageText.toString();
++                            illgramAfterTranslatePopup(scrimPopupWindow.getContentView(), v, () -> {
++                                if (!v.isAttachedToWindow() || !(v instanceof IMessageCell) || ((IMessageCell) v).getMessageObject() != message
++                                        || selectedObject != message || message.messageOwner == null || message.deleted
++                                        || message.currentAccount != currentAccount || message.mgDeletedGhost || message.mgVaultText != null
++                                        || message.isRestrictedMessage || message.translated || encrypted != (currentEncryptedChat != null)) return null;
++                                // 禁止复制、付费媒体和密聊仍使用宿主原参数。保护状态改变时放弃旧选择。
++                                boolean protectedNow = isPeerNoForwards() || message.messageOwner.noforwards
++                                        || getDialogId() == UserObject.VERIFY || message.type == MessageObject.TYPE_PAID_MEDIA;
++                                if (protectedNow != noforwardsOrPaidMedia) return null;
++                                if (richMessageToTranslate != null) {
++                                    if (message.messageOwner.rich_message != richMessageToTranslate) return null;
++                                } else {
++                                    int[] ids = {message.getId()};
++                                    CharSequence now = message.getMessageTextToTranslate(
++                                            groupedMessages == null ? null : getValidGroupedMessage(message), ids);
++                                    if (now == null || ids[0] != messageIdToTranslate[0] || !TextUtils.equals(original, now)) return null;
++                                }
++                                return showTranslation.run();
++                            });
++                        };
+                         if (richMessageToTranslate != null) {
+@@ -33762,16 +33985,9 @@
+                             cell.setOnClickListener(e -> {
+-                                if (selectedObject == null || i >= options.size() || getParentActivity() == null) {
+-                                    return;
+-                                }
+-                                String toLangValue = fromLang != null && fromLang.equals(toLang) ? toLangDefault : toLang;
+-                                TranslateAlert2 alert = TranslateAlert2.showAlert(getParentActivity(), this, currentAccount, inputPeer, messageIdToTranslate[0], fromLang, toLangValue, richMessageToTranslate, noforwardsOrPaidMedia, onLinkPress, () -> dimBehindView(false));
+-                                alert.setDimBehind(false);
++                                if (scrimPopupWindow == null || i >= options.size()) return;
++                                translateAfterMenu.run(() -> {
++                                    String toLangValue = fromLang != null && fromLang.equals(toLang) ? toLangDefault : toLang;
++                                    return TranslateAlert2.showAlert(getParentActivity(), this, currentAccount, inputPeer, messageIdToTranslate[0], fromLang, toLangValue, richMessageToTranslate, noforwardsOrPaidMedia, onLinkPress, () -> dimBehindView(false));
++                                });
+                                 closeMenu(false);
+
+-                                int hintCount = MessagesController.getNotificationsSettings(currentAccount).getInt("dialog_show_translate_count" + getDialogId(), 5);
+-                                if (hintCount > 0) {
+-                                    hintCount--;
+-                                    MessagesController.getNotificationsSettings(currentAccount).edit().putInt("dialog_show_translate_count" + getDialogId(), hintCount).apply();
+-                                    updateTopPanel(true);
+-                                }
+                             });
+@@ -33787,10 +34003,8 @@
+                             cell.setOnClickListener(e -> {
+-                                if (selectedObject == null || i >= options.size() || getParentActivity() == null) {
+-                                    return;
+-                                }
+-
+-                                String toLangValue = fromLang != null && fromLang.equals(toLang) ? toLangDefault : toLang;
+-                                ArrayList<TLRPC.MessageEntity> entities = selectedObject != null && selectedObject.messageOwner != null ? selectedObject.messageOwner.entities : null;
+-                                TranslateAlert2 alert = TranslateAlert2.showAlert(getParentActivity(), this, currentAccount, inputPeer, messageIdToTranslate[0], selectedObject.summarized, fromLang, toLangValue, finalMessageText, entities, noforwardsOrPaidMedia, encrypted, onLinkPress, () -> dimBehindView(false));
+-                                alert.setDimBehind(false);
++                                if (scrimPopupWindow == null || i >= options.size()) return;
++                                translateAfterMenu.run(() -> {
++                                    String toLangValue = fromLang != null && fromLang.equals(toLang) ? toLangDefault : toLang;
++                                    ArrayList<TLRPC.MessageEntity> entities = selectedObject != null && selectedObject.messageOwner != null ? selectedObject.messageOwner.entities : null;
++                                    return TranslateAlert2.showAlert(getParentActivity(), this, currentAccount, inputPeer, messageIdToTranslate[0], selectedObject.summarized, fromLang, toLangValue, finalMessageText, entities, noforwardsOrPaidMedia, encrypted, onLinkPress, () -> dimBehindView(false));
++                                });
+                                 closeMenu(false);
+@@ -33809,8 +34023,2 @@
+
+-                                int hintCount = MessagesController.getNotificationsSettings(currentAccount).getInt("dialog_show_translate_count" + getDialogId(), 5);
+-                                if (hintCount > 0) {
+-                                    hintCount--;
+-                                    MessagesController.getNotificationsSettings(currentAccount).edit().putInt("dialog_show_translate_count" + getDialogId(), hintCount).apply();
+-                                    updateTopPanel(true);
+-                                }
+                             });
+@@ -33846,9 +34054,8 @@
+                             cell.setOnClickListener(e -> {
+-                                if (selectedObject == null || i >= options.size() || getParentActivity() == null) {
+-                                    return;
+-                                }
+-                                String toLangValue = fromLang[0] != null && fromLang[0].equals(toLang) ? toLangDefault : toLang;
+-                                ArrayList<TLRPC.MessageEntity> entities = selectedObject != null && selectedObject.messageOwner != null ? selectedObject.messageOwner.entities : null;
+-                                TranslateAlert2 alert = TranslateAlert2.showAlert(getParentActivity(), this, currentAccount, inputPeer, messageIdToTranslate[0], selectedObject.summarized, fromLang[0], toLangValue, finalMessageText, entities, noforwardsOrPaidMedia, encrypted, onLinkPress, () -> dimBehindView(false));
+-                                alert.setDimBehind(false);
++                                if (scrimPopupWindow == null || i >= options.size()) return;
++                                translateAfterMenu.run(() -> {
++                                    String toLangValue = fromLang[0] != null && fromLang[0].equals(toLang) ? toLangDefault : toLang;
++                                    ArrayList<TLRPC.MessageEntity> entities = selectedObject != null && selectedObject.messageOwner != null ? selectedObject.messageOwner.entities : null;
++                                    return TranslateAlert2.showAlert(getParentActivity(), this, currentAccount, inputPeer, messageIdToTranslate[0], selectedObject.summarized, fromLang[0], toLangValue, finalMessageText, entities, noforwardsOrPaidMedia, encrypted, onLinkPress, () -> dimBehindView(false));
++                                });
+                                 closeMenu(false);
+@@ -33867,8 +34074,2 @@
+
+-                                int hintCount = MessagesController.getNotificationsSettings(currentAccount).getInt("dialog_show_translate_count" + getDialogId(), 5);
+-                                if (hintCount > 0) {
+-                                    hintCount--;
+-                                    MessagesController.getNotificationsSettings(currentAccount).edit().putInt("dialog_show_translate_count" + getDialogId(), hintCount).apply();
+-                                    updateTopPanel(true);
+-                                }
+                             });
+@@ -33887,8 +34088,6 @@
+                             cell.setOnClickListener(e -> {
+-                                if (selectedObject == null || i >= options.size() || getParentActivity() == null) {
+-                                    return;
+-                                }
+-
+-                                TranslateAlert2 alert = TranslateAlert2.showAlert(getParentActivity(), this, currentAccount, inputPeer, messageIdToTranslate[0], selectedObject.summarized, "und", toLang, finalMessageText, null, noforwardsOrPaidMedia, encrypted, onLinkPress, () -> dimBehindView(false));
+-                                alert.setDimBehind(false);
++                                if (scrimPopupWindow == null || i >= options.size()) return;
++                                translateAfterMenu.run(() -> {
++                                    return TranslateAlert2.showAlert(getParentActivity(), this, currentAccount, inputPeer, messageIdToTranslate[0], selectedObject.summarized, "und", toLang, finalMessageText, null, noforwardsOrPaidMedia, encrypted, onLinkPress, () -> dimBehindView(false));
++                                });
+                                 closeMenu(false);
+@@ -33905,8 +34104,2 @@
+
+-                                int hintCount = MessagesController.getNotificationsSettings(currentAccount).getInt("dialog_show_translate_count" + getDialogId(), 5);
+-                                if (hintCount > 0) {
+-                                    hintCount--;
+-                                    MessagesController.getNotificationsSettings(currentAccount).edit().putInt("dialog_show_translate_count" + getDialogId(), hintCount).apply();
+-                                    updateTopPanel(true);
+-                                }
+                             });
+@@ -45809,6 +46002,10 @@
+                         translateButton.setOnClickListener(e2 -> {
+-                            TranslateAlert2.showAlert(getContext(), this, currentAccount, lang, toLang, text, null, false, null, null);
+-                            if (dismiss[0] != null) {
+-                                dismiss[0].run();
+-                            }
++                            if (dismiss[0] == null) return;
++                            Runnable close = dismiss[0];
++                            dismiss[0] = null;
++                            illgramAfterTranslatePopup(layout, null, () -> {
++                                if (!cell.isAttachedToWindow() || !TextUtils.equals(text, cell.getText())) return null;
++                                return TranslateAlert2.showAlert(getContext(), this, currentAccount, lang, toLang, text, null, false, null, null);
++                            });
++                            close.run();
+                         });
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/TranslateAlert2.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/TranslateAlert2.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/TranslateAlert2.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/TranslateAlert2.java
+@@ -134,5 +134,6 @@
+         Theme.ResourcesProvider resourcesProvider
+     ) {
+-        this(context, fromLanguage, toLanguage, text, entities, null, 0, false, null, false, resourcesProvider);
++        this(context, fromLanguage, toLanguage, text, entities, null, 0, false, null, false, resourcesProvider,
++                org.telegram.messenger.UserConfig.selectedAccount);
+     }
+
+@@ -143,7 +144,9 @@
+         TL_iv.RichMessage richMessage,
+         boolean encrypted,
+-        Theme.ResourcesProvider resourcesProvider
++        Theme.ResourcesProvider resourcesProvider, int account
+     ) {
+         super(context, false, resourcesProvider);
++        // 构造过程会立即创建预览、发起翻译，不能等弹窗挂到页面后再切换账号。
++        currentAccount = account;
+
+         backgroundPaddingLeft = 0;
+@@ -1749,5 +1752,5 @@
+     // translates entirely on-device (dispatchSecret) and never touches the network.
+     public static TranslateAlert2 showAlert(Context context, BaseFragment fragment, int currentAccount, TLRPC.InputPeer peer, int msgId, boolean sum, String fromLanguage, String toLanguage, CharSequence text, ArrayList<TLRPC.MessageEntity> entities, boolean noforwards, boolean encrypted, Utilities.CallbackReturn<URLSpan, Boolean> onLinkPress, Runnable onDismiss) {
+-        TranslateAlert2 alert = new TranslateAlert2(context, fromLanguage, toLanguage, text, entities, peer, msgId, sum, null, encrypted, null) {
++        TranslateAlert2 alert = new TranslateAlert2(context, fromLanguage, toLanguage, text, entities, peer, msgId, sum, null, encrypted, null, currentAccount) {
+             @Override
+             public void dismiss() {
+@@ -1775,5 +1778,5 @@
+             return null;
+         }
+-        TranslateAlert2 alert = new TranslateAlert2(context, fromLanguage, toLanguage, null, null, peer, msgId, false, richMessage, false, null) {
++        TranslateAlert2 alert = new TranslateAlert2(context, fromLanguage, toLanguage, null, null, peer, msgId, false, richMessage, false, null, currentAccount) {
+             @Override
+             public void dismiss() {
+@@ -1801,5 +1804,5 @@
+             return null;
+         }
+-        TranslateAlert2 alert = new TranslateAlert2(context, fromLanguage, toLanguage, text, entities, null) {
++        TranslateAlert2 alert = new TranslateAlert2(context, fromLanguage, toLanguage, text, entities, null, 0, false, null, false, null, currentAccount) {
+             @Override
+             public void dismiss() {

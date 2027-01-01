@@ -1,0 +1,526 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java
+@@ -3421,4 +3421,5 @@
+         TranscribeButton.stopLocal(dialog_id); // [DICTATION] on-device transcriptions of this chat's voice messages
+         getMessagesController().setSkipPeerDialogOnLoad(classGuid, false);
++        illgramDestroySticker();
+         super.onFragmentDestroy();
+         // the comments load may still be in flight, its observer holds this fragment
+@@ -7543,14 +7544,21 @@
+                 Object parent = mentionContainer.getAdapter().getItemParent(position);
+                 String query = MessageObject.findAnimatedEmojiEmoticon(document);
+-                AlertsCreator.ensurePaidMessageConfirmation(currentAccount, getDialogId(), 1, price -> {
++                final IllgramStickerPayment payment = new IllgramStickerPayment(document, () -> true);
++                illgramConfirmSticker(document, parent, () -> AlertsCreator.ensurePaidMessageConfirmation(currentAccount, getDialogId(), 1, price -> payment.accept(price, () -> {
++                    final Runnable sent = () -> {
++                        hideFieldPanel(false);
++                        chatActivityEnterView.addStickerToRecent(document);
++                        chatActivityEnterView.setFieldText("");
++                    };
+                     if (chatMode == MODE_SCHEDULED) {
+-                        AlertsCreator.createScheduleDatePickerDialog(getParentActivity(), dialog_id, (notify, scheduleDate, scheduleRepeatPeriod) -> SendMessagesHelper.getInstance(currentAccount).sendSticker(document, query, dialog_id, replyingMessageObject, getThreadMessage(), null, replyingQuote, null, notify, scheduleDate, 0, false, parent, getMessageChatSendParams(), 0, getSendMonoForumPeerId(), getSendMessageSuggestionParams()), themeDelegate);
++                        illgramScheduleSticker((notify, scheduleDate, scheduleRepeatPeriod) -> {
++                            getSendMessagesHelper().sendSticker(document, query, dialog_id, replyingMessageObject, getThreadMessage(), null, replyingQuote, null, notify, scheduleDate, scheduleRepeatPeriod, false, parent, getMessageChatSendParams(), price, getSendMonoForumPeerId(), getSendMessageSuggestionParams());
++                            sent.run();
++                        });
+                     } else {
+                         getSendMessagesHelper().sendSticker(document, query, dialog_id, replyingMessageObject, getThreadMessage(), null, replyingQuote, sendAnimationData, true, 0, 0, false, parent, getMessageChatSendParams(), price, getSendMonoForumPeerId(), getSendMessageSuggestionParams());
++                        sent.run();
+                     }
+-                    hideFieldPanel(false);
+-                    chatActivityEnterView.addStickerToRecent(document);
+-                    chatActivityEnterView.setFieldText("");
+-                });
++                })), payment);
+             } else if (object instanceof TLRPC.Chat) {
+                 TLRPC.Chat chat = (TLRPC.Chat) object;
+@@ -14587,4 +14595,216 @@
+         restoreVoiceRecordingTimerStart = chatActivityEnterView.getRecordTimerStartTime();
+         return true;
++    }
++
++    // illgram 2026-12-30，确认后沿用原有付费、定时和慢速模式检查。
++    public void illgramConfirmSticker(TLRPC.Document sticker, Object parent, Runnable send) {
++        illgramConfirmSticker(sticker, parent, send, null);
++    }
++
++    public void illgramConfirmSticker(TLRPC.Document sticker, Object parent, Runnable send,
++                                      IllgramStickerPayment payment) {
++        illgramStickerAction = payment == null ? null : payment.action;
++        Runnable start = payment == null ? send : () -> payment.begin(send);
++        if (!IllgramFeatures.on("sticker") || sticker == null || MessageObject.isGifDocument(sticker)) {
++            start.run();
++            return;
++        }
++        if (isPaused() || isFinishing() || getParentActivity() == null) return;
++        final java.util.function.BooleanSupplier valid = illgramStickerTarget();
++        final boolean zh = "zh".equals(org.fluxgram.ui.UiText.locale().getLanguage());
++        FrameLayout preview = new FrameLayout(getParentActivity());
++        StickerCell cell = new StickerCell(getParentActivity(), themeDelegate);
++        cell.setSticker(sticker, parent);
++        preview.addView(cell, LayoutHelper.createFrame(76, 78, Gravity.CENTER));
++        AlertDialog.Builder prompt = new AlertDialog.Builder(getParentActivity(), themeDelegate);
++        prompt.setTitle(zh ? "发送这张贴纸？" : "Send this sticker?");
++        prompt.setMessage(DialogObject.getDialogTitle(currentUser != null ? currentUser : currentChat));
++        prompt.setView(preview);
++        prompt.setNegativeButton(zh ? "取消" : "Cancel", null);
++        final java.util.concurrent.atomic.AtomicBoolean confirmed = new java.util.concurrent.atomic.AtomicBoolean();
++        prompt.setPositiveButton(zh ? "发送" : "Send", (dialog, which) -> confirmed.set(true));
++        if (showDialog(prompt.create(), dialog -> {
++            if (!confirmed.getAndSet(false)) return;
++            // 让宿主先清除当前弹窗引用，之后才能打开付费确认或定时选择器。
++            AndroidUtilities.runOnUIThread(() -> {
++                if (!valid.getAsBoolean()) return;
++                if (getVisibleDialog() != null) illgramStickerChanged();
++                else {
++                    if (payment != null) payment.approved = true;
++                    start.run();
++                }
++            });
++        }) == null) illgramStickerChanged();
++    }
++
++    private Runnable illgramPendingSticker;
++    private Object illgramStickerAction;
++    private int illgramStickerGeneration;
++
++    // 付款请求属于点选时的页面、账号和贴纸。只在余额确认已返回、页面暂时暂停时保留一次操作。
++    public final class IllgramStickerPayment {
++        private final Object action = new Object();
++        private final int generation = illgramStickerGeneration, account = currentAccount;
++        private final long owner = getUserConfig().getClientUserId(), peer = dialog_id;
++        private final boolean bubble = isInBubbleMode();
++        private final Object activity = getParentActivity();
++        private final java.util.function.BooleanSupplier source;
++        private final java.util.function.BooleanSupplier target = illgramStickerTarget();
++        private final java.util.concurrent.atomic.AtomicBoolean consumed = new java.util.concurrent.atomic.AtomicBoolean();
++        private boolean approved;
++
++        public IllgramStickerPayment(TLRPC.Document sticker, java.util.function.BooleanSupplier input) {
++            final long id = sticker.id, hash = sticker.access_hash;
++            final int dc = sticker.dc_id;
++            source = () -> sticker.id == id && sticker.access_hash == hash && sticker.dc_id == dc && input.getAsBoolean();
++        }
++
++        private boolean live() {
++            return generation == illgramStickerGeneration && !isFinished && !isFinishing();
++        }
++
++        private boolean same() {
++            return action == illgramStickerAction && peer == dialog_id && account == currentAccount
++                    && bubble == isInBubbleMode() && (bubble || account == UserConfig.selectedAccount)
++                    && owner != 0 && owner == getUserConfig().getClientUserId()
++                    && activity != null && activity == getParentActivity() && !getParentActivity().isDestroyed()
++                    && !getParentActivity().isFinishing() && source.getAsBoolean();
++        }
++
++        public boolean ready() {
++            if (!live()) return false;
++            if (!same() || isPaused() || !isLastFragment()) {
++                illgramStickerChanged();
++                return false;
++            }
++            return target.getAsBoolean();
++        }
++
++        private long price() {
++            long value = getMessagesController().getSendPaidMessagesStars(peer);
++            return value <= 0 && peer > 0 ? DialogObject.getMessagesStarsPrice(getMessagesController().isUserContactBlocked(peer)) : value;
++        }
++
++        // 跨账号气泡不能进入按全局账号构造的充值页。余额足够时仍走宿主原有付款确认。
++        private void begin(Runnable pay) {
++            if (!ready()) return;
++            if (account == UserConfig.selectedAccount || price() <= 0) {
++                pay.run();
++                return;
++            }
++            StarsController balance = StarsController.getInstance(account);
++            if (balance.balanceAvailable()) {
++                checkBalance(balance, pay);
++                return;
++            }
++            final java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean();
++            Runnable timeout = () -> {
++                if (done.compareAndSet(false, true) && ready()) unknownBalance();
++            };
++            AndroidUtilities.runOnUIThread(timeout, 8000);
++            // 固定宿主失败也会置 balanceLoaded；只有成功响应才会替换未扣预留额的余额对象。
++            final java.util.concurrent.atomic.AtomicReference<Object> previous = new java.util.concurrent.atomic.AtomicReference<>();
++            previous.set(balance.getBalance(false, () -> {
++                if (!done.compareAndSet(false, true)) return;
++                AndroidUtilities.cancelRunOnUIThread(timeout);
++                if (!ready()) return;
++                if (!balance.balanceAvailable() || balance.getBalance(false, null, false) == previous.get()) unknownBalance();
++                else checkBalance(balance, pay);
++            }, true));
++        }
++
++        private void unknownBalance() {
++            illgramStickerFailure(org.fluxgram.ui.UiText.pick("暂时无法确认余额，未发送",
++                    "Couldn’t verify the balance. Sticker not sent."));
++        }
++
++        private void checkBalance(StarsController balance, Runnable pay) {
++            if (balance.getBalance().amount < price()) {
++                illgramStickerFailure(org.fluxgram.ui.UiText.pick("余额不足。请切换到该账号充值后再发送",
++                        "Insufficient balance. Switch to this account to top up, then send again."));
++            } else pay.run();
++        }
++
++        public void accept(long stars, Runnable send) {
++            if (!consumed.compareAndSet(false, true) || !live()) return;
++            Runnable checked = () -> {
++                if (!ready()) return;
++                if (stars > 0) {
++                    StarsController balance = StarsController.getInstance(account);
++                    if (price() != stars || !balance.balanceAvailable() || balance.getBalance().amount < stars) {
++                        illgramStickerFailure(org.fluxgram.ui.UiText.pick("贴纸未发送，请核对价格和余额后重新确认",
++                                "Sticker not sent. Check the price and balance, then confirm again."));
++                        return;
++                    }
++                }
++                send.run();
++            };
++            if (!isPaused()) checked.run();
++            else if (approved && stars > 0 && same() && illgramPendingSticker == null) illgramPendingSticker = checked;
++            else illgramPendingSticker = this::changed;
++        }
++
++        private void changed() {
++            if (live()) illgramStickerChanged();
++        }
++    }
++
++    private void illgramResumeSticker() {
++        Runnable pending = illgramPendingSticker;
++        illgramPendingSticker = null;
++        if (pending != null) pending.run();
++    }
++
++    private void illgramDestroySticker() {
++        illgramStickerGeneration++;
++        illgramStickerAction = null;
++        illgramPendingSticker = null;
++    }
++
++    private void illgramStickerFailure(String text) {
++        BulletinFactory.of(this).createErrorBulletin(text).show();
++    }
++
++    private void illgramStickerChanged() {
++        if (isPaused() || isFinishing() || getParentActivity() == null) return;
++        BulletinFactory.of(this).createErrorBulletin(org.fluxgram.ui.UiText.pick(
++                "贴纸未发送，请检查收件人、输入内容和发送权限后重试",
++                "Sticker not sent. Check the recipient, message and permissions, then try again.")).show();
++    }
++
++    public java.util.function.BooleanSupplier illgramStickerTarget() {
++        final int account = currentAccount, mode = chatMode;
++        final long peer = dialog_id, topic = getTopicId(), thread = getThreadId(), subPeer = getSendMonoForumPeerId();
++        final ChatActivityEnterView input = chatActivityEnterView;
++        final String text = input == null ? "" : java.util.Objects.toString(input.getFieldText(), "");
++        final MessageObject reply = replyingMessageObject;
++        final ReplyQuote quote = replyingQuote;
++        return () -> {
++            if (isPaused() || isFinishing() || getParentActivity() == null) return false;
++            if (currentAccount == account && chatMode == mode && dialog_id == peer && getTopicId() == topic
++                    && getThreadId() == thread && getSendMonoForumPeerId() == subPeer && input == chatActivityEnterView
++                    && (input == null || text.equals(java.util.Objects.toString(input.getFieldText(), "")))
++                    && reply == replyingMessageObject && quote == replyingQuote && (quote == null || !quote.outdated)
++                    && (currentChat == null || ChatObject.canSendStickers(currentChat))
++                    && !it.belloworld.mercurygram.vault.MgVault.refusesLockedSend(currentAccount, dialog_id)) return true;
++            illgramStickerChanged();
++            return false;
++        };
++    }
++
++    public void illgramScheduleSticker(AlertsCreator.ScheduleDatePickerDelegate send) {
++        final java.util.function.BooleanSupplier valid = illgramStickerTarget();
++        final java.util.concurrent.atomic.AtomicReference<Runnable> selected = new java.util.concurrent.atomic.AtomicReference<>();
++        // 日期按钮回调先于底部面板退场，取消时没有待执行的发送动作。
++        BottomSheet.Builder picker = AlertsCreator.createScheduleDatePickerDialog(getParentActivity(), dialog_id,
++                (notify, date, repeat) -> selected.compareAndSet(null, () -> send.didSelectDate(notify, date, repeat)), themeDelegate);
++        if (picker == null) {
++            illgramStickerChanged();
++            return;
++        }
++        picker.create().setOnDismissListener(dialog -> {
++            Runnable next = selected.getAndSet(null);
++            if (next != null && valid.getAsBoolean()) next.run();
++        });
+     }
+
+@@ -31768,4 +31988,5 @@
+         if (starReactionsOverlay != null) {
+             starReactionsOverlay.bringToFront();
+         }
++        illgramResumeSticker();
+     }
+@@ -34446,8 +34667,8 @@
+             };
+             updateGreetingLock();
+-            greetingsViewContainer.setListener((sticker) -> {
++            greetingsViewContainer.setListener((sticker) -> illgramConfirmSticker(sticker, null, () -> {
+                 animatingDocuments.put(sticker, 0);
+                 SendMessagesHelper.getInstance(currentAccount).sendSticker(sticker, null, dialog_id, null, null, null, replyingQuote, null, true, 0, 0, false, null, getMessageChatSendParams(), 0, getSendMonoForumPeerId(), getSendMessageSuggestionParams());
+-            });
++            }));
+ //            greetingsViewContainer.setBackground(Theme.createServiceDrawable(AndroidUtilities.dp(16), greetingsViewContainer, contentView, getThemedPaint(Theme.key_paint_chatActionBackground)));
+             emptyViewContent = new LinearLayout(getContext());
+@@ -34495,8 +34716,8 @@
+                     };
+                     updateGreetingLock();
+-                    greetingsViewContainer.setListener((sticker) -> {
++                    greetingsViewContainer.setListener((sticker) -> illgramConfirmSticker(sticker, null, () -> {
+                         animatingDocuments.put(sticker, 0);
+                         SendMessagesHelper.getInstance(currentAccount).sendSticker(sticker, null, dialog_id, null, null, null, replyingQuote, null, true, 0, 0, false, null, getMessageChatSendParams(), 0, getSendMonoForumPeerId(), getSendMessageSuggestionParams());
+-                    });
++                    }));
+ //                    greetingsViewContainer.setBackground(Theme.createServiceDrawable(AndroidUtilities.dp(16), greetingsViewContainer, contentView, getThemedPaint(Theme.key_paint_chatActionBackground)));
+                     if (userInfo != null && userInfo.business_intro != null) {
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/ChatActivityEnterView.java
+@@ -820,4 +820,39 @@
+     private float startedDraggingX = -1;
+     private float distCanMove = dp(80);
++    // illgram 2026-12-30，快速松手时麦克风可能还没启动，等原生录音开始后再暂停。
++    private boolean illgramVoiceReady, illgramPauseRequested;
++
++    private boolean illgramOwnsVoiceRecorder() {
++        return !org.telegram.ui.IllgramFeatures.on("voice") || MediaController.getInstance().getRecordingGuid() == recordingGuid;
++    }
++
++    private boolean illgramCanResumeVoice() {
++        if (illgramOwnsVoiceRecorder()) return true;
++        if (!destroyed && parentFragment != null) {
++            BulletinFactory.of(parentFragment).createErrorBulletin(org.fluxgram.ui.UiText.pick(
++                    "这条语音无法续录，仍可发送或删除", "You can still send or delete this voice message, but cannot resume recording.")).show();
++        }
++        return false;
++    }
++
++    private boolean illgramReviewVoice() {
++        if (parentFragment == null || !org.telegram.ui.IllgramFeatures.on("voice")) return false;
++        if (recordingAudioVideo && !illgramPauseRequested) {
++            illgramPauseRequested = true;
++            if (illgramVoiceReady) illgramPauseForReview();
++        }
++        return true;
++    }
++
++    private void illgramPauseForReview() {
++        final MediaController recorder = MediaController.getInstance();
++        if (destroyed || !recordingAudioVideo || recorder.getRecordingGuid() != recordingGuid
++                || recorder.isRecordingPaused()) return;
++        if (sendButtonVisible) calledRecordRunnable = true;
++        recorder.toggleRecordingPause(voiceOnce);
++        delegate.needStartRecordAudio(0);
++        if (slideText != null) slideText.setEnabled(false);
++    }
++
+     private boolean recordingAudioVideo;
+     public int recordingGuid;
+@@ -1184,4 +1219,5 @@
+                 startedDraggingX = -1;
+                 TL_stories.StoryItem storyItem = delegate != null ? delegate.getReplyToStory() : null;
++                illgramVoiceReady = illgramPauseRequested = false;
+                 MediaController.getInstance().startRecording(currentAccount, dialog_id, replyingMessageObject, getThreadMessage(), storyItem, recordingGuid, true, parentFragment != null ? parentFragment.getMessageChatSendParams() : null, getSendMonoForumPeerId(), getSendMessageSuggestionParams());
+                 recordingAudioVideo = true;
+@@ -2779,5 +2815,10 @@
+                         delegate.toggleVideoRecordingPause();
+                     } else {
++                        if (!illgramCanResumeVoice()) {
++                            pausePressed = oncePressed = false;
++                            return true;
++                        }
+                         final Runnable resume = () -> {
++                            if (!illgramCanResumeVoice()) return;
+                             if (!MediaController.getInstance().isRecordingPaused()) {
+                                 MessagesController.getGlobalMainSettings().edit().putInt("voicepausehint", 3).apply();
+@@ -2805,4 +2846,5 @@
+                         if (MediaController.getInstance().isRecordingPaused() && (audioTimelineView.getAudioLeft() > 0.01f || audioTimelineView.getAudioRight() < 0.99f)) {
+                             final Runnable trim = () -> {
++                                if (!illgramCanResumeVoice()) return;
+                                 millisecondsRecorded = audioTimelineView.getAudioRightMs() - audioTimelineView.getAudioLeftMs();
+                                 MediaController.getInstance().trimCurrentRecording(audioTimelineView.getAudioLeftMs(), audioTimelineView.getAudioRightMs(), resume);
+@@ -4412,4 +4454,5 @@
+                                 sendButton.setEffect(effectId = 0);
+                             } else {
++                                if (illgramReviewVoice()) return true;
+                                 if (recordingAudioVideo && isInScheduleMode()) {
+                                     AlertsCreator.createScheduleDatePickerDialog(parentActivity, parentFragment.getDialogId(), (notify, scheduleDate, scheduleRepeatPeriod) -> MediaController.getInstance().stopRecording(1, notify, scheduleDate, false, 0), () -> MediaController.getInstance().stopRecording(0, false, 0, false, 0), resourcesProvider);
+@@ -4565,4 +4608,5 @@
+                                 delegate.needShowMediaBanHint();
+                             } else {
++                                if (illgramReviewVoice()) return true;
+                                 if (AlertsCreator.needsPaidMessageAlert(currentAccount, dialog_id)) {
+                                     if (sendButtonVisible) {
+@@ -5566,7 +5610,8 @@
+             new File(audioToSendPath).delete();
+         }
+-        MediaController.getInstance().cleanRecording(true);
++        final boolean releaseRecorder = audioToSend == null || illgramOwnsVoiceRecorder();
++        if (releaseRecorder) MediaController.getInstance().cleanRecording(true);
+         MediaDataController.getInstance(currentAccount).pushDraftVoiceMessage(dialog_id, parentFragment != null && parentFragment.isTopic ? parentFragment.getTopicId() : 0, null);
+-        MediaController.getInstance().stopRecording(0, false, 0, false, 0);
++        if (releaseRecorder) MediaController.getInstance().stopRecording(0, false, 0, false, 0);
+         millisecondsRecorded = 0;
+         hideRecordedAudioPanel(false);
+@@ -6649,7 +6694,8 @@
+             new File(audioToSendPath).delete();
+         }
+-        MediaController.getInstance().cleanRecording(true);
++        final boolean releaseRecorder = audioToSend == null || illgramOwnsVoiceRecorder();
++        if (releaseRecorder) MediaController.getInstance().cleanRecording(true);
+         MediaDataController.getInstance(currentAccount).pushDraftVoiceMessage(dialog_id, parentFragment != null && parentFragment.isTopic ? parentFragment.getTopicId() : 0, null);
+-        MediaController.getInstance().stopRecording(0, false, 0, false, 0);
++        if (releaseRecorder) MediaController.getInstance().stopRecording(0, false, 0, false, 0);
+         cancelVoiceTranscription();
+         if (processSendingText(text, notify, scheduleDate, scheduleRepeatPeriod, payStars)) {
+@@ -8977,4 +9023,6 @@
+         calledRecordRunnable = true;
+         recordingAudioVideo = true;
++        illgramVoiceReady = true;
++        illgramPauseRequested = false;
+         if (delegate != null) {
+             delegate.needStartRecordAudio(1);
+@@ -11845,5 +11893,5 @@
+                     MediaController.getInstance().cleanupPlayer(true, true);
+                 }
+-                MediaController.getInstance().cleanRecording(false);
++                if (illgramOwnsVoiceRecorder()) MediaController.getInstance().cleanRecording(false);
+                 MediaDataController.getInstance(currentAccount).pushDraftVoiceMessage(dialog_id, parentFragment != null && parentFragment.isTopic ? parentFragment.getTopicId() : 0, null);
+                 if (audioTimelineView != null && audioTimelineView.needsCut()) {
+@@ -11957,5 +12005,5 @@
+                     delegate.toggleVideoRecordingPause();
+                 } else {
+-                    if (MediaController.getInstance().isRecordingPaused())
++                    if (!illgramOwnsVoiceRecorder() || MediaController.getInstance().isRecordingPaused())
+                         return alertShown;
+                     if (sendButtonVisible) {
+@@ -17393,7 +17441,16 @@
+         if (isInScheduleMode() && scheduleDate == 0) {
+-            AlertsCreator.createScheduleDatePickerDialog(parentActivity, parentFragment.getDialogId(), (n, s, r) -> onStickerSelected(sticker, query, parent, sendAnimationData, clearsInputField, n, s, r), resourcesProvider);
++            parentFragment.illgramScheduleSticker((n, s, r) -> onStickerSelected(sticker, query, parent, sendAnimationData, clearsInputField, n, s, r));
+-        } else {
++            return;
++        }
++        final Object stickerPage = parentFragment;
++        final ChatActivity.IllgramStickerPayment payment = parentFragment == null || sticker == null || MessageObject.isGifDocument(sticker)
++                ? null : parentFragment.new IllgramStickerPayment(sticker,
++                        () -> !destroyed && parentFragment == stickerPage && parentFragment.getChatActivityEnterView() == this
++                                && currentAccount == parentFragment.getCurrentAccount() && dialog_id == parentFragment.getDialogId());
++        final java.util.function.BiConsumer<Long, Runnable> afterPrice = payment == null ? (stars, send) -> send.run() : payment::accept;
++        final Runnable selected = () -> {
+-            AlertsCreator.ensurePaidMessageConfirmation(currentAccount, dialog_id, 1, stars -> {
++            AlertsCreator.ensurePaidMessageConfirmation(currentAccount, dialog_id, 1, stars -> afterPrice.accept(stars, () -> {
+                 final Runnable runnable = () -> {
++                    if (payment != null && !payment.ready()) return;
+                     if (slowModeTimer > 0 && !isInScheduleMode()) {
+                         if (delegate != null) {
+@@ -17422,5 +17479,7 @@
+                 }
+-            });
++            }));
+-        }
++        };
++        if (parentFragment == null) selected.run();
++        else parentFragment.illgramConfirmSticker(sticker, parent, selected, payment);
+     }
+
+@@ -18176,4 +18235,8 @@
+     @Override
+     public void didReceivedNotification(int id, int account, Object... args) {
++        // 试听开启时按录制编号区分输入框，关闭时保留原版无参数通知。
++        if ((id == NotificationCenter.recordPaused || id == NotificationCenter.recordResumed)
++                && args.length > 0 && args[0] instanceof Integer
++                && (destroyed || account != currentAccount || (Integer) args[0] != recordingGuid)) return;
+         if (id == NotificationCenter.aiChatStyleUpdated) { // [AI-ALWAYS] set here, on another device or reverted after an error
+             if (account == currentAccount && args.length > 0 && (long) args[0] == aiDialogId()) updateAiAlways();
+@@ -18262,4 +18325,8 @@
+                 recordDot.enterAnimation = false;
+             }
++            if (audio) {
++                illgramVoiceReady = true;
++                if (illgramPauseRequested) illgramPauseForReview();
++            }
+         } else if (id == NotificationCenter.recordPaused) {
+             recordingAudioVideo = false;
+@@ -18274,4 +18341,6 @@
+             }
+         } else if (id == NotificationCenter.recordResumed) {
++            illgramPauseRequested = false;
++            if (!isInVideoMode()) illgramVoiceReady = true;
+             pausePreviewPendingUntil = 0; // [VOICE-PAUSE-FLICKER]
+             audioToSend = null;
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java b/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MediaController.java
+@@ -2049,4 +2049,9 @@
+     }
+
++    // illgram 2026-12-30，试听时把录制编号随事件传递，避免同账号的其他输入框丢失待发语音。
++    private Object[] illgramVoiceEvent() {
++        return org.telegram.ui.IllgramFeatures.on("voice") ? new Object[]{recordingGuid} : new Object[0];
++    }
++
+     private boolean isNearToSensor(float value) {
+         return value < 5.0f && value != proximitySensor.getMaximumRange();
+@@ -4599,5 +4604,5 @@
+                 requestRecordAudioFocus(true);
+                 NotificationCenter.getInstance(recordingCurrentAccount).postNotificationName(
+-                        NotificationCenter.recordResumed
++                        NotificationCenter.recordResumed, illgramVoiceEvent()
+                 );
+             }
+@@ -4631,5 +4636,5 @@
+                 );
+                 NotificationCenter.getInstance(recordingCurrentAccount).postNotificationName(
+-                        NotificationCenter.recordPaused
++                        NotificationCenter.recordPaused, illgramVoiceEvent()
+                 );
+                 NotificationCenter.getInstance(recordingCurrentAccount).postNotificationName(
+@@ -4911,5 +4916,5 @@
+         recordMonoForumPeerId = monoForumPeerId;
+         recordMonoForumSuggestionParams = suggestionParams;
+-        NotificationCenter.getInstance(recordingCurrentAccount).postNotificationName(NotificationCenter.recordPaused);
++        NotificationCenter.getInstance(recordingCurrentAccount).postNotificationName(NotificationCenter.recordPaused, illgramVoiceEvent());
+         NotificationCenter.getInstance(recordingCurrentAccount).postNotificationName(NotificationCenter.audioDidSent, recordingGuid, recordingAudio, recordingAudioFile.getAbsolutePath(), true, draft.left, draft.right);
+         return true;
+@@ -5010,5 +5015,5 @@
+                 audioToSend.attributes.clear();
+                 audioToSend.attributes.add(attributeAudio);
+-                NotificationCenter.getInstance(recordingCurrentAccount).postNotificationName(NotificationCenter.recordPaused);
++                NotificationCenter.getInstance(recordingCurrentAccount).postNotificationName(NotificationCenter.recordPaused, illgramVoiceEvent());
+                 NotificationCenter.getInstance(recordingCurrentAccount).postNotificationName(NotificationCenter.audioDidSent, recordingGuid, audioToSend, recordingAudioFileToSend.getAbsolutePath(), true, draft.left, draft.right);
+             });
+@@ -5148,5 +5153,5 @@
+                         audioToSend.attributes.clear();
+                         audioToSend.attributes.add(attributeAudio);
+-                        NotificationCenter.getInstance(recordingCurrentAccount).postNotificationName(NotificationCenter.recordPaused);
++                        NotificationCenter.getInstance(recordingCurrentAccount).postNotificationName(NotificationCenter.recordPaused, illgramVoiceEvent());
+                         NotificationCenter.getInstance(recordingCurrentAccount).postNotificationName(NotificationCenter.audioDidSent, recordingGuid, audioToSend, recordingAudioFileToSend.getAbsolutePath());
+                         requestRecordAudioFocus(false);
+@@ -5189,5 +5194,5 @@
+                         recordQueue.postRunnable(recordRunnable);
+
+-                        NotificationCenter.getInstance(recordingCurrentAccount).postNotificationName(NotificationCenter.recordResumed);
++                        NotificationCenter.getInstance(recordingCurrentAccount).postNotificationName(NotificationCenter.recordResumed, illgramVoiceEvent());
+                     });
+                 });
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/Components/InstantCameraView2.java b/TMessagesProj/src/main/java/org/telegram/ui/Components/InstantCameraView2.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/Components/InstantCameraView2.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/Components/InstantCameraView2.java
+@@ -737,7 +737,8 @@
+                 } else if (resumeNotificationPending) {
+                     resumeNotificationPending = false;
+                     NotificationCenter.getInstance(currentAccount).postNotificationName(
+-                            NotificationCenter.recordResumed
++                            NotificationCenter.recordResumed,
++                            org.telegram.ui.IllgramFeatures.on("voice") ? new Object[]{recordingGuid} : new Object[0]
+                     );
+                 }
+             } else {

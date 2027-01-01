@@ -1,0 +1,6 @@
+App recompiled from extracted source with a new local test key. Existing ARM64 JNI library reused.
+All upstream archive hashes and the source input SBOM checked.
+ZIP entries 18 Differing entries ['META-INF/LOCALTES.RSA']
+classes.dex d3c5f40bbd3f06da942e43314aed7fc52aacecf4c4b4900dac26e39d1dc1963d d3c5f40bbd3f06da942e43314aed7fc52aacecf4c4b4900dac26e39d1dc1963d
+lib/arm64-v8a/libtdjsonjava.so b6dd60dcb20119d2693b06fe9d24134e8b2c6a48d073b68443885ed7fc7d9e77 b6dd60dcb20119d2693b06fe9d24134e8b2c6a48d073b68443885ed7fc7d9e77
+Final source archive contains the updated device tests and guide. All application inputs and upstream archives match the copy used to recompile.

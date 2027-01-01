@@ -1,0 +1,86 @@
+    // SPDX-License-Identifier: GPL-2.0-or-later
+    public static void main(String[] args) {
+        mixed = true;
+        // 包含等待选择、环境不可读、未完成添加、已打开登录页但环境不匹配。
+        AccountRoute.waiting.add(7);
+        AccountRoute.logins.put(7, new AccountRoute.Login(false, true, "unavailable"));
+        AccountRoute.logins.put(49, AccountRoute.UNREADABLE);
+        AccountRoute.logins.put(90, new AccountRoute.Login(true, true, AccountRoute.FOLLOW));
+        AccountRoute.logins.put(140, new AccountRoute.Login(false, false, AccountRoute.FOLLOW));
+        UserConfig.screens.addAll(List.of(7, 49, 90, 140));
+        restart(200);
+        Set<Integer> blocked = new TreeSet<>(AccountRoute.logins.keySet());
+        Set<Integer> touched = new TreeSet<>(network);
+        touched.retainAll(blocked);
+        assert touched.isEmpty() : "启动时创建了受阻连接 " + touched;
+        assert started.equals(Set.of(199)) : "没有优先启动当前账号";
+        // 171 已入队，轮到前变成 WAIT。推送和注册不能绕过。
+        AccountRoute.waiting.add(171);
+        blocked.add(171);
+        SharedConfig.pushType = 10;
+        SharedConfig.pushString = "A";
+        SharedConfig.pushStringSimple = "B";
+        register(171, 10, "A");
+        simple(171, "B");
+        waking = true;
+        push("9000000171");
+        flushUi();
+        waking = false;
+        ConnectionsManager.failed.add(181);
+        for (int step = 0; !ticks.isEmpty(); step++) {
+            assert step < 500 : "受阻槽不应反复进入错峰队列";
+            int before = started.size();
+            ticks.remove().run();
+            flushUi();
+            assert started.size() - before <= 1 : "错峰被绕过";
+        }
+        Set<Integer> expected = new TreeSet<>(UserConfig.saved);
+        expected.removeAll(blocked);
+        assert registered.isEmpty() : registered;
+        assert network.equals(expected) && started.equals(expected) && contacts.equals(expected);
+        assert resumed.equals(expected) && media.equals(expected) && bound.equals(expected);
+        assert ConnectionsManager.requests.keySet().equals(expected);
+        // 网络线程首次创建失败，退避期间线路变为 WAIT，恢复后只重试该账号。
+        assert retries.size() == 1;
+        var beforeRetry = Map.copyOf(ConnectionsManager.requests);
+        AccountRoute.waiting.add(181);
+        retries.remove().run();
+        assert beforeRetry.equals(ConnectionsManager.requests) : "重试越过 WAIT";
+        AccountRoute.waiting.remove(181);
+        retries.remove().run();
+        assert retries.isEmpty() && ConnectionsManager.requests.get(181) == beforeRetry.get(181) + 1;
+        assert ConnectionsManager.requests.get(181) > ConnectionsManager.requests.get(180) : "可用账号缺少重试";
+        System.out.printf("合成槽=200 受阻=%d 受阻请求=0 完成启动=%d%n", blocked.size(), network.size());
+        assert checks.size() == 1;
+        checks.remove().run();
+        assert ticks.size() == 1;
+        ticks.remove().run();
+        flushUi();
+        assert network.equals(expected) && registered.isEmpty() : "WAIT 复查越过限制";
+        AccountRoute.waiting.remove(171);
+        checks.remove().run();
+        flushUi();
+        assert ticks.size() == 1;
+        ticks.remove().run();
+        flushUi();
+        expected.add(171);
+        assert network.equals(expected) && resumed.equals(expected) && checks.isEmpty();
+        assert registered.equals(List.of("171-A", "171-B")) : registered;
+
+        // 选中的是中断添加槽，不能为了取时间提前开网。
+        AccountRoute.logins.put(199, new AccountRoute.Login(true, true, AccountRoute.FOLLOW));
+        restart(200);
+        assert !network.contains(199) && !started.contains(199);
+        flushUi();
+        // 90 号已由用户主动继续添加。只有恢复了原线路且入口匹配，才能进入原生初始化。
+        AccountRoute.entryTypes.put(90, true);
+        AccountRoute.pending.put(90, AccountRoute.FOLLOW);
+        for (int step = 0; !ticks.isEmpty(); step++) {
+            assert step < 500;
+            ticks.remove().run();
+            flushUi();
+        }
+        assert AccountRoute.applied.contains(90) && ConnectionsManager.requests.containsKey(90);
+        assert !ConnectionsManager.requests.containsKey(199);
+    }
+}

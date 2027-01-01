@@ -1,0 +1,20 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/FileUploadOperation.java b/TMessagesProj/src/main/java/org/telegram/messenger/FileUploadOperation.java
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/FileUploadOperation.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/FileUploadOperation.java
+@@ -20,4 +20,5 @@
+ import org.telegram.tgnet.TLObject;
+ import org.telegram.tgnet.TLRPC;
++import org.telegram.ui.IllgramFeatures;
+
+ import java.io.File;
+@@ -338,6 +339,8 @@
+                 }
+                 maxRequestsCount = Math.max(1, (slowNetwork ? maxUploadingSlowNetworkKBytes : maxUploadingKBytes) / uploadChunkSize);
+-                // TDLib uploads premium files over 8 sessions.
+-                uploadConnectionsCount = AccountInstance.getInstance(currentAccount).getUserConfig().isPremium() ? ConnectionsManager.UploadConnectionsCountPremium : 4;
++                // illgram 2026-12-30：只调整客户端分片调度，沿用原生连接池、分片限额和慢网单路。
++                boolean fullPool = AccountInstance.getInstance(currentAccount).getUserConfig().isPremium()
++                        || (!slowNetwork && IllgramFeatures.on("fastupload"));
++                uploadConnectionsCount = fullPool ? ConnectionsManager.UploadConnectionsCountPremium : 4;
+
+                 if (isEncrypted) {

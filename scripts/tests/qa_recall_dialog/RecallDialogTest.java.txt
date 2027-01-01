@@ -1,0 +1,451 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+package org.fluxgram.ui;
+
+import android.animation.*;
+import android.Manifest;
+import android.app.Activity;
+import android.app.Dialog;
+import android.content.ContentProvider;
+import android.content.pm.PackageManager;
+// EXPORT_IMPORTS_CODE
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.os.*;
+import android.view.*;
+import android.view.animation.*;
+import android.widget.ImageView;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.Toast;
+import java.io.*;
+import java.nio.*;
+import java.nio.charset.*;
+import java.util.*;
+import java.util.concurrent.*;
+import org.junit.*;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.annotation.*;
+import org.robolectric.shadows.ShadowLooper;
+import org.robolectric.shadows.ShadowToast;
+import static org.junit.Assert.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(manifest = Config.NONE, sdk = 34)
+@LooperMode(LooperMode.Mode.PAUSED)
+public class RecallDialogTest {
+  static final int PHOTO = 1, FILE = 2, MAX_BYTES = 8 * 1024 * 1024;
+  static class ApplicationLoader {
+    static Handler applicationHandler = new Handler(Looper.getMainLooper());
+  }
+  static class AndroidUtilities {
+    // UI_CODE
+    static Activity findActivity(android.content.Context c) { while (!(c instanceof Activity)) c = ((android.content.ContextWrapper)c).getBaseContext(); return (Activity)c; }
+    static int dp(int n) { return n; }
+    static String generateFileName(int type, String ext) { return "IMG_test." + ext; }
+  }
+  static class KeyboardHide { static boolean start(View v, Runnable r) { return false; } }
+  static class Utilities { interface Callback<T> { void run(T arg); } }
+  static class NotificationCenter {
+    static int emojiLoaded;
+    static NotificationCenter getGlobalInstance() { return new NotificationCenter(); }
+    void removeObserver(Object o, int id) {}
+  }
+  static class FileLog { static void e(Throwable e) { throw new AssertionError(e); } }
+  static class AlertDialog extends Dialog {
+    static final int ALERT_TYPE_MESSAGE = 0;
+    Utilities.Callback<Runnable> overridenDissmissListener;
+    OnDismissListener onDismissListener;
+    AlertDialog cancelDialog;
+    View containerView;
+    Runnable showRunnable = this::show;
+    void releaseBlurSnapshot() {}
+    void startEnterDim() {}
+    void animateDim(float f) {}
+    // DISMISS_CODE
+    String message;
+    ImageView picture;
+    interface Action { void onClick(AlertDialog d, int which); }
+    Action neutral, positiveButtonListener, negativeButtonListener, neutralButtonListener;
+    boolean dismissDialogByButtons = true;
+    class Control extends Button {
+      Control(String text) {
+        super(AlertDialog.this.getContext());
+        setText(text);
+        ((LinearLayout)containerView).addView(this);
+      }
+      boolean isLoading() { return false; }
+    }
+    Control save, accept, cancel, other;
+    AlertDialog(Activity activity, int type) {
+      super(activity);
+      animatesWindow = Build.VERSION.SDK_INT >= 30;
+      windowContentView = containerView = new LinearLayout(activity);
+      ((LinearLayout)containerView).setOrientation(LinearLayout.VERTICAL);
+      setContentView(containerView);
+    }
+    void setMessage(String text) { message = text; }
+    void setNeutralButton(String text, Action a) {
+      neutral = neutralButtonListener = a;
+      Control textView = other = new Control(text);
+      // NEUTRAL_CODE
+    }
+    void setNegativeButton(String text, Action a) {
+      negativeButtonListener = a;
+      Control textView = cancel = new Control(text);
+      // NEGATIVE_CODE
+    }
+    void setPositiveButton(String text, Action a) {
+      positiveButtonListener = a;
+      Control textView = accept = new Control(text);
+      // POSITIVE_CODE
+    }
+    void setItems(CharSequence[] items, OnClickListener onClickListener) {
+      assertEquals(1, items.length);
+      Control cell = save = new Control(items[0].toString());
+      cell.setTag(0);
+      // ITEM_CODE
+    }
+    static class Builder {
+      AlertDialog d;
+      Builder(Activity a) { d = new AlertDialog(a, 0); }
+      void setTitle(String s) { d.setTitle(s); }
+      void setNegativeButton(String text, Action a) { d.setNegativeButton(text, a); }
+      void setNeutralButton(String text, Action a) { d.setNeutralButton(text, a); }
+      void setItems(CharSequence[] items, OnClickListener action) { d.setItems(items, action); }
+      void setView(ImageView v) { d.picture = v; ((LinearLayout)d.containerView).addView(v); }
+      void setMessageTextViewClickable(boolean b) {}
+      void setMessage(String s) { d.setMessage(s); }
+      AlertDialog create() { return d; }
+    }
+  }
+  static class Layout {
+    boolean isTransitionAnimationInProgress() { return false; }
+    boolean isSwipeInProgress() { return false; }
+    boolean checkTransitionAnimation() { return false; }
+    boolean isShown() { return false; }
+    boolean showDialog(Dialog d) { return false; }
+  }
+  static class BaseFragment {
+    Layout parentLayout = new Layout();
+    List<Layout> sheetsStack;
+    Dialog visibleDialog;
+    int closes;
+    void onDialogDismiss(Dialog d) { assertSame(d, getVisibleDialog()); closes++; }
+    // FRAGMENT_CODE
+  }
+  static class MessageObject {
+    int currentAccount, illgramRecallKind, date = 120;
+    long illgramRecallTime = 400;
+    Object mgVaultText;
+    boolean mgDeletedGhost = true, scheduled, isRestrictedMessage;
+    MessageObject messageOwner = this;
+    Long from_id = 10L;
+    int getId() { return 17; }
+    long getDialogId() { return 10; }
+    static long getPeerId(Long peer) { return peer; }
+  }
+  static class ChatActivity extends BaseFragment {
+    static final int MODE_DEFAULT = 0;
+    Activity activity;
+    MessageObject item = new MessageObject();
+    boolean isTopic, paused;
+    Activity getParentActivity() { return activity; }
+    int getCurrentAccount() { return 0; }
+    long getDialogId() { return 10; }
+    int getChatMode() { return 0; }
+    boolean isInPreviewMode() { return false; }
+    boolean isThreadChat() { return false; }
+    boolean mgAdapterUsable() { return true; }
+    boolean isPaused() { return paused; }
+    Map<Integer, MessageObject> mgMessagesDict0() { return Map.of(17, item); }
+  }
+  static class UserConfig { static int selectedAccount; }
+  static class SharedConfig { static String passcodeHash = ""; static boolean allowScreenCapture; }
+  static class IllgramFeatures { static boolean on(String key) { return true; } }
+  static class UiText { static String pick(String a, String b) { return a; } }
+  static class Row {
+    int kind, id = 17, date = 120;
+    long sender = 10, peer = 10, received = 400;
+    String text = "旧说明";
+    String fileName = "合成.txt";
+  }
+  static class State {
+    int slot, photos = 100, filesSince = 100;
+    Row row = new Row();
+    boolean current() { return true; }
+    boolean enabled() { return true; }
+    boolean sameVault(State now) { return this == now; }
+    State live() { return RecallSettings.active(slot); }
+    boolean permits(State now, int scope) {
+      assertEquals(row.kind == PHOTO ? 4 : 5, scope);
+      return sameVault(now) && (scope == 4 ? photos > 0 : filesSince > 0);
+    }
+    State files() { return this; }
+    Row get(long peer, int id) { return row; }
+  }
+  static class RecallSettings {
+    static State s;
+    static Executor IO;
+    static State active(int slot) { return s; }
+    static State status(int slot) { return slot == s.slot ? s : null; }
+    static void failure(State s) { fail("无法读取合成副本"); }
+  }
+  static class PrivateRecalls {
+    interface Listener { void reset(int slot, long peer, Set<Integer> ids); }
+    interface Loaded { boolean show(List<Row> rows); default void unavailable() {} }
+    static void observe(Object o) {}
+    static void detach(Object o) {}
+    static boolean visibleId(State s, long peer, int id) { return true; }
+    static boolean allowedNow(State s, long peer) { return true; }
+    static boolean eligible(State s, long peer, MessagesStorage db) { return true; }
+    static boolean editsEnabled(int slot) { return true; }
+    static boolean available(int slot, long peer) { return true; }
+    static boolean editCandidate(int slot, long peer, MessageObject item) { return false; }
+    static void history(int slot, long peer, int id, Loaded done) { done.show(List.of(new Row())); }
+    static void remove(int slot, long peer, Set<Integer> ids) { fail("误清除"); }
+  }
+  static class MessagesStorage {
+    static MessagesStorage getInstance(int slot) { return new MessagesStorage(); }
+    MessagesStorage getStorageQueue() { return this; }
+    boolean postRunnable(Runnable r) { AndroidUtilities.runOnUIThread(r); return true; }
+  }
+  static class RecallAttachment {
+    static final int PHOTO = 1, FILE = 2;
+    static final int MAX_BYTES = RecallDialogTest.MAX_BYTES;
+    static byte[] data;
+    static int reads;
+    byte[] get(long peer, int id, int kind) {
+      reads++;
+      if (data != null) return data.clone();
+      if (kind == FILE) return "合成文本".getBytes(StandardCharsets.UTF_8);
+      ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+      Bitmap.createBitmap(16, 12, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 90, bytes);
+      return bytes.toByteArray();
+    }
+  }
+  // EXPORT_CODE
+  static class RecallMedia {
+    static RecallAttachment attachments(State s) { return new RecallAttachment(); }
+    // PREVIEW_CODE
+  }
+  static class MgChatGhostController {
+    final ChatActivity host;
+    // CONTROLLER_CODE
+  }
+  final ChatActivity host = new ChatActivity();
+  final MgChatGhostController ghost = new MgChatGhostController(host);
+  final ShadowLooper ui = Shadows.shadowOf(Looper.getMainLooper());
+  final ExecutorService worker = Executors.newSingleThreadExecutor();
+  final List<Future<?>> jobs = new ArrayList<>();
+
+  @Before public void setUp() {
+    host.activity = Robolectric.buildActivity(Activity.class).setup().get();
+    RecallSettings.s = new State();
+    RecallAttachment.reads = UserConfig.selectedAccount = 0;
+    RecallAttachment.data = null;
+    RecallSettings.IO = job -> jobs.add(worker.submit(job));
+  }
+  @After public void tearDown() {
+    worker.shutdownNow();
+    RecallSettings.IO = null;
+  }
+  // 读取和发布前均需主线程与存储队列回查，等待后台任务期间继续处理宿主主队列。
+  private void finishIO(int expected) throws Exception {
+    assertEquals(expected, jobs.size());
+    for (Future<?> job : jobs) {
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+      while (!job.isDone() && System.nanoTime() < deadline) {
+        ui.idle();
+        Thread.sleep(5);
+      }
+      job.get(1, TimeUnit.SECONDS);
+    }
+    jobs.clear();
+    ui.idleFor(350, TimeUnit.MILLISECONDS);
+  }
+  private AlertDialog prompt(int kind) {
+    host.item.illgramRecallKind = RecallSettings.s.row.kind = kind;
+    ghost.confirmRemove(host.item);
+    AlertDialog prompt = (AlertDialog)host.getVisibleDialog();
+    ui.idleFor(350, TimeUnit.MILLISECONDS);
+    assertTrue(prompt.isShowing());
+    assertTrue(prompt.getWindow().getDecorView().isAttachedToWindow());
+    assertNotNull(prompt.neutral);
+    return prompt;
+  }
+  private AlertDialog open(int kind) throws Exception {
+    AlertDialog prompt = prompt(kind);
+    assertTrue(prompt.other.performClick());
+    assertTrue("必须执行宿主退场动画", prompt.exiting);
+    assertSame("窗口结束前宿主应保留原对话框", prompt, host.getVisibleDialog());
+    assertEquals(0, RecallAttachment.reads);
+    ui.idleFor(700, TimeUnit.MILLISECONDS);
+    assertEquals("必须完成真实关闭回调", 1, host.closes);
+    finishIO(kind == 0 ? 0 : 1);
+    AlertDialog next = (AlertDialog)host.getVisibleDialog();
+    assertNotNull("旧弹窗已关闭，但目标未打开，类型 " + kind, next);
+    assertTrue(next.isShowing());
+    return next;
+  }
+  @Test public void photo() throws Exception { assertNotNull(open(PHOTO).picture.getDrawable()); }
+  @Test public void document() throws Exception { assertTrue(open(FILE).message.contains("合成文本")); }
+  @Test public void editing() throws Exception { assertTrue(open(0).message.contains("旧说明")); }
+  @Test public void caption() {
+    host.item.illgramRecallKind = PHOTO;
+    assertTrue(ghost.canShowHistory(host.item));
+    ghost.showHistory(host.item);
+    ui.idle();
+    assertTrue(((AlertDialog)host.getVisibleDialog()).message.contains("旧说明"));
+  }
+
+  // 只替代系统媒体库。正式导出类经 ContentResolver 写入、回读并发布到测试私有目录。
+  public static class Library extends ContentProvider {
+    File file;
+    ContentValues pending;
+    Uri collection;
+    int updates, published, deleted;
+    boolean reject, switchAccount;
+    @Override public boolean onCreate() { return true; }
+    @Override public Uri insert(Uri uri, ContentValues values) {
+      assertNull(pending);
+      assertEquals(Integer.valueOf(1), values.getAsInteger(MediaStore.MediaColumns.IS_PENDING));
+      collection = uri;
+      pending = new ContentValues(values);
+      file = new File(getContext().getCacheDir(), "合成副本");
+      Uri target = Uri.withAppendedPath(uri, "1");
+      // 将模拟媒体库的 URI 映射到同一份临时文件，保留真实文件流和逐字节回读。
+      var resolver = Shadows.shadowOf(getContext().getContentResolver());
+      resolver.registerOutputStreamSupplier(target, () -> {
+        try { return new FileOutputStream(file); }
+        catch (IOException error) { throw new AssertionError(error); }
+      });
+      resolver.registerInputStreamSupplier(target, () -> {
+        try { return new FileInputStream(file); }
+        catch (IOException error) { throw new AssertionError(error); }
+      });
+      if (switchAccount) AndroidUtilities.runOnUIThread(() -> UserConfig.selectedAccount = 1);
+      return target;
+    }
+    @Override public int update(Uri uri, ContentValues values, String where, String[] args) {
+      assertEquals(Integer.valueOf(0), values.getAsInteger(MediaStore.MediaColumns.IS_PENDING));
+      updates++;
+      if (reject) return 0;
+      published++;
+      return 1;
+    }
+    @Override public int delete(Uri uri, String where, String[] args) {
+      deleted++;
+      return file.delete() ? 1 : 0;
+    }
+    @Override public String getType(Uri uri) { return null; }
+    @Override public Cursor query(Uri u, String[] cols, String where, String[] args, String order) { return null; }
+  }
+
+  private AlertDialog warning(int kind, boolean preview) throws Exception {
+    AlertDialog from = preview ? open(kind) : prompt(kind);
+    if (preview && kind == FILE) {
+      assertTrue(from.message.contains("仅支持预览 UTF-8 纯文本"));
+      assertTrue(from.message.contains("保存到手机后打开"));
+      assertTrue(from.message.startsWith(RecallSettings.s.row.fileName.endsWith(".pdf") ? "PDF" : "ZIP"));
+    }
+    Button save = preview ? from.other : from.save;
+    assertEquals("保存到手机", save.getText().toString());
+    int reads = RecallAttachment.reads, closes = host.closes;
+    assertTrue(save.performClick());
+    assertTrue(from.exiting);
+    assertSame(from, host.getVisibleDialog());
+    ui.idleFor(700, TimeUnit.MILLISECONDS);
+    assertEquals(closes + 1, host.closes);
+    assertEquals(reads, RecallAttachment.reads);
+    AlertDialog confirm = (AlertDialog)host.getVisibleDialog();
+    assertNotNull(confirm);
+    assertTrue(confirm.isShowing());
+    assertTrue(confirm.message.contains("导出后是普通文件，不再加密，其他应用可能读到。"));
+    assertTrue(confirm.message.contains(kind == PHOTO ? "系统相册" : "下载目录"));
+    return confirm;
+  }
+
+  private void finish(AlertDialog confirm, Library library, boolean save) throws Exception {
+    finish(confirm, library, save, false);
+  }
+  private void finish(AlertDialog confirm, Library library, boolean save, boolean leave) throws Exception {
+    int reads = RecallAttachment.reads, closes = host.closes;
+    Button choice = save ? confirm.accept : confirm.cancel;
+    assertEquals(save ? "确认保存" : "取消", choice.getText().toString());
+    assertTrue(choice.performClick());
+    assertSame(confirm, host.getVisibleDialog());
+    assertTrue(confirm.exiting);
+    assertNull(library.pending);
+    assertTrue(jobs.isEmpty());
+    if (leave) host.paused = true;
+    ui.idleFor(700, TimeUnit.MILLISECONDS);
+    assertEquals(closes + 1, host.closes);
+    assertNull(host.getVisibleDialog());
+    finishIO(save ? 1 : 0);
+    assertEquals(reads + (save ? 1 : 0), RecallAttachment.reads);
+  }
+
+  private Library library(String name) {
+    RecallSettings.s.row.fileName = name;
+    if (name == null) RecallAttachment.data = new RecallAttachment().get(10, 17, PHOTO);
+    else RecallAttachment.data = (name.endsWith(".pdf") ? "%PDF-1.7\n合成" : "PK\003\004\000合成")
+        .getBytes(StandardCharsets.UTF_8);
+    RecallAttachment.reads = 0;
+    return Robolectric.setupContentProvider(Library.class, MediaStore.AUTHORITY);
+  }
+
+  private void saved(String name, boolean preview) throws Exception {
+    Library library = library(name);
+    boolean photo = name == null;
+    finish(warning(photo ? PHOTO : FILE, preview), library, true);
+    assertEquals(photo ? "已保存到系统相册。" : "已保存到下载目录。", ShadowToast.getTextOfLatestToast());
+    assertEquals(1, library.published);
+    assertEquals(0, library.deleted);
+    assertEquals(photo ? MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        : MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), library.collection);
+    assertEquals(photo ? "IMG_test.jpg" : name, library.pending.getAsString(MediaStore.MediaColumns.DISPLAY_NAME));
+    assertArrayEquals(RecallAttachment.data, java.nio.file.Files.readAllBytes(library.file.toPath()));
+  }
+  @Test public void photoFromMenu() throws Exception { saved(null, false); }
+  @Test public void photoFromPreview() throws Exception { saved(null, true); }
+  @Test public void fileFromMenu() throws Exception { saved("文档.pdf", false); }
+  @Test public void leaveWhileConfirmationCloses() throws Exception {
+    Library library = library("离页.pdf");
+    finish(warning(FILE, false), library, true, true);
+    assertTrue(host.paused);
+    assertEquals("已保存到下载目录。", ShadowToast.getTextOfLatestToast());
+    assertEquals(1, library.published);
+    assertEquals(0, library.deleted);
+    assertArrayEquals(RecallAttachment.data, java.nio.file.Files.readAllBytes(library.file.toPath()));
+  }
+  @Test public void pdfFromPreview() throws Exception { saved("文档.pdf", true); }
+  @Test public void zipFromPreview() throws Exception { saved("压缩包.zip", true); }
+  @Test public void cancelExport() throws Exception {
+    Library library = library("取消.pdf");
+    finish(warning(FILE, true), library, false);
+    assertNull(library.pending);
+    assertNull(ShadowToast.getTextOfLatestToast());
+  }
+  @Test public void cannotPublish() throws Exception {
+    Library library = library(null);
+    library.reject = true;
+    finish(warning(PHOTO, false), library, true);
+    assertTrue(ShadowToast.getTextOfLatestToast().contains("未能保存到手机"));
+    assertEquals(1, library.updates);
+    assertEquals(0, library.published);
+    assertEquals(1, library.deleted);
+    assertFalse(library.file.exists());
+  }
+  @Test public void accountChangedBeforePublication() throws Exception {
+    Library library = library("切换账号.zip");
+    library.switchAccount = true;
+    finish(warning(FILE, true), library, true);
+    assertEquals(1, UserConfig.selectedAccount);
+    assertEquals(0, library.updates);
+    assertEquals(0, library.published);
+    assertEquals(1, library.deleted);
+    assertFalse(library.file.exists());
+    assertNull(ShadowToast.getTextOfLatestToast());
+  }
+}

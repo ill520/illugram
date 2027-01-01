@@ -1,0 +1,53 @@
+package org.telegram.ui;
+
+import java.io.File;
+import java.lang.reflect.Method;
+import java.util.*;
+import static org.junit.Assert.*;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import org.telegram.messenger.ApplicationLoader;
+
+/** 仅在本次测试的空白目录中生成空文件，验证冷扫描的键和边界。 */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=34, manifest=Config.NONE, application=android.app.Application.class)
+public class FilenameTest {
+    private File folder;
+    @Before public void setup() throws Exception {
+        ApplicationLoader.applicationContext=RuntimeEnvironment.getApplication();
+        folder=new File(RuntimeEnvironment.getApplication().getFilesDir(),"illgram-kept/91");
+        assertTrue(folder.mkdirs());
+    }
+    private File empty(String name) throws Exception {
+        File file=new File(folder,name);
+        assertTrue(file.createNewFile());
+        return file;
+    }
+    @SuppressWarnings("unchecked")
+    private Map<String, File> scan() throws Exception {
+        Method method=IllgramKept.class.getDeclaredMethod("scan",long.class);
+        method.setAccessible(true);
+        return (Map<String, File>)method.invoke(null,91L);
+    }
+    @Test public void boundaries() throws Exception {
+        String suffix="_80_60_-19.jpg";
+        File lower=empty("-12_1000000000"+suffix);
+        File upper=empty("13_2147483647"+suffix);
+        File overflow=empty("-12_2147483648"+suffix);
+        File nine=empty("13_9999999999"+suffix);
+        File longer=empty("13_10000000000"+suffix);
+        Map<String,File> rows=scan();
+        assertFalse("overflow",rows.containsKey("-12_2147483648"));
+        assertFalse("ten-nines",rows.containsKey("13_9999999999"));
+        assertFalse("eleven-digits",rows.containsKey("13_10000000000"));
+        assertTrue(overflow.exists() && nine.exists() && longer.exists());
+        assertTrue("lower-bound",lower.equals(rows.get("-12_1000000000")));
+        assertTrue("upper-bound",upper.equals(rows.get("13_2147483647")));
+        assertEquals(2,rows.size());
+        assertEquals(rows,scan());
+    }
+}

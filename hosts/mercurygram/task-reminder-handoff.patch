@@ -1,0 +1,112 @@
+diff --git a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+--- a/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
++++ b/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+@@ -1575,33 +1575,49 @@
+     }
+
+     private int illgramReminderRequest;
+-    private Runnable illgramReminder;
++    private java.util.function.Consumer<Boolean> illgramReminder;
++
++    private void deferSavedIllgramReminder() {
++        if (IllgramTaskReceiver.isTaskIntent(passcodeSaveIntent) && !passcodeSaveIntentIsRestore
++                && (passcodeSaveIntent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
++            IllgramTaskReceiver.deferLocked(passcodeSaveIntent);
++        }
++    }
+
+     private void showIllgramReminder() {
+-        if (illgramReminder == null || instance != this || finished || isFinishing() || isDestroyed()
++        if (instance != this || finished || isFinishing() || isDestroyed()
+                 || !isResumed || ApplicationLoader.mainInterfacePaused || SharedConfig.appLocked
+                 || SharedConfig.isWaitingForPasscodeEnter || AndroidUtilities.needShowPasscode(false)) {
+             return;
+         }
+-        Runnable open = illgramReminder;
++        IllgramTaskReceiver.restoreDeferred(this);
++        if (illgramReminder == null) return;
++        java.util.function.Consumer<Boolean> open = illgramReminder;
+         illgramReminder = null;
+-        open.run();
++        open.accept(true);
+     }
+
+     private void readIllgramReminder(Intent incoming) {
+         int request = ++illgramReminderRequest;
++        IllgramTasks.supersedeReminderLookup();
++        // 上一次领取可能还在排队，也可能已在等解锁。只静默补回有效的旧提醒。
++        if (illgramReminder != null) illgramReminder.accept(false);
+         illgramReminder = null;
+         IllgramTaskReceiver.consume(this, incoming, item -> {
+-            if (request != illgramReminderRequest || instance != this || finished || isFinishing() || isDestroyed()) {
+-                return;
+-            }
+-            illgramReminder = () -> {
+-                if (item == null) {
++            java.util.function.Consumer<Boolean> deliver = open -> {
++                if (!open) {
++                    if (item != null) IllgramTaskReceiver.restoreForAccount(this, item);
++                } else if (item == null) {
+                     Toast.makeText(this, org.fluxgram.ui.UiText.pick("这条待办已失效", "This task is no longer available"), Toast.LENGTH_SHORT).show();
+                 } else {
+                     IllgramTasks.openReminder(this, item);
+                 }
+             };
++            if (request != illgramReminderRequest || instance != this || finished || isFinishing() || isDestroyed()) {
++                deliver.accept(false);
++                return;
++            }
++            illgramReminder = deliver;
+             showIllgramReminder();
+         });
+     }
+@@ -1633,8 +1649,9 @@
+         }
+         int flags = intent.getFlags();
+         String action = intent.getAction();
+-        final int[] intentAccount = new int[]{intent.getIntExtra("currentAccount", UserConfig.selectedAccount)};
+-        if (!taskIntent) switchToAccount(intentAccount[0], true);
++        if (!taskIntent) switchToAccount(intent.getIntExtra("currentAccount", UserConfig.selectedAccount), true);
++        // 切号可能因账号无效或隐藏未解锁而被拒绝，后续只使用实际选中的账号。
++        final int[] intentAccount = new int[]{UserConfig.selectedAccount};
+         final boolean isVoipIntent = action != null && action.equals("voip");
+         final boolean isVoipAnswerIntent = action != null && action.equals("voip_answer");
+         if ((isVoipIntent || isVoipAnswerIntent) && !isNew && ApplicationLoader.mainInterfacePaused) {
+@@ -1644,6 +1661,7 @@
+             showPasscodeActivity(true, false, -1, -1, null, null);
+             UserConfig.getInstance(currentAccount).saveConfig(false);
+             if (!isVoipIntent && !isVoipAnswerIntent) {
++                deferSavedIllgramReminder();
+                 passcodeSaveIntent = incomingIntent;
+                 passcodeSaveIntentIsNew = isNew;
+                 passcodeSaveIntentIsRestore = restore;
+@@ -3020,7 +3038,10 @@
+                     int widgetId = intent.getIntExtra("appWidgetId", 0);
+                     long topicId = intent.getLongExtra("topicId", 0);
+                     final String oauth_url = intent.getStringExtra("oauth_url");
+-                    if (oauth_url != null) {
++                    if (intent.getIntExtra("currentAccount", intentAccount[0]) != intentAccount[0]) {
++                        Toast.makeText(this, org.fluxgram.ui.UiText.pick(
++                                "此通知暂时无法打开，请切换账号后查看", "Switch accounts to view this notification."), Toast.LENGTH_SHORT).show();
++                    } else if (oauth_url != null) {
+                         final TLRPC.TL_messages_requestUrlAuth req = new TLRPC.TL_messages_requestUrlAuth();
+                         req.url = oauth_url;
+                         req.flags |= 4;
+@@ -6824,6 +6845,9 @@
+             return;
+         }
+         finished = true;
++        deferSavedIllgramReminder();
++        if (illgramReminder != null) illgramReminder.accept(false);
++        illgramReminder = null;
+
+         if (observersGroup != null) {
+             observersGroup.removeAllObservers();
+@@ -7540,6 +7564,7 @@
+     public void didReceivedNotification(int id, final int account, Object... args) {
+         if (id == NotificationCenter.appDidLogout) {
+             ++illgramReminderRequest;
++            if (illgramReminder != null) illgramReminder.accept(false);
+             illgramReminder = null;
+             switchToAvailableAccountOrLogout();
+             IllgramTaskReceiver.refresh(this);

@@ -1,0 +1,128 @@
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/transcribe/MgWhisperTranscriber.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/transcribe/MgWhisperTranscriber.java
+index 26c86ae094a0282ae533997614e95e4e29ce88f8..de0b7b9262b932de68ddedcf1c09733a6dad3240 100644
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/transcribe/MgWhisperTranscriber.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/transcribe/MgWhisperTranscriber.java
+@@ -197,12 +197,7 @@ public final class MgWhisperTranscriber {
+         final String vadPath =
+                 (SharedConfig.mg_transcribeVad && MgWhisperModel.isVadInstalled())
+                         ? MgWhisperModel.vadAbsolutePath() : null;
+-        // On-by-default safety net: if VAD is on but the model isn't here yet
+-        // (e.g. model imported via SAF rather than downloaded), fetch it in the
+-        // background so the next transcription benefits.
+-        if (SharedConfig.mg_transcribeVad && !MgWhisperModel.isVadInstalled()) {
+-            MgWhisperModel.ensureVadDownloaded();
+-        }
++        // 缺少静音检测模型时直接用主模型转写。转写过程不联网，要下载须先在设置里同意。
+
+         WORKER.execute(() -> {
+             try {
+diff --git a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranscriptionSettingsActivity.java b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranscriptionSettingsActivity.java
+index 302efbb1dd908c8f3ab97e49cd9c1eb6082db312..327fb4b5527730e8cf238762ea4e60cba2c65e0f 100644
+--- a/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranscriptionSettingsActivity.java
++++ b/TMessagesProj/src/main/java/it/belloworld/mercurygram/ui/MercurygramTranscriptionSettingsActivity.java
+@@ -162,7 +162,8 @@ public class MercurygramTranscriptionSettingsActivity extends UniversalFragment
+                 showModelPicker();
+                 break;
+             case ID_DOWNLOAD:
+-                startDownload();
++                if (downloading) startDownload();
++                else confirmDownload(this::startDownload);
+                 break;
+             case ID_IMPORT:
+                 pickModelFile();
+@@ -179,7 +180,7 @@ public class MercurygramTranscriptionSettingsActivity extends UniversalFragment
+                 // Enabling VAD with no model present: fetch the small (~885 kB)
+                 // Silero model in the background so the toggle takes effect.
+                 if (SharedConfig.mg_transcribeVad && !MgWhisperModel.isVadInstalled()) {
+-                    MgWhisperModel.ensureVadDownloaded();
++                    confirmDownload(MgWhisperModel::ensureVadDownloaded);
+                 }
+                 refreshList();
+                 break;
+@@ -197,6 +198,19 @@ public class MercurygramTranscriptionSettingsActivity extends UniversalFragment
+         }
+     }
+
++    // 模型放在 Telegram 以外的网站，先说清对方能看到什么，同意后才下载。
++    private void confirmDownload(Runnable agreed) {
++        if (getParentActivity() == null) return;
++        showDialog(new org.telegram.ui.ActionBar.AlertDialog.Builder(getParentActivity())
++                .setTitle(org.fluxgram.ui.UiText.pick("从 GitHub 下载语音模型？", "Download the speech model from GitHub?"))
++                .setMessage(org.fluxgram.ui.UiText.pick(
++                        "只下载模型文件，不上传语音和文字。GitHub 能看到你的网络地址和下载时间。也可以改为从文件导入。",
++                        "Only model files are downloaded. No audio or text is uploaded. GitHub can see your IP address and the download time. You can import a file instead."))
++                .setNegativeButton(LocaleController.getString(R.string.IllgramUiCancel), null)
++                .setPositiveButton(org.fluxgram.ui.UiText.pick("同意并下载", "Agree and download"), (d, which) -> agreed.run())
++                .create());
++    }
++
+     private void startDownload() {
+         if (downloading) {
+             // Second tap on the progress row: the user mis-clicked download.
+diff --git a/TMessagesProj/src/main/java/org/telegram/messenger/MapLibreMapsProvider.java b/TMessagesProj/src/main/java/org/telegram/messenger/MapLibreMapsProvider.java
+index 652b878e12c2363c81deab19e4c4c3b4e4ef9cb2..86735248d761b4b2195af42811555f5221fd00cc 100644
+--- a/TMessagesProj/src/main/java/org/telegram/messenger/MapLibreMapsProvider.java
++++ b/TMessagesProj/src/main/java/org/telegram/messenger/MapLibreMapsProvider.java
+@@ -40,6 +40,35 @@ public class MapLibreMapsProvider implements IMapsProvider {
+     private static final String STYLE_LIBERTY  = "https://tiles.openfreemap.org/styles/liberty";
+     private static final String STYLE_POSITRON = "https://tiles.openfreemap.org/styles/positron";
+
++    // 底图来自 Telegram 以外的网站。用户同意前只用空白底图，不发出任何请求。
++    private static final String TILES_ALLOWED = "illgram_map_tiles_allowed";
++
++    private static boolean tilesAllowed() {
++        return MessagesController.getGlobalMainSettings().getBoolean(TILES_ALLOWED, false);
++    }
++
++    private static void loadStyle(MapLibreMap map, String url, org.maplibre.android.maps.Style.OnStyleLoaded done) {
++        org.maplibre.android.maps.Style.Builder style = new org.maplibre.android.maps.Style.Builder();
++        map.setStyle(tilesAllowed() ? style.fromUri(url) : style.fromJson(
++                "{\"version\":8,\"sources\":{},\"layers\":[{\"id\":\"blank\",\"type\":\"background\",\"paint\":{\"background-color\":\"#e6e6e6\"}}]}"), done);
++    }
++
++    private static void askForTiles(Context context, Runnable agreed) {
++        android.app.Activity activity = AndroidUtilities.findActivity(context);
++        if (activity == null || activity.isFinishing()) return;
++        new org.telegram.ui.ActionBar.AlertDialog.Builder(activity)
++                .setTitle(org.fluxgram.ui.UiText.pick("加载地图底图？", "Load the map?"))
++                .setMessage(org.fluxgram.ui.UiText.pick(
++                        "地图图片来自 Telegram 以外的网站 OpenFreeMap。对方能看到你的网络地址，以及你正在看的大致区域。不加载时只显示位置标记，照样可以发送位置。",
++                        "Map images come from OpenFreeMap, a website outside Telegram. It can see your IP address and roughly which area you are viewing. Without them you still see markers and can send a location."))
++                .setNegativeButton(org.fluxgram.ui.UiText.pick("不加载", "Don\u2019t load"), null)
++                .setPositiveButton(org.fluxgram.ui.UiText.pick("同意并加载", "Agree and load"), (d, which) -> {
++                    MessagesController.getGlobalMainSettings().edit().putBoolean(TILES_ALLOWED, true).apply();
++                    agreed.run();
++                })
++                .show();
++    }
++
+     @Override
+     public void initializeMaps(Context context) {
+         MapLibre.getInstance(context);
+@@ -416,7 +445,11 @@ public class MapLibreMapsProvider implements IMapsProvider {
+         @Override
+         public void setMapStyle(IMapStyleOptions style) {
+             nightMode = (style != null);
+-            mapLibreMap.setStyle(getStyleUrl(), s -> reAddMarkersAfterStyleChange());
++            reloadStyle();
++        }
++
++        void reloadStyle() {
++            if (!mapView.isDestroyed()) loadStyle(mapLibreMap, getStyleUrl(), s -> reAddMarkersAfterStyleChange());
+         }
+
+         @Override
+@@ -650,8 +683,10 @@ public class MapLibreMapsProvider implements IMapsProvider {
+         @Override
+         public void getMapAsync(Consumer<IMap> callback) {
+             mapView.getMapAsync(mapLibreMap ->
+-                mapLibreMap.setStyle(STYLE_LIBERTY, style ->
+-                    callback.accept(new MapLibreMapImpl(mapView, mapLibreMap))
+-                )
++                loadStyle(mapLibreMap, STYLE_LIBERTY, style -> {
++                    MapLibreMapImpl map = new MapLibreMapImpl(mapView, mapLibreMap);
++                    callback.accept(map);
++                    if (!tilesAllowed()) askForTiles(mapView.getContext(), map::reloadStyle);
++                })
+             );
+         }

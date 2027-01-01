@@ -1,0 +1,63 @@
+JLaTeXMath 1.0.7
+Embedded font copyright and creator credits
+
+fonts/base/jlm_cmex10.ttf
+Copyright (C) 1994, Basil K. Malyshev. All Rights Reserved.012BaKoMa Fonts Collection, Level-B.
+
+fonts/base/jlm_cmmi10.ttf
+Copyright (C) 1997 American Mathematical Society. All Rights Reserved
+
+fonts/base/jlm_cmmib10.ttf
+Copyright (C) 1997 American Mathematical Society. All Rights Reserved
+
+fonts/euler/jlm_eufm10.ttf
+Copyright (C) 1994, 1995, Basil K. Malyshev. All Rights Reserved.012BaKoMa Fonts Collection, Level-C.
+
+fonts/latin/jlm_cmr10.ttf
+Copyright (C) 1997 American Mathematical Society. All Rights Reserved
+
+fonts/latin/jlm_jlmbi10.ttf
+Created by calixte,,, with FontForge 2.0 (http://fontforge.sf.net)
+
+fonts/latin/jlm_jlmbx10.ttf
+Created by calixte,,, with FontForge 2.0 (http://fontforge.sf.net)
+
+fonts/latin/jlm_jlmi10.ttf
+Created by calixte,,, with FontForge 2.0 (http://fontforge.sf.net)
+
+fonts/latin/jlm_jlmr10.ttf
+Created by calixte,,, with FontForge 2.0 (http://fontforge.sf.net)
+
+fonts/latin/jlm_jlmsb10.ttf
+Created by calixte,,, with FontForge 2.0 (http://fontforge.sf.net)
+
+fonts/latin/jlm_jlmsbi10.ttf
+Created by calixte,,, with FontForge 2.0 (http://fontforge.sf.net)
+
+fonts/latin/jlm_jlmsi10.ttf
+Created by calixte,,, with FontForge 2.0 (http://fontforge.sf.net)
+
+fonts/latin/jlm_jlmss10.ttf
+Created by calixte,,, with FontForge 2.0 (http://fontforge.sf.net)
+
+fonts/latin/jlm_jlmtt10.ttf
+Created by calixte,,, with FontForge 2.0 (http://fontforge.sf.net)
+
+fonts/maths/jlm_cmbsy10.ttf
+Copyright (C) 1997 American Mathematical Society. All Rights Reserved
+
+fonts/maths/jlm_cmsy10.ttf
+Copyright (C) 1997 American Mathematical Society. All Rights Reserved
+
+fonts/maths/jlm_msam10.ttf
+Copyright (C) 1997 American Mathematical Society. All Rights Reserved
+
+fonts/maths/jlm_msbm10.ttf
+Copyright (C) 1997 American Mathematical Society. All Rights Reserved
+
+fonts/maths/jlm_rsfs10.ttf
+Copyright (c) Taco Hoekwater, 1998. All rights reserved.
+
+fonts/maths/jlm_special.ttf
+Created by calixte,,, with FontForge 2.0 (http://fontforge.sf.net)
+

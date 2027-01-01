@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+          xmlns:tools="http://schemas.android.com/tools">
+    <permission android:name="${applicationId}.permission.MAPS_RECEIVE" tools:node="remove"/>
+    <uses-permission android:name="${applicationId}.permission.MAPS_RECEIVE" tools:node="remove"/>
+    <!-- Do not import another installation's login state or enable its backup helper. -->
+    <application android:allowBackup="false"
+                 android:restoreAnyVersion="false"
+                 tools:replace="android:allowBackup,android:restoreAnyVersion"
+                 tools:remove="android:backupAgent">
+        <meta-data android:name="org.fluxgram.client.ISOLATED_TEST" android:value="true"/>
+        <meta-data android:name="com.google.android.maps.v2.API_KEY" tools:node="remove"/>
+        <meta-data android:name="com.google.android.geo.API_KEY" tools:node="remove"/>
+        <uses-library android:name="com.google.android.maps" tools:node="remove"/>
+    </application>
+</manifest>
