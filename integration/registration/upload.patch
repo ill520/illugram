@@ -1,7 +1,0 @@
-diff --git a/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java b/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
---- a/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
-+++ b/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
-@@ -36,2 +36,3 @@
-   DOWNLOAD(MEDIA, MODULE, "parallelDownloads", true, "并行下载", "Parallel downloads", "同时请求更多文件分片，可能更耗流量", "Request more file parts at once", "FileLoadOperation.java"),
-+  B8_FASTUPLOAD(MEDIA, "fastupload", "并行上传", "Parallel uploads", "网络良好时并行发送文件分片，可能更耗电", "Use more connections on fast networks. May use more battery", "FileUploadOperation.java", "upload"),
-   INAPP_CAMERA(MEDIA, DEVICE, "inappCamera", true, "应用内相机", "In-app camera", "从附件面板直接拍摄", "Take photos from the attachment panel"),

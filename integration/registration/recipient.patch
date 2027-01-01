@@ -1,7 +1,0 @@
-diff --git a/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java b/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
---- a/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
-+++ b/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
-@@ -16,2 +16,3 @@
-   HIDE_CHAT_KEYBOARD(CHAT, ACCOUNT, "hideChatKeyboard", false, "滚动时收起键盘", "Hide keyboard on scroll", "滑动聊天记录时收起键盘", "Dismiss the keyboard while scrolling"),
-+  B8_RECIPIENT(CHAT, "recipient", "输入框提示收件人", "Show recipient in the input field", "在普通聊天的空输入框里显示收件人", "Show the recipient when the message field is empty", "ChatActivityEnterView.java", "recipient"),
-   SHOW_CHAR_COUNTER(CHAT, ACCOUNT, "showCharCounter", false, "显示字数", "Character count", "输入时显示消息字数", "Count characters as you type"),

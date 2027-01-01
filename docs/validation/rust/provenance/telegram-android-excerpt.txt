@@ -1,1 +1,0 @@
-<p>Official Android App, see <a href="https://telegram.org/dl/android">Google Play Market page</a> for full description.<br>Licensed under <a href="https://www.gnu.org/licenses/old-licenses/gpl-2.0.html">GNU GPL v. 2 or later</a>.<br><a href="https://github.com/DrKLO/Telegram">GitHub »</a><br><a href="https://telegram.org/dl/android/apk">Download APK File »</a></p>

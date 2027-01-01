@@ -1,3 +1,0 @@
-PASS reduced patch, 59 exact files, 9 layers
-PASS Java syntax and simulated history API. No host linking or device test.
-PASS 17 source checks, 17 files, apply and reverse, installed files checked

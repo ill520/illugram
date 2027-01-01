@@ -1,7 +1,0 @@
-diff --git a/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java b/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
---- a/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
-+++ b/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
-@@ -33,2 +33,3 @@
-   DISABLE_CLOUD_DRAFTS(MESSAGES, ACCOUNT, "disableCloudDrafts", false, "草稿仅存本机", "Local drafts only", "停止向其他设备同步新草稿", "Stop syncing new drafts across devices"),
-+  B8_SECONDS(MESSAGES, "seconds", "消息时间显示秒", "Show seconds in chats", "在气泡中显示发送时间的秒数", "Show seconds in message bubbles", "ChatMessageCell.java", "seconds"),
-   B8_FOLD(MESSAGES, "fold", "折叠消息", "Fold messages", "在聊天菜单按关键词或发送者折叠", "Choose keywords or senders in the chat menu", "IllgramFolds.java", "fold"),

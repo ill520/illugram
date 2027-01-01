@@ -1,5 +1,0 @@
-Offline source recompiled in new directory with a newly generated signing key
-ZIP entries: 10 Differing entries: ['META-INF/DEMO.RSA']
-classes.dex SHA-256: c51f5fa76b16b41b967397b7766d658079f970821a17633ad1dcd0944f12f1de
-Rebuilt DEX SHA-256: c51f5fa76b16b41b967397b7766d658079f970821a17633ad1dcd0944f12f1de
-Final archive sync after rebuild: compared all 84 file names and contents. Only the TDLib-only file list in scripts/source-zip.py changed. No offline source or build inputs changed.

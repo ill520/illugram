@@ -1,7 +1,0 @@
-diff --git a/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java b/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
---- a/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
-+++ b/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
-@@ -39,2 +39,3 @@
-   REAR_ROUND_VIDEOS(MEDIA, ACCOUNT, "rearRoundCamera", false, "后置摄像头录制", "Rear camera for video notes", "视频留言默认用后置镜头", "Start video notes with the rear camera"),
-+  B8_VOLUME(MEDIA, "volume", "音量键不启用视频声音", "Keep video previews muted", "调节音量时不自动打开预览声音", "Keep muted previews silent when adjusting the volume", "ChatActivity.java", "volume"),
-   DISABLE_LIVE_PHOTOS(MEDIA, ACCOUNT, "disableLivePhotosByDefault", false, "默认发送静态照片", "Still photos by default", "动态照片仅发送静态画面", "Send only the still image of a motion photo"),

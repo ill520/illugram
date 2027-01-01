@@ -1,4 +1,0 @@
-official host policy OK (9 checks, simulated host)
-mercurygram host policy OK (18 checks, simulated host)
-FluxPolicy OK (130 checks, simulated Telegram API)
-Event subscriptions & coalescing OK (39 checks, simulated host)

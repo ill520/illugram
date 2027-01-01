@@ -1,9 +1,0 @@
-package: name='org.fluxgram.mobile' versionCode='6' versionName='0.4.1-tdlib' platformBuildVersionName='15' platformBuildVersionCode='35' compileSdkVersion='35' compileSdkVersionCodename='15'
-PASS installed org.fluxgram.mobile SHA-256 355f50ad8dadf73b4715b4b0304668d7135b4b8b52b1206a994f3ca4f3d5f3b2
-PASS emulator-5584 booted in airplane mode
-PASS installed org.fluxgram.tddevice SHA-256 4d1e52c848b943a7abcd8baf6de5749c8fdca807c9ef0127456b2f4d69d79bc8
-am instrument -w -r org.fluxgram.tddevice/.TdDeviceCheck
-Error type 2
-android.util.AndroidException: Can't connect to activity manager; is the system running?
-Exit 1. INCONCLUSIVE. The system service became unavailable. No device JNI assertions reported.
-This is a separate invocation from the successful UI journey and host-side synchronous JNI checks.

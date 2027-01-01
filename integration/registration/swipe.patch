@@ -1,7 +1,0 @@
-diff --git a/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java b/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
---- a/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
-+++ b/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
-@@ -18,2 +18,3 @@
-   DEFAULT_FOLDER(CHAT, ACCOUNT, "默认文件夹", "Default folder", "选择启动时的列表", "Choose the list shown at launch"),
-+  B8_SWIPE(CHAT, "swipe", "上滑留在当前频道", "Stay in the current channel", "读到底时不上滑切换频道", "Stay in this channel when scrolling past the last post", "ChatActivity.java", "swipe"),
-   HIDE_ALL_TAB(CHAT, ACCOUNT, "hideAllTab", false, "隐藏全部聊天", "Hide All Chats", "长按标题栏可暂时显示", "Hold the title to show it briefly"),

@@ -1,7 +1,0 @@
-diff --git a/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java b/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
---- a/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
-+++ b/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
-@@ -17,2 +17,3 @@
-   SHOW_CHAR_COUNTER(CHAT, ACCOUNT, "showCharCounter", false, "显示字数", "Character count", "输入时显示消息字数", "Count characters as you type"),
-+  B8_VIBRATION(CHAT, "vibration", "滑动回复不振动", "Mute swipe vibration", "仅关闭滑动回复时的振动反馈", "Turn off vibration for swipe to reply only", "ChatActivity.java", "vibration"),
-   DEFAULT_FOLDER(CHAT, ACCOUNT, "默认文件夹", "Default folder", "选择启动时的列表", "Choose the list shown at launch"),

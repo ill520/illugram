@@ -1,7 +1,0 @@
-diff --git a/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java b/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
---- a/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
-+++ b/Fluxgram/android/src/org/fluxgram/ui/SettingsRegistry.java
-@@ -52,2 +52,3 @@
-   B8_SIZE(APPEARANCE, "size", "贴纸大小", "Sticker size", "调整聊天里贴纸的显示大小", "Resize stickers in chats", "IllgramAppearance.java", "appearance"),
-+  B8_RECENT(APPEARANCE, "recent", "最近贴纸只显示两行", "Limit recent stickers to two rows", "收起多余行，保留贴纸历史", "Collapse extra rows without deleting recent stickers", "EmojiView.java", "recent"),
-   B8_DENSITY(APPEARANCE, "density", "聊天列表间距", "Chat list spacing", "调整聊天列表的行距", "Adjust space between chats", "IllgramAppearance.java", "appearance"),
